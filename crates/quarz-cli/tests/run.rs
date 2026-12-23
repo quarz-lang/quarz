@@ -753,15 +753,17 @@ fn an_uncaught_exception_finalizes_the_methods_it_leaves() {
 /// level (both back ends kept it until after `at_exit`, #2035: compiled
 /// code's top level ends in the same `run_top_level`).
 ///
-/// Pinned per back end, as they differ: `exit`, whose order §4 does not
-/// give yet (the interpreter runs `at_exit` first, compiled code the
-/// values: #2028).
+/// An `exit` ends the top level the same way: the values first, then
+/// `at_exit`, on both back ends (#2062; the interpreter ran `at_exit`
+/// first, and so did compiled code for a variable a lambda captured).
+/// `leave` is small enough to be copied into the top level,
+/// where its local is one of the top level's values (#2026).
 #[test]
 fn the_top_level_finalizes_what_it_holds_before_an_uncaught_exception_is_reported() {
     let pre = "class R\n  @name: String\n  def initialize(@name: String); end\n  def name -> String = @name\n  def deinitialize -> Void\n    STDERR.puts \"fin #{@name}\"\n  end\nend\ndef boom(n: Int) -> Int = 10 / n\nSTDERR.puts \"start\"\nat_exit { STDERR.puts \"at_exit\" }\nt = R.new(\"top\")\n";
     // (name, the rest of the program, status, the lines of the
     // interpreter, those of compiled code when they differ)
-    let rows: [(&str, &str, i32, &str, Option<&str>); 6] = [
+    let rows: [(&str, &str, i32, &str, Option<&str>); 7] = [
         ("normal", "STDERR.puts \"end\"\n", 0, "start|end|fin top|at_exit", None),
         (
             "uncaught",
@@ -781,15 +783,25 @@ fn the_top_level_finalizes_what_it_holds_before_an_uncaught_exception_is_reporte
             "exit",
             "exit(3)\n",
             3,
-            "start|at_exit|fin top",
-            Some("start|fin top|at_exit"),
+            "start|fin top|at_exit",
+            None,
         ),
         (
             "exitin",
             "def leave(n: Int) -> Int\n  l = R.new(\"local\")\n  exit(3) if n == 0\n  1\nend\nleave(0)\n",
             3,
-            "start|fin local|at_exit|fin top",
-            Some("start|fin local|fin top|at_exit"),
+            "start|fin local|fin top|at_exit",
+            None,
+        ),
+        // (A captured variable is released with the frame, in
+        // `run_top_level` on both back ends: compiled code ran `at_exit`
+        // first here too.)
+        (
+            "exitcap",
+            "c = -> { t.name }\nexit(3)\n",
+            3,
+            "start|fin top|at_exit",
+            None,
         ),
         (
             "captured",
