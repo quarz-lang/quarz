@@ -1,0 +1,15 @@
+natives
+[1, 2]
+[0, 1, 2]
+[3, 4, 5]
+[[1, 2], [3]]
+declaration order
+9
+7
+class method, optional block
+"made"
+0
+given as a block
+[2, 4]
+extension
+[4, 5]

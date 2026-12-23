@@ -232,6 +232,15 @@ pub enum Synth {
 }
 
 impl MethodInfo {
+    /// Whether the method cannot be called without a block: it declares
+    /// one that is not optional. The one test of it, for a call
+    /// (`refused_unchecked`), `&:name` (`symbol_callable`) and a
+    /// reference (`obj.:name`), none of which can leave out a required
+    /// block.
+    pub fn requires_block(&self) -> bool {
+        self.block.is_some() && !self.block_optional
+    }
+
     /// Whether the method may keep the block it is given beyond its call:
     /// its block parameter is named (`&blk`). An anonymous one (`&:`) is
     /// only yielded to, passed on to methods that do not keep it either
