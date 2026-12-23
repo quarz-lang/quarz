@@ -15420,20 +15420,112 @@ fn an_override_keeps_the_names_callers_may_pass_by_keyword() {
     );
 }
 
+/// A splat gives the rest parameter only (docs/01 §9, #2071): the run time
+/// binds its elements by position, so one written where a positional
+/// parameter is not yet given could put an element of another type there,
+/// or leave a required one without a value. The matrix: the parameter
+/// before the rest required or defaulted; given before the splat or not;
+/// the splat an array, a tuple or a literal; the call a function's, a
+/// method's, `new`, `super` and `...`. (A splat for a method without a
+/// rest, for a procedure's `call` and for `yield` is refused by their own
+/// rules, the last rows.)
 #[test]
-fn a_splat_may_fill_a_position_named_by_keyword() {
-    // tmp/repro/splat-then-keyword.qz (docs/01 §9): what a splat holds is
-    // bound by position first, wherever it is in the call.
-    let h =
-        "def h(a: String, *rest: Object) -> String = \"#{a} #{rest}\"\nxs: Array[Object] = [1]\n";
-    err(
-        &format!("{h}puts h(*xs, a: \"x\")"),
-        "`a:` names a positional parameter, but `*xs` in the call may fill that position; pass it positionally",
+fn a_splat_gives_the_rest_parameter_only_2071() {
+    let defs = "def req(a: Int, *xs: String) -> Int = a + xs.size
+def opt(a: Int = 0, *xs: String) -> Int = a + xs.size
+def two(a: Int, b: Int = 0, *xs: String) -> Int = a + b + xs.size
+def only(*xs: String) -> Int = xs.size
+class C
+  def initialize(a: Int = 0, *xs: String)
+  end
+  def m(a: Int, *xs: String) -> Int = a + xs.size
+end
+arr: Array[String] = [\"x\"]
+t = [\"y\", \"z\"]
+";
+    let may = |call: &str, splat: &str, param: &str, sig: &str| {
+        err(
+            &format!("{defs}{call}"),
+            &format!("{splat} may fill the parameter `{param}` of {sig}: a splat gives `*xs` only; pass `{param}` before it"),
+        );
+    };
+    let req = "req(a: Int, *xs: String) -> Int";
+    let opt = "opt(a: Int = ..., *xs: String) -> Int";
+    let two = "two(a: Int, b: Int = ..., *xs: String) -> Int";
+    // Not given before the splat: required, defaulted; array, tuple,
+    // literal.
+    may("p req(*arr)", "`*arr`", "a", req);
+    may("p req(*t)", "`*t`", "a", req);
+    may("p req(*[\"x\"])", "the splat", "a", req);
+    may("p opt(*arr)", "`*arr`", "a", opt);
+    may("p opt(*t)", "`*t`", "a", opt);
+    // The first given, the second (defaulted) not.
+    may("p two(1, *arr)", "`*arr`", "b", two);
+    // Given by keyword, which comes after the splat.
+    may("p req(*arr, a: 1)", "`*arr`", "a", req);
+    // A method's, `new`'s, `super`'s.
+    may(
+        "p C.new.m(*arr)",
+        "`*arr`",
+        "a",
+        "m(a: Int, *xs: String) -> Int",
     );
-    // (`h(a: "x", *xs)` is a syntax error: keyword arguments go last.)
+    may(
+        "p C.new(*arr)",
+        "`*arr`",
+        "a",
+        "initialize(a: Int = ..., *xs: String) -> Void",
+    );
+    may(
+        "class D < C\n  override def m(a: Int, *xs: String) -> Int = super(*xs)\nend",
+        "`*xs`",
+        "a",
+        "m(a: Int, *xs: String) -> Int",
+    );
+    // `...` of a method whose keyword-only parameter is the callee's
+    // positional one.
+    err(
+        &format!("{defs}def w(*xs: String, a: Int) -> Int = req(...)"),
+        "this `...` passes `*xs` to req(a: Int, *xs: String) -> Int, where it may fill the parameter `a`: pass the arguments explicitly, `a` before the splat",
+    );
+    // Given before the splat: accepted, with any number of splats and
+    // arguments after.
+    ok(&format!("{defs}p req(1, *arr)"));
+    ok(&format!("{defs}p req(1, *t)"));
+    ok(&format!("{defs}p opt(1, *arr, *t, \"w\")"));
+    ok(&format!("{defs}p two(1, 2, *arr)"));
+    ok(&format!("{defs}p only(*arr)"));
+    ok(&format!("{defs}p only(*arr, *t)"));
+    ok(&format!("{defs}p C.new(1, *arr)"));
+    ok(&format!("{defs}p C.new.m(1, *t)"));
+    ok(&format!(
+        "{defs}def w(a: Int, *xs: String) -> Int = req(...)\np w(1, \"x\")"
+    ));
+    ok(&format!(
+        "{defs}class D < C\n  override def m(a: Int, *xs: String) -> Int = super(a, *xs)\nend"
+    ));
+    // The element type is still the rest's.
+    err(
+        &format!("{defs}ns = [1]\np req(1, *ns)"),
+        "argument `xs` of req(a: Int, *xs: String) -> Int expects Array[String] but found Array[Int]",
+    );
+    // The neighbours, refused by rules of their own.
+    err(
+        &format!("{defs}def g(a: Int, b: String) -> Int = a\np g(*arr)"),
+        "does not take a variable number of arguments",
+    );
+    err(
+        &format!("{defs}f = ->(a: String) {{ a.size }}\np f.call(*arr)"),
+        "procedure takes 1 argument(s)",
+    );
+    err(
+        &format!("{defs}def y(&blk: (String) -> Int) -> Int\n  yield *arr2\nend")
+            .replace("arr2", "[\"x\"]"),
+        "the block takes 1 argument(s)",
+    );
     err(
         "xs: Array[Object] = [1]\nputs format(*xs, format: \"%d\")",
-        "`format:` names a positional parameter",
+        "`*xs` may fill the parameter `format`",
     );
     // An operator takes no keyword argument in `super` either.
     err(
@@ -15441,10 +15533,13 @@ fn a_splat_may_fill_a_position_named_by_keyword() {
         "`==` takes no keyword arguments",
     );
     ok("class Foo\n  override def ==(other: Object) -> Bool = super(other)\n  override def hash -> Int = 1\nend");
-    // A splatted tuple has a known length: it cannot reach `b`.
-    ok("def g(a: Int, b: Int = 0, *r: Int) -> Int = a + b\nt: [Int] = [1]\nputs g(*t, b: 2)");
-    // Positionally, or a keyword-only parameter, it is fine.
-    ok(&format!("{h}puts h(\"y\", *xs)"));
+    // A splatted tuple too, though its length is known (it was accepted
+    // before #2071, checked against the rest's type alone).
+    err(
+        "def g(a: Int, b: Int = 0, *r: Int) -> Int = a + b\nt: [Int] = [1]\nputs g(*t, b: 2)",
+        "`*t` may fill the parameter `a` of g(a: Int, b: Int = ..., *r: Int) -> Int: a splat gives `*r` only; pass `a` before it",
+    );
+    // A keyword-only parameter beside a splat is fine.
     ok("def k(*rest: Int, by: Int = 1) -> Int = rest.size * by\nys = [1, 2]\nputs k(*ys, by: 3)");
 }
 
