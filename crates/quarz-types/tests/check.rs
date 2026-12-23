@@ -15426,9 +15426,10 @@ fn an_override_keeps_the_names_callers_may_pass_by_keyword() {
 /// or leave a required one without a value. The matrix: the parameter
 /// before the rest required or defaulted; given before the splat or not;
 /// the splat an array, a tuple or a literal; the call a function's, a
-/// method's, `new`, `super` and `...`. (A splat for a method without a
-/// rest, for a procedure's `call` and for `yield` is refused by their own
-/// rules, the last rows.)
+/// method's, `new`, `super` and `...`; then the calls accepted with the
+/// parameter given first, the choice among overloads, and the
+/// neighbours: a splat for a method without a rest, for a procedure's
+/// `call` and for `yield`, each refused by a rule of its own.
 #[test]
 fn a_splat_gives_the_rest_parameter_only_2071() {
     let defs = "def req(a: Int, *xs: String) -> Int = a + xs.size
@@ -15441,7 +15442,8 @@ class C
   def m(a: Int, *xs: String) -> Int = a + xs.size
 end
 arr: Array[String] = [\"x\"]
-t = [\"y\", \"z\"]
+t: [String, String] = [\"y\", \"z\"]
+it: [Int, String] = [1, \"z\"]
 ";
     let may = |call: &str, splat: &str, param: &str, sig: &str| {
         err(
@@ -15459,6 +15461,8 @@ t = [\"y\", \"z\"]
     may("p req(*[\"x\"])", "the splat", "a", req);
     may("p opt(*arr)", "`*arr`", "a", opt);
     may("p opt(*t)", "`*t`", "a", opt);
+    // A tuple whose types would fit by position, too.
+    may("p req(*it)", "`*it`", "a", req);
     // The first given, the second (defaulted) not.
     may("p two(1, *arr)", "`*arr`", "b", two);
     // Given by keyword, which comes after the splat.
@@ -15504,6 +15508,21 @@ t = [\"y\", \"z\"]
     ok(&format!(
         "{defs}class D < C\n  override def m(a: Int, *xs: String) -> Int = super(a, *xs)\nend"
     ));
+    // Among overloads the candidate is refused, and one whose rest takes
+    // the whole splat is chosen (before #2071 the first was: `a` took the
+    // splat's first element); with none left, each candidate's reason is
+    // said.
+    ok(&format!(
+        "{defs}def ov(a: String, *xs: String) -> Int = 1\ndef ov(*xs: String) -> String = \"rest\"\ns: String = ov(*arr)"
+    ));
+    err(
+        &format!("{defs}def ov(a: String, *xs: String) -> Int = 1\ndef ov(a: Int, *xs: String) -> Int = 2\np ov(*arr)"),
+        "`*arr` may fill the parameter `a` of ov(a: String, *xs: String) -> Int",
+    );
+    err(
+        &format!("{defs}def ov(a: String, *xs: String) -> Int = 1\ndef ov(a: Int, *xs: String) -> Int = 2\np ov(*arr)"),
+        "`*arr` may fill the parameter `a` of ov(a: Int, *xs: String) -> Int",
+    );
     // The element type is still the rest's.
     err(
         &format!("{defs}ns = [1]\np req(1, *ns)"),
