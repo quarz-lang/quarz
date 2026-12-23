@@ -612,7 +612,7 @@ impl Params {
 
     /// A parameter list has one block parameter at most, its last
     /// (#1557, as in Ruby): the offending parameter and the error, for a
-    /// method's, a block's or a lambda's list.
+    /// method's or a block's list (a lambda's takes none, #2080).
     pub fn misplaced_block_param(&self) -> Option<(&Param, &'static str)> {
         let mut blocks = self
             .list

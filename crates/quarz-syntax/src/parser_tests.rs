@@ -823,10 +823,8 @@ fn block_result_type() {
         sexp("f do ->() -> Int { 1 } end"),
         "(call _ f (block (params) (lambda (params) -> Int 1)))"
     );
-    assert_eq!(
-        sexp("f do ->(*a) { a } end"),
-        "(call _ f (block (params) (lambda (params *a) a)))"
-    );
+    // (A lambda's `*rest` is refused, #2075; it still parses.)
+    assert!(errors("f do ->(*a) { a } end")[0].contains("a lambda takes no `*rest`"));
     assert_eq!(
         sexp("f do |x| ->() { x } end"),
         "(call _ f (block (params x) (lambda (params) x)))"

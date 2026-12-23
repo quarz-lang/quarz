@@ -25711,10 +25711,8 @@ impl Checker {
     }
 
     fn check_lambda(&mut self, id: NodeId, block: &Block, expected: Option<&Type>) -> Type {
-        // (A lambda's parameter list as a method's, #1557.)
-        if let Some((p, text)) = block.params.misplaced_block_param() {
-            self.error(text, p.span);
-        }
+        // (A lambda's list has no block parameter to misplace: the
+        // parser refuses one, #2080.)
         let late = self.env.leave_scope.is_some();
         if late {
             self.env.late_uses.push((block.span, false));
