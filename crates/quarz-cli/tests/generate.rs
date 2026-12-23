@@ -315,6 +315,88 @@ end
     );
 }
 
+/// A method generated with `keywords:` takes one argument, the hash of
+/// the keywords given, while its parameters list the keywords: its first
+/// parameter's declared class (`Int` in `h`) says nothing of what that
+/// argument holds, so the inliner does not read it as a scalar parameter
+/// (#2070). A copy given the hash keeps its clear: the hash, and the
+/// `Res` in it, go at the reassignment of the variable (docs/03 §4),
+/// before `2`. `h3` is the same with the keywords in the other order.
+#[test]
+fn a_generated_keyword_method_releases_its_hash_at_the_reassignment_2070() {
+    let d = dir();
+    write(
+        &d.0,
+        "lib.qz",
+        r##"class Res
+  @name: String
+  def initialize(@name: String); end
+  def deinitialize
+    puts "  deinit #{@name}"
+  end
+end
+
+class K
+  def tern(a: Hash[Symbol, Object]?, b: Hash[Symbol, Object]?, c: Bool) -> Bool = (c ? a : b).nil?
+end
+
+class Base
+  static def self.kw -> Void
+    def_method(:h, keywords: [Meta::Keyword.new(:k, Int, true), Meta::Keyword.new(:r, Res, true)]) do |opts: Hash[Symbol, Object]?| -> Int
+      p 1
+      f = K.new.tern(opts, opts, true)
+      opts = nil
+      p 2
+      p f
+      0
+    end
+    def_method(:h3, keywords: [Meta::Keyword.new(:r, Res, true), Meta::Keyword.new(:k, Int, true)]) do |opts: Hash[Symbol, Object]?| -> Int
+      p 1
+      f = K.new.tern(opts, opts, true)
+      opts = nil
+      p 2
+      p f
+      0
+    end
+  end
+end
+
+"##,
+    );
+    let app = write(
+        &d.0,
+        "app.qz",
+        r##"require_relative "lib"
+class C < Base
+  kw
+end
+
+def go(c: C, i: Int)
+  c.h(k: i, r: Res.new("a"))
+  p 3
+  c.h3(k: i, r: Res.new("b"))
+  p 4
+end
+
+go(C.new, 1)
+"##,
+    );
+    let expected = "1\n  deinit a\n2\nfalse\n3\n1\n  deinit b\n2\nfalse\n4\n";
+    let (ok, out, err) = quarz(&d.0, &["run", app.to_str().unwrap()], &[]);
+    assert!(ok, "{err}");
+    assert_eq!(out, expected);
+    let (ok, _, err) = quarz(
+        &d.0,
+        &["build", app.to_str().unwrap(), "-o", "app.bin"],
+        &[],
+    );
+    assert!(ok, "{err}");
+    let out = std::process::Command::new(d.0.join("app.bin"))
+        .output()
+        .unwrap();
+    assert_eq!(String::from_utf8_lossy(&out.stdout), expected);
+}
+
 /// `...` in a block given to `def_method` forwards the block's
 /// parameters, which become the generated method's (docs/14 §5; #511):
 /// the variables themselves (one reassigned, one hidden in a block

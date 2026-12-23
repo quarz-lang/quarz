@@ -464,14 +464,17 @@ fn given_observable(s: &Site, held: &[bool]) -> bool {
 /// Whether parameter `index` of `f` is a method's, declared of exactly
 /// `Int`, `Float`, `Bool` or `Nil` (`RtParam::ty`, `rtworld::rt_kind`):
 /// no value of those classes has a release a program sees, and the
-/// checker lets nothing else into such a parameter (compiled code reads
-/// it unboxed on the same ground). A block's parameter has no entry and
-/// is not one.
+/// checker lets nothing else into such a parameter. A block's parameter
+/// has no entry and is not one; nor is any parameter of a method
+/// generated with `keywords:` (`RtMethod::keyword_hash`), whose one
+/// argument is the hash of the keywords given while its `params` list
+/// the keywords (the review of #2070).
 fn scalar_param(f: &Function, t: &Tables, index: u32) -> bool {
     let FuncKind::Method(mid) = f.kind else {
         return false;
     };
     (t.methods.get(mid as usize))
+        .filter(|m| !m.keyword_hash)
         .and_then(|m| m.params.get(index as usize))
         .is_some_and(|p| p.ty.is_some())
 }
