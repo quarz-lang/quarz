@@ -1143,23 +1143,31 @@ fn a_range_pattern_needs_a_bound() {
 
 /// What a procedure type's keywords and a block's or a lambda's keyword
 /// parameters cannot be (docs/02 §1): a default in a written type, a
-/// `*rest` in a type, `**` in a block, a duplicate, a missing `->`.
+/// `*rest` in a type or in a lambda (#2075: its body saw an element where
+/// a call bound an array), `**` in a block, a duplicate, a missing `->`.
 #[test]
 fn procedure_type_keyword_syntax() {
     let out = common::diagnostics(
-        "a: (Int, *, k: Int = 1) -> Int = ->(x: Int, *, k: Int = 1) { x }\nb: (*xs) -> Int = -> { 1 }\nc = [1].map { |x, **o| x }\nd: (*, k: Int, k: Int) -> Int = ->(*, k: Int) { k }\ne: (Int, *, k: Int) = 1\nok = ->(x: Int, *, k: Int = 2) { x + k }\n",
+        "a: (Int, *, k: Int = 1) -> Int = ->(x: Int, *, k: Int = 1) { x }\nb: (*xs) -> Int = -> { 1 }\nc = [1].map { |x, **o| x }\nd: (*, k: Int, k: Int) -> Int = ->(*, k: Int) { k }\ne: (Int, *, k: Int) = 1\nok = ->(x: Int, *, k: Int = 2) { x + k }\nr = ->(a: Int, *xs: String) { a }\nr1 = ->(*xs: String) { 1 }\nr2 = ->a, *xs { a }\n",
     )
     .join("\n");
     for msg in [
         "a procedure type lists its required keywords only",
         "a procedure type has no `*rest` parameter",
         "a procedure takes no `**rest`",
+        "a lambda takes no `*rest`: a procedure's type has no rest parameter; take an array (`xs: Array[T]`)",
         "keyword `k` is listed twice",
         "expected `->` after a procedure type's parameters",
     ] {
         assert!(out.contains(msg), "{msg:?} in {out}");
     }
     assert!(!out.contains("take no default"), "{out}");
+    // Each of the three lambdas with a rest, and nothing for a block's.
+    assert_eq!(out.matches("a lambda takes no `*rest`").count(), 3, "{out}");
+    let block =
+        "def e(&: (Int, Int) -> Void)\n  yield 1, 2\nend\ne { |a, *r| x: Array[Int] = r }\n";
+    let out = common::diagnostics(block).join("\n");
+    assert!(!out.contains("error:"), "{out}");
 }
 
 /// A field default's error and a required field's are reported in the

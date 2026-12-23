@@ -2168,6 +2168,17 @@ impl<'src> Parser<'src> {
                     span,
                 );
             }
+            // A lambda's `*xs: T` was typed `T` in its body and counted
+            // as one parameter of the procedure's type, while a call
+            // bound an array to it (#2075). (A block's `|a, *r|` takes
+            // what its procedure type gives beyond `a`, as an array.)
+            if !block && p.kind == ParamKind::Rest {
+                let span = p.span;
+                self.error_at(
+                    "a lambda takes no `*rest`: a procedure's type has no rest parameter; take an array (`xs: Array[T]`)",
+                    span,
+                );
+            }
             // `|@x|` would read as assigning the field, as a method's
             // `@x` parameter does; it never did (#1320).
             if p.assigns_ivar {
