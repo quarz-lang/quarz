@@ -1,0 +1,261 @@
+# #2039: a `return`, a `break` or a `next` that leaves the code an
+# `ensure` covers. docs/03 §4: what the jump releases of that code is
+# finalized before the `ensure` body goes on, as for an exception (the
+# temporaries of the covered code: the receiver a block was given to, an
+# argument made for a call the jump cuts short; the variables of the
+# passes the jump ends), and the variables of the scope the `ensure` is
+# in live through the body, to the end of that scope.
+#
+# Each expected line is derived from that rule, with one value on each
+# side of ` ens` (the `ensure` body), ` ;` (the statement after) and
+# ` rescued` (the caller's handler), so that no line depends on the order
+# among the values one flow releases, which is not specified. But the
+# last two rows, #2039's shapes as filed: the sets before and after
+# ` ens` are the rule, their order what is implemented.
+#
+#   receiver, between    the receiver of the pass's call goes before
+#       ` ens`, on a `return` as on an exception.
+#   pass variable, pending argument    so does a variable of a pass the
+#       `return` ends, and an argument of a call it cuts short.
+#   break, next    the variable is of the pass, the scope the `ensure` is
+#       in: after ` ens`, at the pass's end (before the next pass's
+#       ` ens`, and before ` ;`).
+#   own variable, assigned in a pass, assigned receiver, destructured
+#       a variable of
+#       the method assigned in the covered code lives through the body
+#       (which reads it in the second) and goes at the method's end.
+#   read by the ensure, returned variable    the value returned is the
+#       caller's, read by the body or not: it goes at the caller's end,
+#       after ` ;`.
+#
+# Skipped: a block that is a function of its own (its `return` leaves as
+# a flow, through the handlers), `retry`, and a copy of a callee inlined
+# under the `ensure`.
+class Res
+  @name: String
+  def initialize(@name: String); end
+  def name -> String = @name
+  def deinitialize -> Void
+    print " #{@name}"
+  end
+end
+# (Each has a `rescue` of its own, so that none is inlined.)
+def mk(n: String) -> Res
+  begin
+    Res.new(n)
+  rescue TypeError
+    Res.new("no")
+  end
+end
+def boom(n: Int) -> Int
+  begin
+    raise ArgumentError, "x" if n > 0
+    n
+  rescue TypeError
+    0
+  end
+end
+def hold(a: Res, n: Int) -> Int
+  begin
+    a.name.size + n
+  rescue TypeError
+    0
+  end
+end
+
+
+# The receiver a pass was given to, a temporary of the covered code.
+def recv_return(n: Int) -> Void
+  begin
+    [mk("a1")].each { |a| return if n > 0 }
+  ensure
+    print " ens"
+  end
+end
+
+def recv_raise(n: Int) -> Void
+  begin
+    [mk("a1")].each { |a| boom(n) }
+  ensure
+    print " ens"
+  end
+end
+
+# The `ensure` is in an outer pass, around the inner one.
+def between_return(n: Int) -> Void
+  [1].each do |i|
+    begin
+      [mk("b1")].each { |b| return if n > 0 }
+    ensure
+      print " ens"
+    end
+  end
+end
+
+def between_raise(n: Int) -> Void
+  [1].each do |i|
+    begin
+      [mk("b1")].each { |b| boom(n) }
+    ensure
+      print " ens"
+    end
+  end
+end
+
+# A variable of a pass the `return` ends.
+def pass_var(n: Int) -> Void
+  begin
+    [1].each do |i|
+      t = mk("t")
+      return if n > 0
+    end
+  ensure
+    print " ens"
+  end
+end
+
+# An argument made for a call the `return` cuts short.
+def pending(n: Int) -> Int
+  begin
+    hold(mk("t"), n > 0 ? (return 1) : 0)
+  ensure
+    print " ens"
+  end
+end
+
+# `break` and `next` out of an `ensure` inside the pass: the variable is
+# the pass's, the scope the `ensure` is in.
+def break_out(n: Int) -> Void
+  [1, 2].each do |i|
+    begin
+      t = mk("t#{i}")
+      break if n > 0
+    ensure
+      print " ens"
+    end
+  end
+  print " ;"
+end
+
+def next_out(n: Int) -> Void
+  [1, 2].each do |i|
+    begin
+      t = mk("t#{i}")
+      next if n > 0
+    ensure
+      print " ens"
+    end
+  end
+  print " ;"
+end
+
+# Variables of the scope the `ensure` is in live through its body.
+def own_var(n: Int) -> Void
+  begin
+    v = mk("v")
+    return if n > 0
+  ensure
+    print " ens"
+  end
+end
+
+def assigned_in_pass(n: Int) -> Void
+  v: Res? = nil
+  begin
+    [1].each do |i|
+      v = mk("v")
+      return if n > 0
+    end
+  ensure
+    print(v ? " ens+" : " ens-")
+  end
+end
+
+def assigned_receiver(n: Int) -> Void
+  begin
+    (xs = [mk("e")]).each { |e| return if n > 0 }
+  ensure
+    print " ens"
+  end
+end
+
+def destructured(n: Int) -> Void
+  begin
+    [mk("v")] => [v]
+    return if n > 0
+  ensure
+    print " ens"
+  end
+end
+
+def read_by_ensure(n: Int) -> Res
+  x = mk("x")
+  begin
+    return x
+  ensure
+    print " ens:#{x.name}"
+  end
+end
+
+def returned_var(n: Int) -> Res
+  begin
+    v = mk("v")
+    return v
+  ensure
+    print " ens"
+  end
+end
+
+# (The caller's variable holds what was returned, to its end.)
+def holds(f: (Int) -> Res) -> Void
+  r = f.call(1)
+  print " ;"
+end
+
+# #2039's two shapes as filed, with two passes' values (the order on each
+# side of ` ens` is what is implemented).
+def outer_ens(n: Int) -> Void
+  begin
+    [mk("a1")].each { |a| ta = mk("ta"); [mk("b1")].each { |b| tb = mk("tb"); return if n > 0 } }
+  ensure
+    print " ens"
+  end
+end
+
+def between_ens(n: Int) -> Void
+  [mk("a1")].each do |a|
+    ta = mk("ta")
+    begin
+      [mk("b1")].each { |b| tb = mk("tb"); return if n > 0 }
+    ensure
+      print " ens"
+    end
+  end
+end
+
+def row(name: String, f: (Int) -> Void) -> Void
+  print name, ":"
+  begin
+    f.call(1)
+  rescue ArgumentError
+    print " rescued"
+  end
+  print "\n"
+end
+
+row("receiver return", ->(n: Int) { recv_return(n) })
+row("receiver raise", ->(n: Int) { recv_raise(n) })
+row("between return", ->(n: Int) { between_return(n) })
+row("between raise", ->(n: Int) { between_raise(n) })
+row("pass variable return", ->(n: Int) { pass_var(n) })
+row("pending argument return", ->(n: Int) { pending(n) })
+row("break", ->(n: Int) { break_out(n) })
+row("next", ->(n: Int) { next_out(n) })
+row("own variable return", ->(n: Int) { own_var(n) })
+row("assigned in a pass return", ->(n: Int) { assigned_in_pass(n) })
+row("assigned receiver return", ->(n: Int) { assigned_receiver(n) })
+row("destructured return", ->(n: Int) { destructured(n) })
+row("read by the ensure", ->(n: Int) { holds(->(n: Int) { read_by_ensure(n) }) })
+row("returned variable", ->(n: Int) { holds(->(n: Int) { returned_var(n) }) })
+row("two passes return", ->(n: Int) { outer_ens(n) })
+row("two passes between return", ->(n: Int) { between_ens(n) })

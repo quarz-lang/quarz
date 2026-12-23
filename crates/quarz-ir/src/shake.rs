@@ -913,6 +913,7 @@ pub fn empty_function(name: String, kind: FuncKind, file: u32, arity: i32) -> Fu
         unused: Default::default(),
         self_given: false,
         scopes: Vec::new(),
+        ensure_entries: Vec::new(),
     }
 }
 

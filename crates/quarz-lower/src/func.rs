@@ -113,6 +113,9 @@ struct Region<'a> {
     /// The exception (or flow) the region's code handles, which a jump
     /// out of it ends (`Inst::Rescuing`).
     rescuing: Option<Reg>,
+    /// The function's register count where the region opened: the
+    /// registers of the code it covers are made from there on.
+    regs_from: Reg,
 }
 
 /// Evaluated call arguments.
@@ -194,6 +197,10 @@ pub struct FnBuilder<'a> {
     /// takes them there (`None`: this function's), so that their order
     /// there stays the source's (an order of this implementation, #2060).
     deferred_lexical: Vec<(Option<usize>, Reg)>,
+    /// What `leave_scopes` cleared before the `ensure` body `leave_regions`
+    /// copies next (`Function::ensure_entries`): the range and what was
+    /// kept.
+    ensure_entry: Option<(Reg, Reg, Vec<Reg>)>,
     /// Inside an `instance_exec` block lowered in place: the register
     /// holding the receiver, which `self` means here.
     self_override: Option<Reg>,
@@ -275,6 +282,7 @@ impl<'a> FnBuilder<'a> {
             nparams: 0,
             drain_calls: Vec::new(),
             deferred_lexical: Vec::new(),
+            ensure_entry: None,
             assigned: HashSet::default(),
             self_override: None,
             loops: Vec::new(),
@@ -282,6 +290,7 @@ impl<'a> FnBuilder<'a> {
                 handler: None,
                 ensure: None,
                 rescuing: None,
+                regs_from: 0,
             }],
             retry_targets: Vec::new(),
             rescuing: Vec::new(),
@@ -435,6 +444,7 @@ impl<'a> FnBuilder<'a> {
             }),
             ensure: None,
             rescuing: None,
+            regs_from: self.func.nregs,
         });
         Some(block)
     }
@@ -490,59 +500,80 @@ impl<'a> FnBuilder<'a> {
 
     /// Leave the handler regions above `depth` (`leave_regions`) and the
     /// blocks lowered in place from `from` on, which a jump out of them
-    /// does: their scopes end in nesting order, a block's variables
-    /// before the `ensure` around it runs, after the one inside it.
-    /// Their other registers (temporaries, a failed pattern's array) are
-    /// cleared after their variables, as the next pass's `ClearRegs`
-    /// would: a value one of them still holds is released with the
-    /// block's variables, not when the function ends. `keep` are the
-    /// registers the jump carries a value in.
+    /// does. `keep` are the registers the jump carries a value in.
+    ///
+    /// Before each `ensure` body the jump runs, what it releases of the
+    /// code that `ensure` covers is gone (docs/03 §4, #2039): the
+    /// variables of the blocks lowered in place inside the region are
+    /// released, and every other register made since the region opened is
+    /// cleared at once (`clear_region`): those blocks' temporaries, the
+    /// receiver and arguments of the calls they were given to, what a
+    /// statement the jump cuts short had made. A region with no `ensure`
+    /// body (a `rescue`, a pass's own) is not in the jump's way: its
+    /// blocks end with the next `ensure` out, or with the last step, which
+    /// ends the blocks left and clears their registers (the call the
+    /// outermost was given to is its scope's, which is not left here).
+    /// The order among what one step releases is not specified. (A
+    /// variable that gets its register after this point, written further
+    /// down in a loop or a retried `begin` the jump is in, is not reached:
+    /// #2096.)
     fn leave_scopes(&mut self, depth: usize, from: usize, keep: &[Reg]) -> Vec<Region<'a>> {
-        let top = self.func.nregs;
         let mut kept = self.inline.len();
         let mut restore = Vec::new();
         while self.handlers.len() > depth {
             let inner = self.handlers.len() - 1;
-            let start = (from..kept)
-                .find(|&i| self.inline[i].regions > inner)
-                .unwrap_or(kept);
-            self.end_levels(start, kept, top, keep);
-            kept = start;
+            let region = &self.handlers[inner];
+            if region.ensure.is_some() {
+                let lo = region.regs_from;
+                let start = (from..kept)
+                    .find(|&i| self.inline[i].regions > inner)
+                    .unwrap_or(kept);
+                self.release_levels(start, kept);
+                kept = start;
+                let keep = self.clear_region(lo, kept, keep);
+                self.ensure_entry = Some((lo, self.func.nregs, keep));
+            }
             restore.extend(self.leave_regions(inner));
         }
         let start = from.min(kept);
-        self.end_levels(start, kept, top, keep);
+        self.end_levels(start, kept, keep);
         restore.reverse();
         restore
     }
 
-    /// End the blocks lowered in place `from..to`, innermost first, each
-    /// as its scope ends (docs/03 §4, #2036): its variables are released,
-    /// then its other registers cleared (those allocated before `top`,
-    /// but `keep`), then, for a block inside another of these, the
-    /// registers of the call it was given to (its receiver, its
-    /// arguments, the result it builds: `call_from..regs_from`), before
-    /// the variables of the block around it. The call registers of the
+    /// Clear the registers from `lo` on, but `keep` and the variables of
+    /// the function and of the blocks lowered in place before `levels`,
+    /// which live on (one first assigned in the code left has its
+    /// register there). What was kept.
+    fn clear_region(&mut self, lo: Reg, levels: usize, keep: &[Reg]) -> Vec<Reg> {
+        let mut keep: Vec<Reg> = keep.to_vec();
+        keep.extend(
+            (self.slot_regs.values()).chain(
+                self.inline[..levels]
+                    .iter()
+                    .flat_map(|l| l.slot_regs.values()),
+            ),
+        );
+        let top = self.func.nregs;
+        self.clear_but(lo, top, &keep);
+        keep.retain(|&k| k >= lo && k < top);
+        keep.sort_unstable();
+        keep.dedup();
+        keep
+    }
+
+    /// End the blocks lowered in place `from..to`: their variables are
+    /// released, then their other registers cleared at once (a value one
+    /// still holds goes here, not when the function ends), with those of
+    /// the calls the inner ones were given to. The call registers of the
     /// outermost are its scope's, which is not left here.
-    fn end_levels(&mut self, from: usize, to: usize, top: Reg, keep: &[Reg]) {
-        let mut hi = top;
-        for i in (from..to).rev() {
-            self.release_levels(i, i + 1);
-            let (call_from, regs_from) = (self.inline[i].call_from, self.inline[i].regs_from);
-            self.clear_but(regs_from, hi, keep);
-            if i > from {
-                // (A variable of a scope around the call may have got its
-                // register inside it, `(xs = f).each { .. }`: it goes
-                // with its own scope's variables, as in `close_pass`.)
-                let mut keep: Vec<Reg> = keep.to_vec();
-                keep.extend(
-                    (self.slot_regs.values())
-                        .chain(self.inline.iter().flat_map(|l| l.slot_regs.values())),
-                );
-                self.clear_but(call_from, regs_from, &keep);
-                hi = call_from;
-            }
+    fn end_levels(&mut self, from: usize, to: usize, keep: &[Reg]) {
+        if from >= to {
+            return;
         }
+        self.release_levels(from, to);
+        let lo = self.inline[from].regs_from;
+        self.clear_region(lo, from, keep);
     }
 
     /// Clear the registers `lo..top`, but `keep`.
@@ -1507,6 +1538,14 @@ impl<'a> FnBuilder<'a> {
                 let b = self.new_block();
                 self.term(Term::Jump(b));
                 self.switch(b);
+                if let Some((from, to, keep)) = self.ensure_entry.take() {
+                    self.func.ensure_entries.push(EnsureEntry {
+                        block: b,
+                        from,
+                        to,
+                        keep,
+                    });
+                }
                 self.ensure_body(body);
             }
             if let Some(src) = region.rescuing {
@@ -1652,8 +1691,7 @@ impl<'a> FnBuilder<'a> {
                 self.emit(Inst::Move { dst: r, src: v });
                 v = r;
             }
-            let top = self.func.nregs;
-            self.end_levels(start, kept, top, &[v]);
+            self.end_levels(start, kept, &[v]);
         }
         self.term(Term::ReturnOut(v));
     }
@@ -1672,6 +1710,7 @@ impl<'a> FnBuilder<'a> {
             }),
             ensure: None,
             rescuing: Some(src),
+            regs_from: self.func.nregs,
         });
         let entry = self.new_block();
         self.term(Term::Jump(entry));
@@ -2505,6 +2544,7 @@ impl<'a> FnBuilder<'a> {
                         }),
                         ensure: None,
                         rescuing: None,
+                        regs_from: self.func.nregs,
                     });
                     let entry = self.new_block();
                     self.term(Term::Jump(entry));
@@ -6348,6 +6388,7 @@ impl<'a> FnBuilder<'a> {
                 }),
                 ensure: Some(ensure),
                 rescuing: None,
+                regs_from: self.func.nregs,
             });
             let entry = self.new_block();
             self.term(Term::Jump(entry));
@@ -6396,6 +6437,7 @@ impl<'a> FnBuilder<'a> {
             }),
             ensure: None,
             rescuing: None,
+            regs_from: self.func.nregs,
         });
         let entry = self.new_block();
         self.term(Term::Jump(entry));

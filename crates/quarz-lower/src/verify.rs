@@ -65,6 +65,114 @@ pub struct Violation {
     pub what: String,
 }
 
+/// What the code an `ensure` covers left in its registers where a copy of
+/// the body starts for a jump (`Function::ensure_entries`; docs/03 §4:
+/// what the jump releases is gone before the body runs, #2039). For each
+/// entry, no register of its range that may hold a counted value (`heap`)
+/// and is not kept can hold a value there: on every path to the block,
+/// whatever was written to it was cleared, released or moved out after. A
+/// forward flow of "may hold a value", joined by "on some path"; a
+/// handler is entered from every point of the blocks it covers, with what
+/// any of them had written.
+///
+/// It guards the lowering's emission against a later edit (a clear
+/// dropped, code put between the clear and the body): it trusts what was
+/// kept, and does not see a register made after the jump was lowered (a
+/// variable first written further down in code that runs again, #2096).
+/// It reads what
+/// the lowering wrote, right after it: not the registers a
+/// later pass adds (an inlined callee's, which `handler_clear` answers for
+/// at a handler), nor an exception's road, where each pass ends in its own
+/// cleanup handler (`close_pass`).
+pub fn ensure_entries(f: &Function, heap: &[bool]) -> Vec<Violation> {
+    let n = f.nregs as usize;
+    let nblocks = f.blocks.len();
+    let watched: Vec<bool> = (0..n)
+        .map(|r| {
+            heap.get(r).copied().unwrap_or(true)
+                && (f.ensure_entries.iter())
+                    .any(|e| (e.from..e.to).contains(&(r as Reg)) && !e.keep.contains(&(r as Reg)))
+        })
+        .collect();
+    if !watched.iter().any(|w| *w) {
+        return Vec::new();
+    }
+    // What an instruction leaves in the registers: nil in those it clears,
+    // releases or moves out of, a value in those it writes.
+    let step = |inst: &Inst, at: &mut [bool]| match inst {
+        Inst::ClearRegs { from, to } => {
+            for r in *from..*to {
+                at[r as usize] = false;
+            }
+        }
+        Inst::Release { src } => at[*src as usize] = false,
+        Inst::Take { dst, src } => {
+            at[*src as usize] = false;
+            at[*dst as usize] = true;
+        }
+        _ => {
+            for r in inst.defs() {
+                at[r as usize] = true;
+            }
+        }
+    };
+    let mut at_start: Vec<Vec<bool>> = vec![vec![false; n]; nblocks];
+    let mut work: Vec<usize> = (0..nblocks).rev().collect();
+    let mut queued = vec![true; nblocks];
+    while let Some(bi) = work.pop() {
+        queued[bi] = false;
+        let blk = &f.blocks[bi];
+        let mut at = at_start[bi].clone();
+        // (Entering the handler: what held a value at any point.)
+        let mut any = at.clone();
+        for inst in &blk.insts {
+            step(inst, &mut at);
+            for (a, now) in any.iter_mut().zip(&at) {
+                *a |= *now;
+            }
+        }
+        let mut flow = |to: usize, from: &[bool], work: &mut Vec<usize>| {
+            let mut grew = false;
+            for (t, s) in at_start[to].iter_mut().zip(from) {
+                if *s && !*t {
+                    *t = true;
+                    grew = true;
+                }
+            }
+            if grew && !queued[to] {
+                queued[to] = true;
+                work.push(to);
+            }
+        };
+        for s in quarz_ir::live::successors(blk) {
+            flow(s as usize, &at, &mut work);
+        }
+        if let Some(h) = blk.handler {
+            flow(h.block as usize, &any, &mut work);
+        }
+    }
+    let mut out = Vec::new();
+    for e in &f.ensure_entries {
+        let Some(start) = at_start.get(e.block as usize) else {
+            continue;
+        };
+        for r in e.from..e.to.min(f.nregs) {
+            if watched[r as usize] && !e.keep.contains(&r) && start[r as usize] {
+                out.push(Violation {
+                    block: e.block,
+                    inst: None,
+                    line: 0,
+                    what: format!(
+                        "r{r} may hold a value where an `ensure` body copied for a jump starts (what the jump leaves of r{}..r{} is cleared before it)",
+                        e.from, e.to
+                    ),
+                });
+            }
+        }
+    }
+    out
+}
+
 /// Whether the checks run (`QUARZ_VERIFY_IR`, read once).
 pub fn enabled() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
@@ -273,6 +381,11 @@ pub fn verify(f: &Function, world: &RtWorld, nfuncs: usize, stage: Stage) -> Vec
         v.resumes();
         v.construct_results();
         v.own_blocks();
+        if !f.ensure_entries.is_empty() {
+            let heap = quarz_ir::live::heap_possible(f, &world.methods);
+            let found = ensure_entries(f, &heap);
+            v.out.extend(found);
+        }
         if stage >= Stage::Release {
             v.moves(stage);
         }
@@ -1863,6 +1976,7 @@ fn round_with(
         unused,
         self_given,
         scopes,
+        ensure_entries: _,
     } = old;
     if (
         name,

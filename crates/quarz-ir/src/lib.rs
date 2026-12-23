@@ -119,6 +119,27 @@ pub struct Function {
     /// registers they name.
     #[serde(default)]
     pub scopes: Vec<Scope>,
+    /// Where the lowering copied an `ensure` body for a `return`, a
+    /// `break` or a `next` that leaves it (`EnsureEntry`), for the
+    /// verifier's check right after lowering; emptied after it (no pass
+    /// keeps the block numbers up).
+    #[serde(default)]
+    pub ensure_entries: Vec<EnsureEntry>,
+}
+
+/// An `ensure` body copied for a jump out of the code it covers
+/// (`Function::ensure_entries`): docs/03 §4 has what the jump releases of
+/// that code gone before the body runs.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EnsureEntry {
+    /// The block the copy starts in.
+    pub block: BlockId,
+    /// The registers made in the covered code, `from..to`.
+    pub from: Reg,
+    pub to: Reg,
+    /// Those of them that live on: the variables of the scopes around
+    /// the `ensure`, the value the jump carries.
+    pub keep: Vec<Reg>,
 }
 
 /// A scope of a function's registers (`Function::scopes`): the function's
@@ -214,6 +235,7 @@ impl Function {
             unused: Unused::default(),
             self_given: false,
             scopes: Vec::new(),
+            ensure_entries: Vec::new(),
         }
     }
 

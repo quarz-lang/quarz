@@ -1,0 +1,16 @@
+receiver return: a1 ens
+receiver raise: a1 ens rescued
+between return: b1 ens
+between raise: b1 ens rescued
+pass variable return: t ens
+pending argument return: t ens
+break: ens t1 ;
+next: ens t1 ens t2 ;
+own variable return: ens v
+assigned in a pass return: ens+ v
+assigned receiver return: ens e
+destructured return: ens v
+read by the ensure: ens:x ; x
+returned variable: ens ; v
+two passes return: tb ta a1 b1 ens
+two passes between return: tb b1 ens ta a1

@@ -1466,6 +1466,61 @@ fn a_write_over_a_variable_that_lives_on_in_a_handler_is_found() {
     assert!(!found(Some(6)));
 }
 
+/// #2039: where an `ensure` body copied for a jump starts, nothing the
+/// covered code made may still hold a value but what is kept: a write
+/// that one path does not clear is found, one cleared on every path is
+/// not, nor one on a path that does not reach the body.
+#[test]
+fn a_value_left_where_a_copied_ensure_body_starts_is_found() {
+    use quarz_ir::Term::{Branch, Jump, Return};
+    let write = |r| Inst::SelfRef { dst: r };
+    let clear = Inst::ClearRegs { from: 2, to: 5 };
+    let branch = Branch {
+        cond: 1,
+        then: 1,
+        els: 2,
+    };
+    // Block 3 is the body's entry, for the registers 2..5 but r4, kept.
+    let found = |b1: Vec<Inst>, b2: Vec<Inst>, b2_to: u32| {
+        let mut f = blocks(vec![
+            (vec![write(1), write(2), write(4)], branch.clone(), None),
+            (b1, Jump(3), None),
+            (b2, Jump(b2_to), None),
+            (vec![], Return(1), None),
+            (vec![], Return(1), None),
+        ]);
+        f.ensure_entries = vec![quarz_ir::EnsureEntry {
+            block: 3,
+            from: 2,
+            to: 5,
+            keep: vec![4],
+        }];
+        let heap = vec![true; f.nregs as usize];
+        let found = quarz_lower::verify::ensure_entries(&f, &heap);
+        found.iter().map(|v| v.what.clone()).collect::<Vec<_>>()
+    };
+    // Cleared on both paths; r1 is out of the range.
+    assert!(found(vec![clear.clone()], vec![clear.clone()], 3).is_empty());
+    // One path does not clear r2 (nor r4, which is kept); one writes r3
+    // after its clear.
+    let left = found(vec![clear.clone()], vec![], 3);
+    assert!(
+        left.len() == 1 && left[0].starts_with("r2 may hold"),
+        "{left:?}"
+    );
+    let late = found(vec![clear.clone(), write(3)], vec![clear.clone()], 3);
+    assert!(
+        late.len() == 1 && late[0].starts_with("r3 may hold"),
+        "{late:?}"
+    );
+    // The path that leaves r2 and r3 written does not reach the body.
+    assert!(found(vec![clear.clone()], vec![write(3)], 4).is_empty());
+    // A release and a move out leave nil as a clear does.
+    let ended = vec![Inst::Release { src: 2 }];
+    let moved = vec![Inst::Take { dst: 1, src: 2 }];
+    assert!(found(ended, moved, 3).is_empty());
+}
+
 /// #1971: a scope that names a register the function does not have, and
 /// one left once `regshare` renumbered the registers.
 #[test]
