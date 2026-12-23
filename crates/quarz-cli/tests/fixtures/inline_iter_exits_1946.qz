@@ -13,9 +13,13 @@
 #
 # The variables and temporaries an exception leaves, by what holds them,
 # are inline_iter_raise_1946.qz's and inline_iter_raise_temps_1946.qz's;
-# a method with no handler of its own is release_order_1971.qz's. In the
+# a method with no handler of its own is release_kept_2060.qz's. In the
 # `no end` rows what the call around the block holds goes before the
 # handler, in both twins (#1971; #1986 before it).
+#
+# The order among the values one flow releases is not specified (#2060):
+# where a line has several between two marks, it holds what is
+# implemented, checked when it changes by the sets between the marks.
 class Res
   @name: String
   def initialize(@name: String); end

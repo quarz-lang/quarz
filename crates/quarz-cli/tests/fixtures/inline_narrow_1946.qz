@@ -9,6 +9,10 @@
 # block's activations end before the caller's, and before a handler of
 # the caller runs). Rows i, k, m, n, o, q and r stay calls on a `Direct`
 # too: `--test verify` has which (`a_copy_that_may_raise_...`).
+#
+# The order among the values one flow releases is not specified (#2060):
+# where a line has several between two marks, it holds what is
+# implemented, checked when it changes by the sets between the marks.
 
 class Res
   @name: String

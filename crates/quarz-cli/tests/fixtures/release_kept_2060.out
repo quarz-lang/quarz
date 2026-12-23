@@ -1,0 +1,34 @@
+pass end: pass outer
+  call end: pass outer
+nested end: in mid outer
+  call end: in mid outer
+exec end: pass outer
+  call end: pass outer
+later end: t1 t2 pass outer
+param end: local param
+  call end: local param
+param exec call end: local param
+rescue temp raise: t1 | var
+  call raise: t1 | var
+rescue pass end: pass outer
+  call end: pass outer
+ensure raises end: ensure var rescued
+  call end: ensure var rescued
+rescue raises end: | var rescued
+  call end: | var rescued
+ensure temp end: | var
+  call end: | var
+far receiver end: receiver
+near receiver end: receiver
+rescue pass raise: pass | outer
+  call raise: pass | outer
+ensure raises raise: ensure var rescued
+  call raise: ensure var rescued
+rescue raises raise: | var rescued
+  call raise: | var rescued
+ensure temp raise: t1 | var rescued
+  call raise: t1 | var rescued
+far receiver raise: receiver rescued
+near receiver raise: receiver |
+levels assigned end: u 1 i1 ;
+return rescue raise: (pass e1) pass e1 ;

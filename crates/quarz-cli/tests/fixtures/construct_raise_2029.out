@@ -1,27 +1,27 @@
 in a method 0
-  deinit work local
   deinit init local
+  deinit work local
   deinit field
   rescued
 returned 0
-  deinit work local
   deinit init local
+  deinit work local
   deinit field
   rescued
 in a variable 0
-  deinit work local
   deinit init local
+  deinit work local
   deinit field
   deinit caller local
   rescued
 in a block 0
-  deinit work local
   deinit init local
+  deinit work local
   deinit field
   rescued
 in a lambda 0
-  deinit work local
   deinit init local
+  deinit work local
   deinit field
   rescued
 with a deinitialize 0
@@ -43,27 +43,27 @@ a parameter default 0
   deinit argument
   rescued
 under a handler of the function 0
-  deinit work local
   deinit init local
+  deinit work local
   deinit field
   rescued in the function
   deinit caller local
 0
 in a pass 0
-  deinit work local
   deinit init local
+  deinit work local
   deinit field
-  deinit pass local 1
   deinit caller local
+  deinit pass local 1
   rescued
 under a handler in a pass 0
-  deinit work local
   deinit init local
+  deinit work local
   deinit field
   rescued in the pass
   deinit pass local 1
-  deinit work local
   deinit init local
+  deinit work local
   deinit field
   rescued in the pass
   deinit pass local 2
@@ -202,8 +202,8 @@ a field default
   deinit default field
   rescued
 under a handler of the same function
-  deinit work local
   deinit init local
+  deinit work local
   deinit field
   rescued
 end

@@ -302,11 +302,11 @@ retry
   deinit v1
   rescued
 retry (call)
-  deinit t2
   deinit v2
+  deinit t2
   rescued
-  deinit t1
   deinit v1
+  deinit t1
   rescued
 cancel
   deinit t
@@ -360,8 +360,8 @@ no end raising argument
   rescued
 no end raising argument (call)
   deinit t
-  deinit u
   deinit v
+  deinit u
   deinit outer
   rescued
 filtered receiver

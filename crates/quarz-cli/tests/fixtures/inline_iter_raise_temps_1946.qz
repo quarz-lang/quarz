@@ -11,7 +11,7 @@
 #
 # Skipped: two observable values of one scope (a pass's variable and its
 # temporary, say), and an exception no handler of the method catches
-# (the activation's unwinding): release_order_1971.qz's.
+# (the activation's unwinding): release_kept_2060.qz's.
 class Res
   @name: String
   def initialize(@name: String); end

@@ -1,0 +1,361 @@
+# #2060: what docs/03 §4 guarantees of the releases that can be observed,
+# and nothing else. The guarantees:
+#
+#   K1  `deinitialize` runs once, when the last reference goes.
+#   K2  A variable whose release can be observed lives to the end of its
+#       scope (the method, or each pass of a block) or to its
+#       reassignment, and on a normal end is released there; the
+#       variables of the scope a handler is in live on through the
+#       handler.
+#   K3  What an exception, a `break` or a `return` releases is finalized
+#       before whatever catches that flow (a `rescue`, an `ensure` body,
+#       the caller) goes on.
+#
+# Not specified, and so pinned by no line below: the order among the
+# values one flow releases (the variables of one scope, a variable and a
+# temporary, the scopes one exception or `return` ends at once), the
+# point a temporary is released at on a normal end (somewhere from its
+# last use to the end of its scope), the order of one collection's
+# elements or of one object's fields.
+#
+# Every expected line is derived from K1-K3. Between two marks (the row's
+# label, ` |` written in a handler, ` ensure`, ` 1` and ` ;` written by a
+# later statement, the harness's ` rescued`, the end of the line) there
+# is at most one value, but in the rows below, where the rule forces the
+# order because the values go at different scope ends, not in one flow:
+#
+#   pass, exec, rescue pass (end)   the pass's variable is released at
+#       the pass's end, the method's variable at the method's end, which
+#       comes after the call that ran the pass returned (K2).
+#   nested   the same over three scopes: the inner pass ends inside the
+#       middle one, the middle one inside the method.
+#   later    each `t` goes at the end of its own pass, the first before
+#       the second pass begins; then as `pass`.
+#   param    `local` is the pass's variable and goes at the pass's end.
+#       The block parameter ends there too, but it is not the last
+#       reference: the receiver array is in use by the call until `each`
+#       returns, and `res`'s parameter lives to the end of `res` (K2),
+#       both after the pass's end.
+#   return rescue   `pass` is the inner pass's variable, `e1` the element
+#       of `xs`, a variable of the block around it: the inner pass's end,
+#       then the outer pass's end. The `return` is not taken.
+#   levels assigned   `u` at the inner pass's end, before the outer
+#       pass's next statement prints ` 1`; `ys`, a variable of the outer
+#       pass, lives to that pass's end, after ` 1` and before the
+#       statement after the loop prints ` ;`.
+#
+# A row runs a body where nothing raises (`end`) or one where it does
+# (`raise`); `call` is its twin, the same block given to a method that
+# runs it by `blk.call`, where the block above it is lowered in place.
+#
+# This replaces release_order_1971, which pinned the implemented order.
+# Dropped from it, as they showed nothing but an unspecified order or
+# point:
+# - the `raise` halves of `pass`, `nested`, `exec`, `later`, `param` and
+#   `param exec` (one flow ends several scopes), the `call` twin of
+#   `later` (the elements of one array) and the in-place form of
+#   `param exec` (two variables of one pass);
+# - `late`, `swap`, `captured` (the variables of one scope), `temp`,
+#   `built`, `update`, `near`, `far argument` (two temporaries, or a
+#   temporary and a variable);
+# - `own`, `defaulted`, `given`, `splat`, `keywords`, `keyword splat`,
+#   `mixed`, `returned` (a local and the parameters of one method);
+# - `ensure vars`, `ensure uses`, `ensure break`, `ensure two`,
+#   `ensure exec`, `rescue again` (as `ensure temp` and `rescue temp`
+#   here, with more values on one side of the mark);
+# - `elements`, `elements second`, `elements nested`, `elements map`, the
+#   three `elements return`, `levels return`, `levels raise`,
+#   `levels block`, `levels three`, `levels assigned raise` (the elements
+#   of one array, a receiver's point, the scopes one flow ends);
+# - the `end` half of `rescue temp`, the `raise` half of
+#   `levels assigned`, and `return rescue` where the `return` is taken.
+# The rows kept from it with fewer values: `rescue temp`, `ensure raises`,
+# `rescue raises`, `ensure temp`, `levels assigned`, `return rescue`.
+class Res
+  @name: String
+  def initialize(@name: String); end
+  def name -> String = @name
+  def deinitialize -> Void
+    print " #{@name}"
+  end
+end
+# (Each has a `rescue` of its own, so that none is inlined.)
+def mk(n: String) -> Res
+  begin
+    Res.new(n)
+  rescue TypeError
+    Res.new("no")
+  end
+end
+def boom(n: Int) -> Int
+  begin
+    raise ArgumentError, "x" if n > 0
+    n
+  rescue TypeError
+    0
+  end
+end
+def hold(a: Res, n: Int) -> Int
+  begin
+    a.name.size + n
+  rescue TypeError
+    0
+  end
+end
+
+class Y
+  def one(&blk: (Int) -> Void) -> Void
+    blk.call(1)
+  end
+  def res(r: Res, &blk: (Res) -> Void) -> Void
+    blk.call(r)
+  end
+end
+
+# Two scopes, three, and a block with a receiver.
+def pass_a(y: Y, n: Int) -> Void
+  o = mk("outer")
+  [1].each { |i| t = mk("pass"); boom(n) }
+end
+def pass_b(y: Y, n: Int) -> Void
+  o = mk("outer")
+  y.one { |i| t = mk("pass"); boom(n) }
+end
+def nested_a(y: Y, n: Int) -> Void
+  o = mk("outer")
+  [1].each do |i|
+    t = mk("mid")
+    [1].each { |j| u = mk("in"); boom(n) }
+  end
+end
+def nested_b(y: Y, n: Int) -> Void
+  o = mk("outer")
+  y.one do |i|
+    t = mk("mid")
+    y.one { |j| u = mk("in"); boom(n) }
+  end
+end
+def exec_a(y: Y, n: Int) -> Void
+  o = mk("outer")
+  y.instance_exec { t = mk("pass"); boom(n) }
+end
+def exec_b(y: Y, n: Int) -> Void
+  o = mk("outer")
+  y.one { |i| t = mk("pass"); boom(n) }
+end
+# The outer variable is made after an earlier loop used its registers.
+def later_a(y: Y, n: Int) -> Void
+  [1, 2].each { |i| t = mk("t#{i}"); boom(0) }
+  o = mk("outer")
+  [1].each { |i| t = mk("pass"); boom(n) }
+end
+
+# A block's parameter is held by what gave it: an element of the
+# receiver, a parameter of the method that calls the block.
+def param_a(y: Y, n: Int) -> Void
+  [mk("param")].each { |r| v = mk("local"); boom(n) }
+end
+def param_b(y: Y, n: Int) -> Void
+  y.res(mk("param")) { |r| v = mk("local"); boom(n) }
+end
+def param_exec_b(y: Y, n: Int) -> Void
+  y.res(mk("param")) { |r| v = mk("local"); boom(n) }
+end
+
+# A handler: the temporary of what it covers went (K3), its own scope's
+# variable did not (K2).
+def rescue_temp_a(y: Y, n: Int) -> Void
+  [1].each do |i|
+    v = mk("var")
+    begin
+      hold(mk("t1"), boom(n))
+    rescue ArgumentError
+      print " |"
+    end
+  end
+end
+def rescue_temp_b(y: Y, n: Int) -> Void
+  y.one do |i|
+    v = mk("var")
+    begin
+      hold(mk("t1"), boom(n))
+    rescue ArgumentError
+      print " |"
+    end
+  end
+end
+def rescue_pass_a(y: Y, n: Int) -> Void
+  o = mk("outer")
+  begin
+    [1].each { |i| t = mk("pass"); boom(n + o.name.size * 0) }
+  rescue ArgumentError
+    print " |"
+  end
+end
+def rescue_pass_b(y: Y, n: Int) -> Void
+  o = mk("outer")
+  begin
+    y.one { |i| t = mk("pass"); boom(n + o.name.size * 0) }
+  rescue ArgumentError
+    print " |"
+  end
+end
+# (Nothing after the `ensure` reads or releases `v`: it always raises.)
+def ensure_raises_a(y: Y, n: Int) -> Void
+  [1].each do |i|
+    v = mk("var")
+    begin
+      boom(n + v.name.size * 0)
+    ensure
+      print " ensure"
+      raise ArgumentError, "y"
+    end
+  end
+end
+def ensure_raises_b(y: Y, n: Int) -> Void
+  y.one do |i|
+    v = mk("var")
+    begin
+      boom(n + v.name.size * 0)
+    ensure
+      print " ensure"
+      raise ArgumentError, "y"
+    end
+  end
+end
+def rescue_raises_a(y: Y, n: Int) -> Void
+  [1].each do |i|
+    v = mk("var")
+    begin
+      boom(n + v.name.size * 0)
+      raise ArgumentError, "z"
+    rescue Exception
+      print " |"
+      raise ArgumentError, "y"
+    end
+  end
+end
+def rescue_raises_b(y: Y, n: Int) -> Void
+  y.one do |i|
+    v = mk("var")
+    begin
+      boom(n + v.name.size * 0)
+      raise ArgumentError, "z"
+    rescue Exception
+      print " |"
+      raise ArgumentError, "y"
+    end
+  end
+end
+
+# A handler in a pass that no handler is around: the pass's variable
+# lives on in it, and goes before the caller's handler. (The temporary is
+# made only where the body raises: on a normal end an `ensure` body may
+# run before the temporaries of what it covers.)
+def ensure_temp_a(y: Y, n: Int) -> Void
+  [1].each do |i|
+    v = mk("var")
+    begin
+      hold(mk("t1"), boom(n)) if n > 0
+    ensure
+      print " |"
+    end
+  end
+end
+def ensure_temp_b(y: Y, n: Int) -> Void
+  y.one do |i|
+    v = mk("var")
+    begin
+      hold(mk("t1"), boom(n)) if n > 0
+    ensure
+      print " |"
+    end
+  end
+end
+
+# What a function with no handler made for a call it does not inline goes
+# before the handler of the function that called it; so in one function.
+class Falls
+  @r: Res
+  def initialize(@r: Res); end
+  def fall(n: Int) -> Int
+    begin
+      boom(n)
+    rescue TypeError
+      0
+    end
+  end
+end
+def far_receiver(n: Int) -> Int
+  return far_receiver(n - 2) if n > 1
+  Falls.new(mk("receiver")).fall(n)
+end
+def near_receiver(n: Int) -> Void
+  begin
+    Falls.new(mk("receiver")).fall(n)
+  rescue ArgumentError
+    print " |"
+  end
+end
+
+# A variable of the outer pass assigned where the inner pass's receiver
+# is written is the outer pass's: it outlives the inner pass's variable.
+def levels_assigned(n: Int) -> Void
+  [1].each do |e|
+    (ys = [mk("i1")]).each { |i| u = mk("u"); boom(n) }
+    print " ", ys.size
+  end
+  print " ;"
+end
+
+# #2037: a `rescue` inside a pass, in a block that is a function of its
+# own, with a `return` under it that is not taken: the clause runs,
+# reading the pass's values, and the pass goes on to its end.
+def return_rescue(y: Y, n: Int) -> Void
+  y.one do |k|
+    xs = [mk("e1")]
+    xs.each do |e|
+      t = mk("pass")
+      begin
+        boom(n - 1)
+        return if n > 0
+      rescue ArgumentError
+        print " (", t.name, " ", e.name, ")"
+      end
+    end
+  end
+  print " ;"
+end
+
+def run(name: String, n: Int, f: (Int) -> Void) -> Void
+  print name, n == 0 ? " end:" : " raise:"
+  begin
+    f.call(n)
+  rescue ArgumentError
+    print " rescued"
+  end
+  print "\n"
+end
+def row(name: String, n: Int, a: (Y, Int) -> Void, b: (Y, Int) -> Void) -> Void
+  y = Y.new
+  run(name, n, ->(n: Int) { a.call(y, n) })
+  run("  call", n, ->(n: Int) { b.call(y, n) })
+end
+
+row("pass", 0, ->(y: Y, n: Int) { pass_a(y, n) }, ->(y: Y, n: Int) { pass_b(y, n) })
+row("nested", 0, ->(y: Y, n: Int) { nested_a(y, n) }, ->(y: Y, n: Int) { nested_b(y, n) })
+row("exec", 0, ->(y: Y, n: Int) { exec_a(y, n) }, ->(y: Y, n: Int) { exec_b(y, n) })
+run("later", 0, ->(n: Int) { later_a(Y.new, n) })
+row("param", 0, ->(y: Y, n: Int) { param_a(y, n) }, ->(y: Y, n: Int) { param_b(y, n) })
+run("param exec call", 0, ->(n: Int) { param_exec_b(Y.new, n) })
+row("rescue temp", 1, ->(y: Y, n: Int) { rescue_temp_a(y, n) }, ->(y: Y, n: Int) { rescue_temp_b(y, n) })
+[0, 1].each do |n|
+  row("rescue pass", n, ->(y: Y, n: Int) { rescue_pass_a(y, n) }, ->(y: Y, n: Int) { rescue_pass_b(y, n) })
+  row("ensure raises", n, ->(y: Y, n: Int) { ensure_raises_a(y, n) }, ->(y: Y, n: Int) { ensure_raises_b(y, n) })
+  row("rescue raises", n, ->(y: Y, n: Int) { rescue_raises_a(y, n) }, ->(y: Y, n: Int) { rescue_raises_b(y, n) })
+  row("ensure temp", n, ->(y: Y, n: Int) { ensure_temp_a(y, n) }, ->(y: Y, n: Int) { ensure_temp_b(y, n) })
+  run("far receiver", n, ->(n: Int) { far_receiver(n) })
+  run("near receiver", n, ->(n: Int) { near_receiver(n) })
+end
+run("levels assigned", 0, ->(n: Int) { levels_assigned(n) })
+run("return rescue", 2, ->(n: Int) { return_rescue(Y.new, n) })

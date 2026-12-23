@@ -46,9 +46,9 @@ struct LoopCtx {
     broken: bool,
 }
 
-/// The variables of a scope in the order they are released at its end:
-/// as they were made, but the parameters, the first `nparams`, last
-/// (docs/03 §4, #1971).
+/// The variables of a scope in the order the lowering releases them at
+/// its end: as they were made, but the parameters, the first `nparams`,
+/// last. (An order of this implementation: none is specified, #2060.)
 fn params_last(lexical: &[Reg], nparams: usize) -> Vec<Reg> {
     let (params, locals) = lexical.split_at(nparams.min(lexical.len()));
     locals.iter().chain(params).copied().collect()
@@ -192,7 +192,7 @@ pub struct FnBuilder<'a> {
     /// Lexical variables given a register ahead of where they are first
     /// seen (`declare_ensure_vars`), with the level whose `lexical` list
     /// takes them there (`None`: this function's), so that their order
-    /// there, the order of their releases, stays the source's.
+    /// there stays the source's (an order of this implementation, #2060).
     deferred_lexical: Vec<(Option<usize>, Reg)>,
     /// Inside an `instance_exec` block lowered in place: the register
     /// holding the receiver, which `self` means here.

@@ -7,7 +7,8 @@
 # Each row runs its block where nothing raises (`end`) and where it does
 # (`raise`), lowered in place and, as `call`, given to the native (a
 # closure that is never made keeps the block from being lowered in
-# place). The two print the same. The expected lines are derived from the
+# place). The two print the same but for the order one exception's flow
+# releases in. The expected lines are derived from the
 # rule: the block's code (to ` |`), its variables, its parameters, the
 # receiver, then the caller's next statement (` ;`).
 #
@@ -23,6 +24,10 @@
 # `call raise` where the call has a temporary argument (compiled code
 # releases the receiver before it, #1943), and `call end` of the array
 # literal (held past its statement).
+#
+# The order among the values one flow releases is not specified (#2060):
+# where a line has several between two marks, it holds what is
+# implemented, checked when it changes by the sets between the marks.
 class Res
   @name: String
   def initialize(@name: String); end

@@ -816,9 +816,16 @@ fn the_top_level_finalizes_what_it_holds_before_an_uncaught_exception_is_reporte
         for ((code, out, err), want) in both.into_iter().zip([ran, compiled.unwrap_or(ran)]) {
             assert_eq!(code, Some(status), "{name}: {err}");
             assert_eq!(out, "", "{name}");
-            let lines: Vec<&str> = (err.lines())
+            let mut lines: Vec<&str> = (err.lines())
                 .filter(|l| !l.starts_with("    from "))
                 .collect();
+            // (The order among the values one flow releases is not
+            // specified, #2060: `pass`, `exitin` and `captured` end two
+            // scopes at once. What is: each is finalized before the
+            // report and before `at_exit`.)
+            for run in lines.chunk_by_mut(|a, b| a.starts_with("fin ") && b.starts_with("fin ")) {
+                run.sort_unstable();
+            }
             assert_eq!(lines.join("|"), want, "{name}");
         }
     }
