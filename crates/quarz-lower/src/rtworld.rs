@@ -1049,7 +1049,9 @@ fn native_cog_index(world: &World, cog: u32) -> u32 {
 /// - `quarz_ir::live::numeric_param_of`: `Int`, `Float`;
 /// - the AOT's `unbox`: `bin_types` and `param_num` `Int`, `Float`;
 ///   `param_bool` `Bool`; `Mach::of` for `typed_sigs`' parameters `Int`,
-///   `Float`, `Bool`, `Nil` (`Nil`, as `None`, is boxed there).
+///   `Float`, `Bool`, `Nil` (`Nil`, as `None`, is boxed there);
+/// - `inline::scalar_param` (a parameter whose release no program sees,
+///   #2070): any of the four.
 fn rt_kind(world: &World, t: &Type) -> Option<String> {
     let b = &world.builtin;
     match t {

@@ -2965,33 +2965,38 @@ fn a_copy_that_may_raise_stays_a_call_under_a_handler_or_with_a_block_that_jumps
 /// #2068: in a program with a `deinitialize`, a copy that neither holds
 /// nor is given a value whose release is observed is not cleared at its
 /// return, so `sroa` replaces what it makes: `plain` of
-/// `inline_clear_2068.qz` constructs no `Vec` (one with the clear).
+/// `inline_clear_2068.qz` constructs no `Vec` (one with the clear), nor
+/// does `scalar`, whose copy is given an `Int` parameter of its caller
+/// (#2070). `rest`, the same with a rest parameter, keeps its clear and
+/// the construction (#2071).
 /// A copy given such a value keeps its clear, which the fixture's other
 /// rows print.
 #[test]
 fn a_copy_that_holds_nothing_observable_is_not_cleared_at_its_return() {
     let module = common::lower(include_str!("fixtures/inline_clear_2068.qz"));
-    let f = module
-        .functions
-        .iter()
-        .find(|f| f.name == "main#plain")
-        .expect("plain");
     let vec = class_id(&module, "Vec");
-    let made = f
-        .blocks
-        .iter()
-        .flat_map(|b| b.insts.iter())
-        .filter(|i| {
-            matches!(
-                i,
-                Inst::Call {
-                    kind: quarz_ir::CallKind::Construct { class, .. },
-                    ..
-                } if *class == vec
-            )
-        })
-        .count();
-    assert_eq!(made, 0, "constructions of `Vec` left in `plain`");
+    for (name, left) in [("main#plain", 0), ("main#scalar", 0), ("main#rest", 1)] {
+        let f = module
+            .functions
+            .iter()
+            .find(|f| f.name == name)
+            .unwrap_or_else(|| panic!("no function {name}"));
+        let made = f
+            .blocks
+            .iter()
+            .flat_map(|b| b.insts.iter())
+            .filter(|i| {
+                matches!(
+                    i,
+                    Inst::Call {
+                        kind: quarz_ir::CallKind::Construct { class, .. },
+                        ..
+                    } if *class == vec
+                )
+            })
+            .count();
+        assert_eq!(made, left, "constructions of `Vec` left in `{name}`");
+    }
 }
 
 /// #1946: a pass of a block lowered in place has a cleanup handler of its

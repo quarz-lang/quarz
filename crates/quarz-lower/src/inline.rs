@@ -461,6 +461,26 @@ fn given_observable(s: &Site, held: &[bool]) -> bool {
         .any(|r| held.get(*r as usize).copied().unwrap_or(true))
 }
 
+/// Whether parameter `index` of `f` is a method's, declared of exactly
+/// `Int`, `Float`, `Bool` or `Nil` (`RtParam::ty`, `rtworld::rt_kind`):
+/// no value of those classes has a release a program sees. A block's
+/// parameter has no entry and is not one. Nor is any parameter of
+/// - a method generated with `keywords:` (`RtMethod::keyword_hash`),
+///   whose one argument is the hash of the keywords given while its
+///   `params` list the keywords;
+/// - a method with a rest parameter: a splat argument's elements fill
+///   the parameters before the rest unchecked (#2071), so their declared
+///   classes are not what they hold until that is fixed.
+fn scalar_param(f: &Function, t: &Tables, index: u32) -> bool {
+    let FuncKind::Method(mid) = f.kind else {
+        return false;
+    };
+    (t.methods.get(mid as usize))
+        .filter(|m| !m.keyword_hash && m.params.iter().all(|p| p.kind != RtParamKind::Rest))
+        .and_then(|m| m.params.get(index as usize))
+        .is_some_and(|p| p.ty.is_some())
+}
+
 /// The registers of a copy of `f` that may hold a value whose release
 /// the program sees, the copy's to release: one of an observable class
 /// (`crate::observable`), or one nothing here types. An approximation in
@@ -497,7 +517,8 @@ fn given_observable(s: &Site, held: &[bool]) -> bool {
 ///
 /// But for a copied block's parameters, which are `args` (the block's
 /// `Arg`s: what the callee yields, `needs_handler`), and a `yield`'s
-/// result, which is `yields`.
+/// result, which is `yields`. With `args`, a method's parameter declared
+/// of a scalar class is still not (`scalar_param`, #2070).
 pub(crate) fn observable_regs(f: &Function, t: &Tables, args: bool, yields: bool) -> Vec<bool> {
     let obs = |c: ClassId| t.observable.get(c as usize).copied().unwrap_or(true);
     let method = |m: MethodId| t.methods.get(m as usize);
@@ -511,7 +532,7 @@ pub(crate) fn observable_regs(f: &Function, t: &Tables, args: bool, yields: bool
                     moves.push((*dst, *src));
                     continue;
                 }
-                Inst::Arg { dst, .. } => (*dst, args),
+                Inst::Arg { dst, index } => (*dst, args && !scalar_param(f, t, *index)),
                 Inst::Call {
                     dst,
                     kind: CallKind::Yield,
