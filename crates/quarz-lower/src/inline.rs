@@ -114,11 +114,12 @@ pub fn inline_calls(
     // or a cog's `native class`, whose objects' data the cog's code
     // drops, docs/15), what an inlined callee's registers hold is
     // released at its return, as its activation would be: where the copy
-    // may hold an observable value of its own (`holds_own`, #2068).
-    // Elsewhere that changes nothing the program can see but a std
-    // handle's release (a known gap, #1940), and the clear would keep
-    // `sroa` from replacing the callee's objects. A cog's native methods
-    // alone make only the runtime's values.
+    // may hold an observable value of its own or is given one
+    // (`holds_own`, `given_observable`, #2068).
+    // In a program without such a class that changes nothing the program
+    // can see but a std handle's release (a known gap, #1940), and the
+    // clear would keep `sroa` from replacing the callee's objects. A cog's
+    // native methods alone make only the runtime's values.
     let release = observable.any_base;
     let tables = Tables {
         methods,

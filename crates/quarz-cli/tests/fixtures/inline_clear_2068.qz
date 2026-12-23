@@ -1,0 +1,77 @@
+# #2068: a copy of an inlined callee is cleared at its return only where
+# it may hold, or is given, a value whose release is observed. The rows a
+# copy must still be cleared in (docs/03 §4: a variable is released at
+# its scope's end or its reassignment): the callee's two-writer temporary
+# (`c ? a : b`, `a || b`) is a second reference to what it was given,
+# which a copy left uncleared would keep past the release of
+# - a variable of a copied yielding callee, at the callee's end;
+# - a variable of a block pass, at the pass's end;
+# - a caller's variable, at its reassignment.
+# Each row's first `deinit` line comes before its `1`. `plain` is a copy
+# that is not cleared (`verify.rs` reads its QIR): it prints the same.
+class Res
+  @name: String
+  def initialize(@name: String); end
+  def name -> String = @name
+  def deinitialize
+    puts "  deinit #{@name}"
+  end
+end
+
+data Vec = (x: Int, y: Int)
+
+class K
+  def tern(a: Res?, b: Res?, c: Bool) -> Bool = (c ? a : b).nil?
+  def orr(a: Res?, b: Res?) -> Bool = (a || b).nil?
+  def make(s: String) -> Res = Res.new(s)
+  def add(a: Vec, b: Vec) -> Vec = Vec.new(a.x + b.x, a.y + b.y)
+  def with_res(&blk: (Res) -> Bool) -> Bool
+    r = make("callee variable")
+    yield r
+  end
+  def once(&blk: (Int) -> Bool) -> Bool
+    yield 0
+  end
+end
+
+def callee_var(k: K, c: Bool) -> Bool
+  w = Res.new("w1")
+  z = k.with_res { |s| k.tern(s, w, c) }
+  p 1
+  z
+end
+
+def block_var(k: K) -> Bool
+  w = Res.new("w2")
+  z = k.once do |i|
+    bv = k.make("block variable")
+    k.orr(bv, w)
+  end
+  p 1
+  z
+end
+
+def reassigned(k: K, c: Bool) -> Bool
+  v = Res.new("reassigned variable")
+  w = Res.new("other")
+  z = k.tern(v, w, c)
+  v = w
+  p 1
+  z
+end
+
+def plain -> Int
+  k = K.new
+  v = k.add(Vec.new(1, 2), Vec.new(3, 4))
+  p 1
+  v.x + v.y
+end
+
+puts "callee_var"
+p callee_var(K.new, true)
+puts "block_var"
+p block_var(K.new)
+puts "reassigned"
+p reassigned(K.new, true)
+puts "plain"
+p plain

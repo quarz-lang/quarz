@@ -1,0 +1,18 @@
+callee_var
+  deinit callee variable
+1
+  deinit w1
+false
+block_var
+  deinit block variable
+1
+  deinit w2
+false
+reassigned
+  deinit reassigned variable
+1
+  deinit other
+false
+plain
+1
+10

@@ -2962,6 +2962,38 @@ fn a_copy_that_may_raise_stays_a_call_under_a_handler_or_with_a_block_that_jumps
     assert_eq!(calls("Direct#inner"), 0);
 }
 
+/// #2068: in a program with a `deinitialize`, a copy that neither holds
+/// nor is given a value whose release is observed is not cleared at its
+/// return, so `sroa` replaces what it makes: `plain` of
+/// `inline_clear_2068.qz` constructs no `Vec` (one with the clear).
+/// A copy given such a value keeps its clear, which the fixture's other
+/// rows print.
+#[test]
+fn a_copy_that_holds_nothing_observable_is_not_cleared_at_its_return() {
+    let module = common::lower(include_str!("fixtures/inline_clear_2068.qz"));
+    let f = module
+        .functions
+        .iter()
+        .find(|f| f.name == "main#plain")
+        .expect("plain");
+    let vec = class_id(&module, "Vec");
+    let made = f
+        .blocks
+        .iter()
+        .flat_map(|b| b.insts.iter())
+        .filter(|i| {
+            matches!(
+                i,
+                Inst::Call {
+                    kind: quarz_ir::CallKind::Construct { class, .. },
+                    ..
+                } if *class == vec
+            )
+        })
+        .count();
+    assert_eq!(made, 0, "constructions of `Vec` left in `plain`");
+}
+
 /// #1946: a pass of a block lowered in place has a cleanup handler of its
 /// own where a handler of the function is around it, and none elsewhere:
 /// a function without a handler is lowered as if there were none.
