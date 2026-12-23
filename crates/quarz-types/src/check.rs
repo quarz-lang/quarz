@@ -11182,14 +11182,28 @@ impl Checker {
                 // call `G.of(x)` gives it: a reference and a call are typed
                 // alike, #1871.)
                 let rt = self.fresh_receiver(rt, name);
-                let cands = self.world.lookup_methods(&rt, name);
-                let Some((mid, subst)) = cands.first().cloned() else {
+                let all = self.world.lookup_methods(&rt, name);
+                let Some((first, _)) = all.first().cloned() else {
                     self.error(
                         format!("undefined method `{name}` for {}", self.name(&rt)),
                         expr.span,
                     );
                     return Type::Nothing;
                 };
+                // A procedure's type cannot say it takes a block, and the
+                // handle's `call` passes none: the reference names the
+                // candidates a call without a block could take, as `&:name`
+                // does (`requires_block`), and is refused when there is
+                // none: the method would run without its block (#2081).
+                let open: Vec<_> = (all.iter())
+                    .filter(|(m, _)| !self.world.method(*m).requires_block())
+                    .cloned()
+                    .collect();
+                // (None: refused below, once what refuses the name itself
+                // (its visibility, `initialize`) has spoken.)
+                let needs_block = open.is_empty();
+                let cands = if needs_block { all } else { open };
+                let (mid, subst) = cands[0].clone();
                 let (mid, subst) = match self.by_name_choice(&rt, mid, &cands) {
                     Ok(m) => cands
                         .iter()
@@ -11319,6 +11333,16 @@ impl Checker {
                         self.error(msg, expr.span);
                         return Type::Nothing;
                     }
+                }
+                if needs_block {
+                    self.error(
+                        format!(
+                            "{} requires a block, which a reference cannot give it (in `.:{name}`): call it with its block where it is needed",
+                            self.world.method_signature(self.world.method(first))
+                        ),
+                        expr.span,
+                    );
+                    return Type::Nothing;
                 }
                 let mut subst = subst;
                 subst.insert(SELF_PARAM, Self::self_binding(&self.world, &m, &rt));
@@ -20143,7 +20167,11 @@ impl Checker {
         {
             return Some(RefusedUnchecked::Protected);
         }
-        if m.block.is_some() != block_given && !(m.block_optional && !block_given) {
+        if if block_given {
+            m.block.is_none()
+        } else {
+            m.requires_block()
+        } {
             return Some(RefusedUnchecked::Block);
         }
         None
@@ -22404,7 +22432,7 @@ impl Checker {
         let needs_argument = m.params.iter().any(|p| {
             matches!(p.kind, ParamKind::Positional | ParamKind::KeywordOnly) && p.default.is_none()
         });
-        if needs_argument || (m.block.is_some() && !m.block_optional) {
+        if needs_argument || m.requires_block() {
             return Err(format!(
                 "`{name}` needs {} (`&:{name}` calls it with none)",
                 if needs_argument {

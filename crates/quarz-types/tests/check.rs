@@ -9050,6 +9050,69 @@ fn lexical_lifetimes_by_type() {
     assert_eq!(lexical_vars("x = 1\ns = Task.scope { |sc| sc }"), vec![1]);
 }
 
+/// #2081: a reference names the first method of the name that does not
+/// require a block, whatever the order of the declarations, and is
+/// refused when every one requires a block: the procedure's type cannot
+/// say a block and `call` passes none. The accepted cells run in the
+/// fixture `method_ref_block_2081`. Rows: the receiver (an instance, a
+/// class object, a native's; a union has none), the forms the name has (only the
+/// block one; the block one first; the block-less one first; an
+/// optional block), the reference alone and given with `&`.
+#[test]
+fn a_reference_names_a_method_that_needs_no_block_2081() {
+    let defs = "class C\n  def only(&: (Int) -> Void)\n    yield 1\n  end\n  def named(&b: (Int) -> Int) -> Int = b.call(1)\n  def self.conly(&: (Int) -> Void)\n    yield 1\n  end\n  def bf(&: (Int) -> Void)\n    yield 1\n  end\n  def bf -> Int = 1\n  def lf -> String = \"s\"\n  def lf(&: (Int) -> Void)\n    yield 1\n  end\n  def opt(&b: ((Int) -> Int)? = nil) -> Int = 0\nend\nclass D\n  def bf(&: (Int) -> Void)\n    yield 1\n  end\nend\n";
+    let err = |src: &str, msg: &str| err(&format!("{defs}{src}"), msg);
+    let ok = |src: &str| ok(&format!("{defs}{src}"));
+    // Every method of the name requires a block.
+    err(
+        "r = C.new.:only",
+        "only(&: (Int) -> Void) -> Void requires a block, which a reference cannot give it (in `.:only`): call it with its block where it is needed",
+    );
+    err(
+        "r = C.new.:named",
+        "requires a block, which a reference cannot give it (in `.:named`)",
+    );
+    err(
+        "r = C.:conly",
+        "requires a block, which a reference cannot give it (in `.:conly`)",
+    );
+    err(
+        "p [C.new].map(&C.new.:only)",
+        "requires a block, which a reference cannot give it (in `.:only`)",
+    );
+    err(
+        "r = [1].:sort_by",
+        "requires a block, which a reference cannot give it (in `.:sort_by`)",
+    );
+    // What refuses the name itself speaks first.
+    err(
+        "class I\n  def initialize(&b: (Int) -> Int)\n  end\nend\nr = I.new { |x| x }.:initialize",
+        "`initialize` is called only by `new` and by `super` in `initialize` (in `.:initialize`)",
+    );
+    err(
+        "class P\n  private def pb(&: (Int) -> Void)\n    yield 1\n  end\nend\nr = P.new.:pb",
+        "`pb` is private (in `.:pb`)",
+    );
+    // The block-less form is the one named, declared first or second.
+    ok("x: Int = C.new.:bf.call");
+    ok("x: String = C.new.:lf.call");
+    err(
+        "x: String = C.new.:bf.call",
+        "cannot assign Int to `x` of type String",
+    );
+    // A native's: the type is the block-less form's, an Enumerator.
+    ok("e: Enumerator[Int] = [1, 2].:each.call");
+    ok("e: Enumerator[Int] = 3.:times.call");
+    // An optional block is left out, as in a call without one.
+    ok("x: Int = C.new.:opt.call");
+    // A union receiver has no reference, as before (the lookup is by
+    // one class).
+    err(
+        "def g(u: C | D) -> Int = u.:bf.call",
+        "undefined method `bf` for C | D",
+    );
+}
+
 #[test]
 fn reraise_block_params_narrowing() {
     ok("begin\n  raise \"x\"\nrescue ArgumentError\n  raise\nend");

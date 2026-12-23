@@ -1,0 +1,78 @@
+# #2081: a method reference names the first method of the name that does
+# not require a block, as `&:name` does: a procedure's type cannot say a
+# block and the reference's `call` passes none. A reference to a name
+# whose every method requires one is refused (the checker's test
+# `a_reference_names_a_method_that_needs_no_block_2081`).
+#
+# Rows: the natives with a block-less form (the run time took that form
+# already, while the type said the block form's result); a class with
+# the block form declared first, and one with it declared second; a
+# class method; an optional block; `&obj.:name` given as a block; an
+# extension's overloads. (A union receiver has no reference at all, as
+# before: the checker's test.)
+
+class First
+  def d(&: (Int) -> Void)
+    yield 5
+  end
+
+  def d -> Int = 9
+
+  def self.make(&: (Int) -> Void)
+    yield 1
+  end
+
+  def self.make -> String = "made"
+
+  def opt(&b: ((Int) -> Int)? = nil) -> Int = b ? b.call(1) : 0
+
+  def twice(x: Int, &: (Int) -> Void) -> Int
+    yield x
+    x
+  end
+
+  def twice(x: Int) -> Int = x * 2
+end
+
+class Second
+  def d -> Int = 7
+
+  def d(&: (Int) -> Void)
+    yield 5
+  end
+end
+
+module Ext
+  extension Int
+    def steps(&: (Int) -> Void)
+      yield self
+    end
+
+    def steps -> Array[Int] = [self, self + 1]
+  end
+end
+
+puts "natives"
+e = [1, 2].:each
+p e.call.to_a
+t = 3.:times
+p t.call.to_a
+u = 3.:upto
+p u.call(5).to_a
+s = [1, 2, 3].:each_slice
+p s.call(2).to_a
+
+puts "declaration order"
+p First.new.:d.call
+p Second.new.:d.call
+
+puts "class method, optional block"
+p First.:make.call
+p First.new.:opt.call
+
+puts "given as a block"
+p [1, 2].map(&First.new.:twice)
+
+puts "extension"
+using Ext
+p 4.:steps.call
