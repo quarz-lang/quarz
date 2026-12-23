@@ -19073,8 +19073,8 @@ fn a_fit_stands_when_the_next_candidate_is_refused_unchecked_1999() {
     }
     // With two fits of an undecided receiver the kept one is still undone
     // at the refused candidate: the choice between them compares their
-    // parameters and would read what it inferred. These pin today's
-    // verdicts, which depend on the declaration order (#2055), not a rule.
+    // parameters, and reads nothing of what a fit inferred
+    // (`the_choice_among_fits_does_not_depend_on_the_declaration_order_2055`).
     let two = |k: &str, c: &str| {
         format!("class G[T]\n  var @v: T? = nil\n  def initialize; end\n  def set(x: T) -> Void\n    @v = x\n  end\n  def go(a: Int) -> String = \"R\"\n  {k}\n  {c}\nend\ng = G.new\np(g.go(1) {{ |x| 2 }})\ng.set(3)\n")
     };
@@ -19087,6 +19087,71 @@ fn a_fit_stands_when_the_next_candidate_is_refused_unchecked_1999() {
         k,
         "def go(a: T | Int, &b: (Int) -> Object) -> String = \"C\"",
     ));
+}
+
+/// #2055: the choice among the overloads that fit a call compares their
+/// parameters with the receiver's type arguments as decided before the
+/// call. What the last fit tried inferred for an undecided one was read,
+/// so the verdict depended on the order of the declarations. A matrix:
+/// the other block-taking overload's parameter (rows), with and without
+/// a third overload the call cannot take (blockless, or private), in
+/// every order of the declarations. The expectation is the rule's: with
+/// `T` undecided, `Int` is within `T | Int` whatever `T` is and the first
+/// overload is the more specific; it is within none of `T?`, `T | String`,
+/// `Comparable[T]` and `T`, nor they within it, and the call is ambiguous.
+/// With the receiver annotated (`T` = `Int`) the same calls are decided
+/// by the decided type, in every order as well.
+#[test]
+fn the_choice_among_fits_does_not_depend_on_the_declaration_order_2055() {
+    let k = "def go(a: Int, &b: (Int) -> T) -> String = \"K\"";
+    let thirds = [
+        None,
+        Some("def go(a: Int) -> String = \"R\""),
+        Some("private def go(a: Int, b: Int, &c: (Int) -> Int) -> String = \"P\""),
+    ];
+    // (The other overload's parameter, whether the call is accepted with
+    // `T` undecided, and with `T` = `Int`.)
+    let rows = [
+        ("T | Int", true, false),
+        ("T?", false, true),
+        ("T | String", false, true),
+        ("Comparable[T]", false, true),
+        ("T", false, false),
+    ];
+    for (param, undecided, decided) in rows {
+        let c = format!("def go(a: {param}, &b: (Int) -> Object) -> String = \"C\"");
+        for third in thirds {
+            let mut decls: Vec<&str> = vec![k, &c];
+            decls.extend(third);
+            // (Every order: the rotations of the list and of its reverse.)
+            let mut orders: Vec<Vec<&str>> = Vec::new();
+            for i in 0..decls.len() {
+                let mut o = decls.clone();
+                o.rotate_left(i);
+                orders.push(o.clone());
+                o.reverse();
+                orders.push(o);
+            }
+            for order in orders {
+                for (new, accepted) in [("G.new", undecided), ("G[Int].new", decided)] {
+                    let src = format!(
+                        "class G[T]\n  var @v: T? = nil\n  def initialize; end\n  def set(x: T) -> Void\n    @v = x\n  end\n  {}\nend\ng = {new}\np(g.go(1) {{ |x| 2 }})\ng.set(3)\n",
+                        order.join("\n  ")
+                    );
+                    let errors = diagnostics(&src);
+                    if accepted {
+                        assert!(errors.is_empty(), "{src}: {errors:?}");
+                    } else {
+                        assert_eq!(errors.len(), 1, "{src}: {errors:?}");
+                        assert!(
+                            errors[0].contains("the call of `go` is ambiguous"),
+                            "{src}: {errors:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
 }
 
 /// #1993: a fit other than the first candidate's is kept only where the
