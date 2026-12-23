@@ -2941,15 +2941,23 @@ fn a_copy_that_may_raise_stays_a_call_under_a_handler_or_with_a_block_that_jumps
 /// return, so `sroa` replaces what it makes: `plain` of
 /// `inline_clear_2068.qz` constructs no `Vec` (one with the clear), nor
 /// does `scalar`, whose copy is given an `Int` parameter of its caller
-/// (#2070). `rest`, the same with a rest parameter, keeps its clear and
-/// the construction (#2071).
-/// A copy given such a value keeps its clear, which the fixture's other
-/// rows print.
+/// (#2070), nor `rest`, the same with a rest parameter after it (a splat
+/// gives the rest only, #2071), nor `keyword`, given a keyword-only
+/// `Int`. `given_rest`, whose copy is given the rest itself, keeps its
+/// clear and the construction.
+/// A copy given a value whose release is observed keeps its clear too,
+/// which the fixture's other rows print.
 #[test]
 fn a_copy_that_holds_nothing_observable_is_not_cleared_at_its_return() {
     let module = common::lower(include_str!("fixtures/inline_clear_2068.qz"));
     let vec = class_id(&module, "Vec");
-    for (name, left) in [("main#plain", 0), ("main#scalar", 0), ("main#rest", 1)] {
+    for (name, left) in [
+        ("main#plain", 0),
+        ("main#scalar", 0),
+        ("main#rest", 0),
+        ("main#keyword", 0),
+        ("main#given_rest", 1),
+    ] {
         let f = module
             .functions
             .iter()

@@ -464,19 +464,20 @@ fn given_observable(s: &Site, held: &[bool]) -> bool {
 /// Whether parameter `index` of `f` is a method's, declared of exactly
 /// `Int`, `Float`, `Bool` or `Nil` (`RtParam::ty`, `rtworld::rt_kind`):
 /// no value of those classes has a release a program sees. A block's
-/// parameter has no entry and is not one. Nor is any parameter of
-/// - a method generated with `keywords:` (`RtMethod::keyword_hash`),
-///   whose one argument is the hash of the keywords given while its
-///   `params` list the keywords;
-/// - a method with a rest parameter: a splat argument's elements fill
-///   the parameters before the rest unchecked (#2071), so their declared
-///   classes are not what they hold until that is fixed.
+/// parameter has no entry and is not one, nor is any parameter of a
+/// method generated with `keywords:` (`RtMethod::keyword_hash`), whose
+/// one argument is the hash of the keywords given while its `params`
+/// list the keywords. A `*rest` and a `**rest` are declared an `Array`
+/// and a `Hash` and so are not either. The other parameters of a method
+/// with a rest are what they are declared, positional before it and
+/// keyword-only after it: a splat argument gives the rest only (#2071),
+/// and a keyword binds by name.
 fn scalar_param(f: &Function, t: &Tables, index: u32) -> bool {
     let FuncKind::Method(mid) = f.kind else {
         return false;
     };
     (t.methods.get(mid as usize))
-        .filter(|m| !m.keyword_hash && m.params.iter().all(|p| p.kind != RtParamKind::Rest))
+        .filter(|m| !m.keyword_hash)
         .and_then(|m| m.params.get(index as usize))
         .is_some_and(|p| p.ty.is_some())
 }

@@ -10,8 +10,10 @@
 # Each row's first `deinit` line comes before its `1`. `plain` is a copy
 # that is not cleared (`verify.rs` reads its QIR): it prints the same.
 # So is `scalar`, whose copy is given a parameter of its caller declared
-# `Int` (#2070). `rest` is `scalar` with a rest parameter, whose copy
-# keeps its clear (#2071).
+# `Int` (#2070). `rest` is `scalar` with a rest parameter after it: the
+# same (a splat gives the rest only, #2071, so `n` is an `Int`). So is
+# `keyword`, given a keyword-only `Int` after a rest. `given_rest` is
+# given the rest itself, an array: its copy keeps its clear.
 class Res
   @name: String
   def initialize(@name: String); end
@@ -84,6 +86,20 @@ def rest(n: Int, *xs: Int) -> Int
   v.x + v.y + xs.size
 end
 
+def keyword(*xs: Int, k: Int = 2) -> Int
+  v = twice(Vec.new(1, 2), k)
+  p 1
+  v.x + v.y + xs.size
+end
+
+def sized(v: Vec, xs: Array[Int]) -> Vec = Vec.new(v.x * xs.size, v.y)
+
+def given_rest(n: Int, *xs: Int) -> Int
+  v = sized(Vec.new(1, 2), xs)
+  p 1
+  v.x + v.y + n
+end
+
 puts "callee_var"
 p callee_var(K.new, true)
 puts "block_var"
@@ -96,3 +112,7 @@ puts "scalar"
 p scalar(3)
 puts "rest"
 p rest(3, 4)
+puts "keyword"
+p keyword(4, k: 3)
+puts "given_rest"
+p given_rest(3, 4, 5)
