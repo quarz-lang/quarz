@@ -113,11 +113,13 @@ pub fn inline_calls(
     // In a program with a base class of `observable` (a `deinitialize`,
     // or a cog's `native class`, whose objects' data the cog's code
     // drops, docs/15), what an inlined callee's registers hold is
-    // released at its return, as its activation would be. Elsewhere that
-    // changes nothing the program can see but a std handle's release (a
-    // known gap, #1940), and the clear would keep `sroa` from replacing
-    // the callee's objects. A cog's native methods alone make only the
-    // runtime's values.
+    // released at its return, as its activation would be: where the copy
+    // may hold an observable value of its own or is given one
+    // (`holds_own`, `given_observable`, #2068).
+    // In a program without such a class that changes nothing the program
+    // can see but a std handle's release (a known gap, #1940), and the
+    // clear would keep `sroa` from replacing the callee's objects. A cog's
+    // native methods alone make only the runtime's values.
     let release = observable.any_base;
     let tables = Tables {
         methods,
@@ -143,8 +145,11 @@ fn inline_pass(functions: &mut [Function], tables: &Tables, release: bool) {
     // site, `out_of_order`.)
     let eligible: Vec<bool> = orig.iter().map(eligible_callee).collect();
     let yields: Vec<bool> = orig.iter().map(yield_callee).collect();
+    let own: Vec<bool> = (orig.iter())
+        .map(|f| release && holds_own(f, tables))
+        .collect();
     for g in functions.iter_mut() {
-        inline_into(g, &orig, &eligible, &yields, tables, release);
+        inline_into(g, &orig, &eligible, &yields, &own, tables, release);
     }
 }
 
@@ -426,6 +431,36 @@ fn may_raise_any(f: &Function) -> bool {
     })
 }
 
+/// Whether a copy of `f` may hold, in a register of its own, a value whose
+/// release the program sees (`observable_regs`, a `yield`'s result
+/// counted): its registers are cleared at its return then, so that a
+/// variable of the callee goes at the callee's end (docs/03 §4). A copy
+/// that holds none, and is given none (`given_observable`), is not
+/// cleared: the clear would release nothing a program can see, and it
+/// keeps `sroa` from replacing the callee's objects (#2068).
+///
+/// An approximation that clears more copies than needed, as
+/// `observable_regs` is one: it costs `sroa`, never a release.
+fn holds_own(f: &Function, t: &Tables) -> bool {
+    observable_regs(f, t, false, true).iter().any(|o| *o)
+}
+
+/// Whether the call gives the callee (its receiver, an argument, its
+/// block) a value whose release the program may see: `held` is the
+/// caller's `observable_regs`, its own parameters counted, and a
+/// register it does not know (one an earlier copy added) counts. A
+/// copy's parameters are registers of its own that hold a second
+/// reference to what the caller gave, and one that several writers
+/// define (`c ? a : b`) is not forwarded away: left uncleared it would
+/// keep the value past the caller's release of its variable (docs/03 §4;
+/// the first review of #2068).
+fn given_observable(s: &Site, held: &[bool]) -> bool {
+    (s.recv.iter())
+        .chain(s.args.iter().flatten())
+        .chain(s.block.iter())
+        .any(|r| held.get(*r as usize).copied().unwrap_or(true))
+}
+
 /// The registers of a copy of `f` that may hold a value whose release
 /// the program sees, the copy's to release: one of an observable class
 /// (`crate::observable`), or one nothing here types. An approximation in
@@ -703,9 +738,16 @@ fn inline_into(
     orig: &[Function],
     eligible: &[bool],
     yields: &[bool],
+    own: &[bool],
     tables: &Tables,
     release: bool,
 ) {
+    // What the caller's registers may hold, for `given_observable`.
+    let held = if release {
+        observable_regs(g, tables, true, true)
+    } else {
+        Vec::new()
+    };
     let methods = tables.methods;
     let blocks = std::mem::take(&mut g.blocks);
     // The blocks reading each register: a literal block's register read
@@ -766,6 +808,7 @@ fn inline_into(
                 continue;
             };
             let f = &orig[s.fid as usize];
+            let clear_copy = own[s.fid as usize] || (release && given_observable(&s, &held));
             // A literal block, made here and read by this call alone, which
             // can be copied at the callee's `yield`s (the module's doc).
             let literal = match s.block {
@@ -1178,9 +1221,11 @@ fn inline_into(
                         });
                         nb.lines.push(term_line);
                         // What the callee's registers hold goes at its
-                        // return (a receiver it was the last to use, a
-                        // temporary, finalized there).
-                        if release {
+                        // return (a variable of its own, a temporary,
+                        // finalized there), where they may hold a value
+                        // of its own whose release is observed, or a
+                        // second reference to one the caller gave.
+                        if clear_copy {
                             nb.insts.push(Inst::ClearRegs {
                                 from: base_reg,
                                 to: base_reg + f.nregs,
