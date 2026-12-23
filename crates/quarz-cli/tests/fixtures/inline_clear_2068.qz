@@ -9,6 +9,8 @@
 # - a caller's variable, at its reassignment.
 # Each row's first `deinit` line comes before its `1`. `plain` is a copy
 # that is not cleared (`verify.rs` reads its QIR): it prints the same.
+# So is `scalar`, whose copy is given a parameter of its caller declared
+# `Int` (#2070).
 class Res
   @name: String
   def initialize(@name: String); end
@@ -67,6 +69,14 @@ def plain -> Int
   v.x + v.y
 end
 
+def twice(v: Vec, n: Int) -> Vec = Vec.new(v.x * n, v.y * n)
+
+def scalar(n: Int) -> Int
+  v = twice(Vec.new(1, 2), n)
+  p 1
+  v.x + v.y
+end
+
 puts "callee_var"
 p callee_var(K.new, true)
 puts "block_var"
@@ -75,3 +85,5 @@ puts "reassigned"
 p reassigned(K.new, true)
 puts "plain"
 p plain
+puts "scalar"
+p scalar(3)
