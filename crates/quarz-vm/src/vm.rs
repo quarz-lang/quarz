@@ -1994,15 +1994,14 @@ impl Interp {
         // the last call boundary, so their `deinitialize`s run here. When
         // an exception leaves the top level too: its scope has ended, so
         // what it held is finalized before the exception is reported
-        // (docs/03 §4, #2028), as `call_ended` does for a method. Not on
-        // an `exit` (a `SystemExit` too), which `at_exit` blocks are still
-        // to handle: its order is not decided yet.
+        // (docs/03 §4, #2028), as `call_ended` does for a method. An
+        // `exit` is such an exception (`SystemExit`): what the top level
+        // held is finalized before the `at_exit` blocks run, as in
+        // compiled code (#2062).
         drop(act);
         let ended = match &r {
             Ok(_) => true,
-            Err(flow @ Flow::Raise(e)) => {
-                !self.defers_finalize(flow) && !self.exception_is_a(e, self.program.exc.system_exit)
-            }
+            Err(flow @ Flow::Raise(_)) => !self.defers_finalize(flow),
             Err(_) => false,
         };
         if ended && crate::deinit::pending() {
