@@ -164,12 +164,13 @@ row() {
     crates/quarz-syntax/src/doc.rs) crate quarz-syntax; cli doc ;;
     crates/quarz-syntax/*)
       crate quarz-syntax; cli grammar diagnostics; add check-diff - "$f" ;;
-    # The lowering and the IR passes.
+    # The lowering and the IR passes. (`run` pins where values are
+    # finalized on both back ends, which a pass can move, #2064.)
     crates/quarz-lower/src/seed.rs)
-      crate quarz-lower; cli verify copies; add std-set - "$f" ;;
-    crates/quarz-lower/src/func/quote.rs) crate quarz-lower; cli verify copies quoted ;;
-    crates/quarz-lower/*) crate quarz-lower; cli verify copies ;;
-    crates/quarz-ir/*) crate quarz-ir; cli verify copies ;;
+      crate quarz-lower; cli verify copies run; add std-set - "$f" ;;
+    crates/quarz-lower/src/func/quote.rs) crate quarz-lower; cli verify copies run quoted ;;
+    crates/quarz-lower/*) crate quarz-lower; cli verify copies run ;;
+    crates/quarz-ir/*) crate quarz-ir; cli verify copies run ;;
     # The generator of compiled code (`copies` compiles its programs).
     crates/quarz-aot/*) crate quarz-aot; cli copies ;;
     # The runtime: the scheduler and its natives, the natives of one
@@ -189,7 +190,7 @@ row() {
     crates/quarz-vm/src/natives/collections.rs | crates/quarz-vm/src/natives/enumerable.rs) crate quarz-vm; cli builtins copies; module_tests collection ;;
     crates/quarz-vm/src/natives/numeric.rs | crates/quarz-vm/src/natives/math.rs) crate quarz-vm; cli builtins; module_tests numeric ;;
     crates/quarz-vm/src/native_ext.rs | crates/quarz-vm/src/ffi*.rs) crate quarz-vm; cli native ;;
-    crates/quarz-vm/*) crate quarz-vm; cli builtins copies ;;
+    crates/quarz-vm/*) crate quarz-vm; cli builtins copies run ;;
     crates/quarz-ext/*) crate quarz-ext; cli native ;;
     crates/quarz-ext-macros/*) cli native ;;
     crates/quarz-cog/*) crate quarz-cog; cli cogs ;;
