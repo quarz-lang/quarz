@@ -1,0 +1,24 @@
+several arguments, the same type
+a,*r: a=1 r=[2, 3] sum=5
+*r: r=[1, 2, 3] sum=6
+a,b,*r: b=2 r=[3] sum=3
+several arguments, different types
+a,*r: a=1 r=[2, "x"] i3,s1
+*r: r=[1, 2, "x"] i2,i3,s1
+a,b,*r: b=2 r=["x"] sizes=[1]
+one tuple, the same type
+a,*r: a=1 r=[2, 3] sum=5
+a,b,*r: b=2 r=[3] sum=3
+one tuple, different types
+a,*r: a=1 r=[2, "x"] i3,s1
+a,b,*r: b=2 r=["x"] sizes=[1]
+*r (no spread): 1 element, its last 1
+kept and called later
+a=4 r=[5, 6] sum=11
+a=4 r=[5, "yz"] i6,s2
+i8,i9,s3
+an annotation the union fits
+i3,s1
+no parameters to bind
+lambda: 1 2 x
+[2, 2]

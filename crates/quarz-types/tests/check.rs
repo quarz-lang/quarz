@@ -18971,6 +18971,62 @@ fn an_array_element_is_not_spread() {
     ok("ts: Array[[Int, Int, String]] = [[1, 2, \"x\"]]\nts.each { |a, *r| p r }");
 }
 
+/// #2079: a block's `*rest` takes the arguments left from its position
+/// on, as an array of the union of their types, for several arguments as
+/// for a spread tuple (the test above). The accepted cells run in the
+/// fixture `block_rest_2079`; here what the checker says: the refused
+/// uses of an element as the first argument's type (`|a, *r|`, `|*r|`,
+/// a kept block), the type `r` has (one type where what is left is of
+/// one type, the union otherwise), an annotation, and two refusals that were there
+/// before and bound the rule (one argument left at least; a parameter
+/// after the rest).
+#[test]
+fn a_blocks_rest_takes_the_arguments_left_2079() {
+    let defs = "def e(&: (Int, Int, String) -> Void)\n  yield 1, 2, \"x\"\nend\ndef s(&: (Int, Int, Int) -> Void)\n  yield 1, 2, 3\nend\ndef k(&b: (Int, Int, String) -> Int) -> (Int, Int, String) -> Int = b\n";
+    let err = |src: &str, msg: &str| err(&format!("{defs}{src}"), msg);
+    let ok = |src: &str| ok(&format!("{defs}{src}"));
+    // An element, or the array, used as of the first argument's type
+    // alone: refused (accepted before, to fail at run time).
+    err(
+        "e { |a, *r| r.each { |x| puts x + 1 } }",
+        "Array[Int | String]",
+    );
+    err(
+        "e { |*r| r.each { |x| puts x + 1 } }",
+        "Array[Int | String]",
+    );
+    err(
+        "e { |a, *r| x: Array[Int] = r }",
+        "cannot assign Array[Int | String] to `x` of type Array[Int]",
+    );
+    err(
+        "f = k { |a, *r| x: Array[Int] = r\n a }\np f.call(1, 2, \"x\")",
+        "cannot assign Array[Int | String] to `x` of type Array[Int]",
+    );
+    // What is left is of one type: that type's array; else the union's.
+    ok("e { |a, b, *r| x: Array[String] = r }");
+    ok("s { |a, *r| x: Array[Int] = r }");
+    ok("s { |*r| x: Array[Int] = r\n p r.sum }");
+    ok("e { |a, *r| x: Array[Int | String] = r }");
+    // An annotation is checked against the union.
+    err(
+        "e { |a, *r: Int| p r }",
+        "block parameter `r` is annotated Int but receives Int | String",
+    );
+    ok("e { |a, *r: (Int | String)| p r }");
+    ok("s { |a, *r: Int| p r.sum }");
+    // One argument at least is left for the rest.
+    err(
+        "e { |a, b, c, *r| p r }",
+        "block takes 3 parameter(s) but 4 are declared",
+    );
+    // A parameter after the rest is a keyword, as a method's is.
+    err(
+        "e { |*r, a| p r }",
+        "the block requires the keyword `a`, which `e` does not pass",
+    );
+}
+
 #[test]
 fn a_module_or_abstract_class_written_as_a_type_argument_is_checked() {
     // #509: written as the argument of a `Type[T]` parameter, a module or

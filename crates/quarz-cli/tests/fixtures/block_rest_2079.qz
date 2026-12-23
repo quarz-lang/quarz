@@ -1,0 +1,88 @@
+# #2079: a block's `*rest` takes what is left from its position on, as an
+# array of the union of those types (`World::tuple_element`), whether the
+# procedure's type gives one tuple, spread, or several arguments. The
+# several-argument cells with different types were typed by the first
+# argument alone, and the body ran with a value its type did not admit.
+#
+# Axes: source (one tuple spread; several arguments) x types (the same;
+# different) x form (`|a, *r|`, `|*r|`, `|a, b, *r|`) x block (a literal
+# block; a block kept and called later). Each cell uses the elements of
+# `r` as their checked type allows (arithmetic where it is `Array[Int]`,
+# `size` where it is `Array[String]`, a `case/in` over the members where
+# it is a union's) and, but the kept `|*r|`, prints `r`.
+#
+# Cells skipped: `|*r|` over one tuple is no spread (one parameter takes
+# the tuple: `r` is an array of it), shown once; a kept block has three
+# cells only, over several arguments (the same types with `|a, *r|`,
+# different ones with `|a, *r|` and `|*r|`): keeping a block does not
+# change how its parameters are bound, so its other forms and the tuple
+# sources are the literal block's; the refused cells
+# (`|a, b, c, *r|` over three: one argument at least is left for the
+# rest; an annotation narrower than the union; a parameter after the
+# rest, which is a keyword) are the checker's test
+# (`a_blocks_rest_takes_the_arguments_left_2079`); `&:name` and a lambda
+# given as the block are no blocks with parameters of their own to bind
+# (no rest), shown once. One row beside the axes: an annotation on the
+# rest that the union fits.
+
+def same_args(&: (Int, Int, Int) -> Void)
+  yield 1, 2, 3
+end
+
+def diff_args(&: (Int, Int, String) -> Void)
+  yield 1, 2, "x"
+end
+
+def same_tuple(&: ([Int, Int, Int]) -> Void)
+  yield [1, 2, 3]
+end
+
+def diff_tuple(&: ([Int, Int, String]) -> Void)
+  yield [1, 2, "x"]
+end
+
+def keep_same(&b: (Int, Int, Int) -> String) -> (Int, Int, Int) -> String = b
+
+def keep_diff(&b: (Int, Int, String) -> String) -> (Int, Int, String) -> String = b
+
+def one(v: Int | String) -> String
+  case v
+  in Int => i then "i#{i + 1}"
+  in String => s then "s#{s.size}"
+  end
+end
+
+puts "several arguments, the same type"
+same_args { |a, *r| puts "a,*r: a=#{a} r=#{r.inspect} sum=#{r.sum}" }
+same_args { |*r| puts "*r: r=#{r.inspect} sum=#{r.sum}" }
+same_args { |a, b, *r| puts "a,b,*r: b=#{b} r=#{r.inspect} sum=#{r.sum}" }
+
+puts "several arguments, different types"
+diff_args { |a, *r| puts "a,*r: a=#{a} r=#{r.inspect} #{r.map { |v| one(v) }.join(",")}" }
+diff_args { |*r| puts "*r: r=#{r.inspect} #{r.map { |v| one(v) }.join(",")}" }
+diff_args { |a, b, *r| puts "a,b,*r: b=#{b} r=#{r.inspect} sizes=#{r.map(&:size).inspect}" }
+
+puts "one tuple, the same type"
+same_tuple { |a, *r| puts "a,*r: a=#{a} r=#{r.inspect} sum=#{r.sum}" }
+same_tuple { |a, b, *r| puts "a,b,*r: b=#{b} r=#{r.inspect} sum=#{r.sum}" }
+
+puts "one tuple, different types"
+diff_tuple { |a, *r| puts "a,*r: a=#{a} r=#{r.inspect} #{r.map { |v| one(v) }.join(",")}" }
+diff_tuple { |a, b, *r| puts "a,b,*r: b=#{b} r=#{r.inspect} sizes=#{r.map(&:size).inspect}" }
+diff_tuple { |*r| puts "*r (no spread): #{r.size} element, its last #{r[0][2].size}" }
+
+puts "kept and called later"
+ks = keep_same { |a, *r| "a=#{a} r=#{r.inspect} sum=#{r.sum}" }
+puts ks.call(4, 5, 6)
+kd = keep_diff { |a, *r| "a=#{a} r=#{r.inspect} #{r.map { |v| one(v) }.join(",")}" }
+puts kd.call(4, 5, "yz")
+kr = keep_diff { |*r| r.map { |v| one(v) }.join(",") }
+puts kr.call(7, 8, "abc")
+
+puts "an annotation the union fits"
+diff_args { |a, *r: (Int | String)| puts r.map { |v| one(v) }.join(",") }
+
+puts "no parameters to bind"
+show = ->(a: Int, b: Int, c: String) { puts "lambda: #{a} #{b} #{c}" }
+diff_args(&show)
+p [[1, "x"], [2, "y"]].map(&:size)
