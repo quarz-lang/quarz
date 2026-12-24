@@ -162,8 +162,10 @@ row() {
     crates/quarz-types/*)
       crate quarz-types; cli diagnostics; add check-diff - "$f" ;;
     crates/quarz-syntax/src/doc.rs) crate quarz-syntax; cli doc ;;
+    # (quarz-types' tests too: they parse the source strings they check,
+    # which check-diff does not see, #2111.)
     crates/quarz-syntax/*)
-      crate quarz-syntax; cli grammar diagnostics; add check-diff - "$f" ;;
+      crate quarz-syntax; crate quarz-types; cli grammar diagnostics; add check-diff - "$f" ;;
     # The lowering and the IR passes. (`run` pins where values are
     # finalized on both back ends, which a pass can move, #2064.)
     crates/quarz-lower/src/seed.rs)
