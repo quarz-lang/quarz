@@ -1,19 +1,23 @@
 //! Which classes' values a program may see released (#1247): the classes
 //! a release of whose last reference runs code the program can observe,
-//! directly or through what such a value holds. In a program with one
-//! of the base classes below, the inliner releases a copy's registers at
-//! its return, and leaves as a call any callee that could raise while a
-//! register of its copy holds such a value: the copy has no exceptional
-//! path of its own to release it on before the caller's handler (docs/03
-//! §4). (A copy's receiver and arguments are the caller's registers'
-//! values and not looked at: a temporary moved in is #1943's.)
+//! directly or through what such a value holds. By this table, in every
+//! program (#2128), the inliner leaves as a call a callee that could
+//! raise while a register of its copy holds such a value, where the
+//! site would release it out of order (`inline::out_of_order`: the copy
+//! has no exceptional path of its own to release it on before the
+//! caller's handler, docs/03 §4), and the later passes decide what a
+//! handler finds (`scope::releasable`, `handler_clear`, `regshare`).
+//! Only where a base class below exists does the inliner also release a
+//! callee's copy's registers at its end (`any_base`). (A copy's receiver
+//! and arguments are the caller's registers' values and not looked at: a
+//! temporary moved in is #1943's.)
 //!
 //! A class `c` is observable when some class `d` that is a `c` at run time
 //! (`World::class_is_a_at_run_time`, so `Object` and a module are
 //! whenever any class is):
 //! - has a `deinitialize` (`may_deinitialize`), or
 //! - is a cog's `native class`, whose objects' data the cog's code drops
-//!   (docs/15): these two are the base facts;
+//!   (docs/15): these two are the base facts, `any_base`'s;
 //! - is built by the runtime (`RtClass::built_by_runtime`) and is not a
 //!   scalar: an IO, `Proc` (a closure may capture anything: `erase` gives
 //!   `Proc` for every procedure type), `Array`, `Hash` and the other
@@ -38,9 +42,10 @@
 //! as true, since a later input may make a class a base class (a
 //! `deinitialize`, a required cog's `native class`).
 //!
-//! Std handles (`File`, IO) count only where a base class exists: a
-//! program without one releases no copy's registers at its return, and a
-//! handle an inlined copy holds is released at its caller's end (#1940).
+//! The gap `any_base` leaves: in a program without a base class a std
+//! handle (`File`, IO) a callee's copy still holds at its end is released
+//! at its caller's end, later than the call would have (#1940); never
+//! earlier.
 
 use quarz_ir::{ClassId, RtWorld};
 use quarz_types::World;
@@ -59,8 +64,8 @@ pub(crate) fn may_deinitialize(world: &World, class: ClassId) -> bool {
 }
 
 /// The table of the module's doc, by `ClassId`, and whether the program
-/// has a base class at all (`any_base`: the inliner releases a copy's
-/// registers only then; without one the table is all false).
+/// has a base class at all (`any_base`: the inliner releases a callee's
+/// copy's registers at its end only then, #1940).
 pub struct Observable {
     pub classes: Vec<bool>,
     pub any_base: bool,
@@ -83,9 +88,6 @@ pub fn observable_classes(world: &World, rt: &RtWorld) -> Observable {
     }
     let any_base = base.iter().any(|b| *b);
     let mut classes = vec![false; n];
-    if !any_base {
-        return Observable { classes, any_base };
-    }
     let b = &rt.builtin;
     let scalars = [
         b.int, b.float, b.bool_, b.nil, b.string, b.symbol, b.integer,

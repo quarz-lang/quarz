@@ -52,9 +52,9 @@
 //! the caller's `Return` when the caller is that method and the call is
 //! in no handler's block, and stays a `ReturnOut` in a caller that is a
 //! block itself (the block's closure carries the same method's tag, and
-//! a block's `ReturnOut` unwinds through its handlers as any). Where the
-//! inliner releases, the block's registers and then the callee's are
-//! cleared before either, as for `break v` (#1944).
+//! a block's `ReturnOut` unwinds through its handlers as any). The block's
+//! registers and then the callee's are cleared before either, as for
+//! `break v` (#1944).
 //!
 //! Both rewrites cut the callee's body after its `yield` off the path
 //! taken, and with it the `Release`s the lowering put at the callee's
@@ -137,21 +137,24 @@ pub fn inline_calls(
     // In a program with a base class of `observable` (a `deinitialize`,
     // or a cog's `native class`, whose objects' data the cog's code
     // drops, docs/15), what an inlined callee's registers hold is
-    // released at its return, as its activation would be: where the copy
+    // released at its end, as its activation would be: where the copy
     // may hold an observable value of its own or is given one
     // (`holds_own`, `given_observable`, #2068).
-    // In a program without such a class that changes nothing the program
-    // can see but a std handle's release (a known gap, #1940), and the
-    // clear would keep `sroa` from replacing the callee's objects. A cog's
-    // native methods alone make only the runtime's values.
-    let release = observable.any_base;
+    // In a program without such a class that clear would only bring a
+    // std handle's release forward to where the call's would be (the gap
+    // left, #1940), and would keep `sroa` from replacing the callee's
+    // objects. Everything else here is every program's (#2128): which
+    // callees stay calls goes by the table (`out_of_order`), and a
+    // copied block's `return` or `break` releases and clears what it
+    // leaves whatever the table says.
+    let ends = observable.any_base;
     let tables = Tables {
         methods,
         classes,
         observable: &observable.classes,
     };
     for _ in 0..passes {
-        inline_pass(functions, &tables, release);
+        inline_pass(functions, &tables, ends);
     }
 }
 
@@ -163,17 +166,17 @@ pub(crate) struct Tables<'a> {
     pub(crate) observable: &'a [bool],
 }
 
-fn inline_pass(functions: &mut [Function], tables: &Tables, release: bool) {
+fn inline_pass(functions: &mut [Function], tables: &Tables, ends: bool) {
     let orig: Vec<Function> = functions.to_vec();
     // (Whether a copy keeps the order of releases is asked at each call
     // site, `out_of_order`.)
     let eligible: Vec<bool> = orig.iter().map(eligible_callee).collect();
     let yields: Vec<bool> = orig.iter().map(yield_callee).collect();
     let own: Vec<bool> = (orig.iter())
-        .map(|f| release && holds_own(f, tables))
+        .map(|f| ends && holds_own(f, tables))
         .collect();
     for g in functions.iter_mut() {
-        inline_into(g, &orig, &eligible, &yields, &own, tables, release);
+        inline_into(g, &orig, &eligible, &yields, &own, tables, ends);
     }
 }
 
@@ -519,10 +522,10 @@ fn released_before(f: &Function, mut at: impl FnMut(usize, usize, &Inst, &[bool]
 ///
 /// The exit the rewrite makes released none of them: they went with the
 /// activation, which is right while `g` is called. Copied in a later
-/// pass, `g`'s `Return` is a jump, with a clear of its range where it
-/// may hold a value whose release is seen, and a parameter is outside
-/// that range (copy propagation keeps it in the
-/// outer caller's argument register), so only `g`'s own `Release`
+/// pass, `g`'s `Return` is a jump, with a clear of its range where the
+/// inliner clears a copy at its end (`inline_calls`), and a parameter is
+/// outside that range (copy propagation keeps it in the outer caller's
+/// argument register), so only `g`'s own `Release`
 /// releases it where `g` ends. As for `jump_releases`, that rests on no
 /// parameter being left out: the lowering releases one at a reassignment,
 /// where a write follows at once, and at an exit.
@@ -592,7 +595,7 @@ fn return_releases(g: &Function, orig: &[Function]) -> HashMap<(usize, usize), V
 
 /// Whether a copy of `f` (with the literal block `b` it is given, copied
 /// at its `yield`s) at a call site would release a value out of the
-/// order the call has (docs/03 §4), where the inliner releases: the copy
+/// order the call has (docs/03 §4): the copy
 /// stays a call then (#1247, #1942; narrowed to the site in #1946, step
 /// 4). It could raise while holding an observable value
 /// (`needs_handler`), and one of:
@@ -1002,19 +1005,15 @@ fn inline_into(
     yields: &[bool],
     own: &[bool],
     tables: &Tables,
-    release: bool,
+    ends: bool,
 ) {
     // What the caller's registers may hold, for `given_observable`.
-    let held = if release {
-        observable_regs(g, tables, true, true)
-    } else {
-        Vec::new()
-    };
+    let held = observable_regs(g, tables, true, true);
     let methods = tables.methods;
     // What a copied block's `return` releases of the caller (#2114).
     // (A method's or a block's: a returning block is copied into no
     // other kind, the `literal` condition below.)
-    let returns = if release && matches!(g.kind, FuncKind::Method(_) | FuncKind::Block) {
+    let returns = if matches!(g.kind, FuncKind::Method(_) | FuncKind::Block) {
         return_releases(g, orig)
     } else {
         HashMap::default()
@@ -1078,7 +1077,7 @@ fn inline_into(
                 continue;
             };
             let f = &orig[s.fid as usize];
-            let clear_copy = own[s.fid as usize] || (release && given_observable(&s, &held));
+            let clear_copy = own[s.fid as usize] || (ends && given_observable(&s, &held));
             // A literal block, made here and read by this call alone, which
             // can be copied at the callee's `yield`s (the module's doc).
             let literal = match s.block {
@@ -1106,13 +1105,12 @@ fn inline_into(
                             // nothing of the inlined copy catches it.)
                             && !(forward_of(f, &block_param_regs(f)).is_some()
                                 && breaks_out(&orig[bf as usize]))
-                            && !(release
-                                && out_of_order(
-                                    f,
-                                    Some(&orig[bf as usize]),
-                                    handler.is_some(),
-                                    tables,
-                                )) =>
+                            && !out_of_order(
+                                f,
+                                Some(&orig[bf as usize]),
+                                handler.is_some(),
+                                tables,
+                            ) =>
                     {
                         Some((br, at, bf))
                     }
@@ -1122,7 +1120,7 @@ fn inline_into(
                     }
                 },
             };
-            if literal.is_none() && release && out_of_order(f, None, handler.is_some(), tables) {
+            if literal.is_none() && out_of_order(f, None, handler.is_some(), tables) {
                 keep(&mut cur, &mut made, inst);
                 continue;
             }
@@ -1279,13 +1277,12 @@ fn inline_into(
                                         src: bb + r,
                                     });
                                     nb2.lines.push(bterm_line);
-                                    if release {
-                                        nb2.insts.push(Inst::ClearRegs {
-                                            from: bb,
-                                            to: bb + b.nregs,
-                                        });
-                                        nb2.lines.push(bterm_line);
-                                    }
+                                    nb2.insts.push(Inst::ClearRegs {
+                                        from: bb,
+                                        to: bb + b.nregs,
+                                    });
+                                    nb2.lines.push(bterm_line);
+
                                     Term::Jump(ycont_id)
                                 }
                                 // `break v`: the call's value.
@@ -1295,27 +1292,26 @@ fn inline_into(
                                         src: bb + r,
                                     });
                                     nb2.lines.push(bterm_line);
-                                    if release {
-                                        nb2.insts.push(Inst::ClearRegs {
-                                            from: bb,
-                                            to: bb + b.nregs,
-                                        });
-                                        nb2.lines.push(bterm_line);
-                                        // (Before the clear of the callee's
-                                        // range, for copy propagation to
-                                        // move each to the caller's
-                                        // register with the parameter, as
-                                        // it does the callee's own, #2102.)
-                                        for v in jump_releases(f) {
-                                            nb2.insts.push(Inst::Release { src: base_reg + v });
-                                            nb2.lines.push(bterm_line);
-                                        }
-                                        nb2.insts.push(Inst::ClearRegs {
-                                            from: base_reg,
-                                            to: base_reg + f.nregs,
-                                        });
+                                    nb2.insts.push(Inst::ClearRegs {
+                                        from: bb,
+                                        to: bb + b.nregs,
+                                    });
+                                    nb2.lines.push(bterm_line);
+                                    // (Before the clear of the callee's
+                                    // range, for copy propagation to
+                                    // move each to the caller's
+                                    // register with the parameter, as
+                                    // it does the callee's own, #2102.)
+                                    for v in jump_releases(f) {
+                                        nb2.insts.push(Inst::Release { src: base_reg + v });
                                         nb2.lines.push(bterm_line);
                                     }
+                                    nb2.insts.push(Inst::ClearRegs {
+                                        from: base_reg,
+                                        to: base_reg + f.nregs,
+                                    });
+                                    nb2.lines.push(bterm_line);
+
                                     Term::Jump(cont_id as BlockId)
                                 }
                                 // `return v` from the block's own method:
@@ -1345,46 +1341,39 @@ fn inline_into(
                                     // there the handler's own paths
                                     // reach their `Release`s (the
                                     // module doc).
-                                    if release
-                                        && (caller_is_method
-                                            || (caller_is_block && handler.is_none()))
-                                    {
+                                    if caller_is_method || (caller_is_block && handler.is_none()) {
                                         for &src in &returns[&(bi, i)] {
                                             nb2.insts.push(Inst::Release { src });
                                             nb2.lines.push(bterm_line);
                                         }
                                     }
-                                    let v = if release {
-                                        nb2.insts.push(Inst::Move {
-                                            dst: s.dst,
-                                            src: bb + r,
-                                        });
+                                    nb2.insts.push(Inst::Move {
+                                        dst: s.dst,
+                                        src: bb + r,
+                                    });
+                                    nb2.lines.push(bterm_line);
+                                    nb2.insts.push(Inst::ClearRegs {
+                                        from: bb,
+                                        to: bb + b.nregs,
+                                    });
+                                    nb2.lines.push(bterm_line);
+                                    // What the callee releases, as
+                                    // at a `break` (#2102): its own
+                                    // `Release`s are after the
+                                    // `yield`, which this exit never
+                                    // reaches, and a clear is no read
+                                    // (the invariant in `regshare`'s
+                                    // module doc, #2117).
+                                    for v in jump_releases(f) {
+                                        nb2.insts.push(Inst::Release { src: base_reg + v });
                                         nb2.lines.push(bterm_line);
-                                        nb2.insts.push(Inst::ClearRegs {
-                                            from: bb,
-                                            to: bb + b.nregs,
-                                        });
-                                        nb2.lines.push(bterm_line);
-                                        // What the callee releases, as
-                                        // at a `break` (#2102): its own
-                                        // `Release`s are after the
-                                        // `yield`, which this exit never
-                                        // reaches, and a clear is no read
-                                        // (the invariant in `regshare`'s
-                                        // module doc, #2117).
-                                        for v in jump_releases(f) {
-                                            nb2.insts.push(Inst::Release { src: base_reg + v });
-                                            nb2.lines.push(bterm_line);
-                                        }
-                                        nb2.insts.push(Inst::ClearRegs {
-                                            from: base_reg,
-                                            to: base_reg + f.nregs,
-                                        });
-                                        nb2.lines.push(bterm_line);
-                                        s.dst
-                                    } else {
-                                        bb + r
-                                    };
+                                    }
+                                    nb2.insts.push(Inst::ClearRegs {
+                                        from: base_reg,
+                                        to: base_reg + f.nregs,
+                                    });
+                                    nb2.lines.push(bterm_line);
+                                    let v = s.dst;
                                     if caller_is_method {
                                         Term::Return(v)
                                     } else {

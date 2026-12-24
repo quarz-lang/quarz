@@ -3341,10 +3341,14 @@ end
         // neither inliner takes: the call with the block written at it
         // stays, and so does what catches its `break`, #1237.)
         ("a forwarder of its block", "w.fwd { break 9 }".into(), true),
+        // (The copy could raise while it holds the exception its
+        // `rescue` binds, whose release a program may observe, and the
+        // `break` would release the callee's registers before the
+        // block's: `out_of_order`, in every program since #2128.)
         (
             "a rescue in the callee, a breaking block",
             "w.guarded { break 1 }".into(),
-            false,
+            true,
         ),
         ("an ensure in the callee", "w.ensured { 1 }".into(), false),
         (
