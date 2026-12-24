@@ -59,8 +59,14 @@
 //! parameter is the callee's variable, which copy propagation keeps in
 //! the caller's argument register, outside both ranges, and the callee's
 //! own `Release` of it is on the path the `break` leaves (#2102). A
-//! `return` needs none: it ends the caller, or unwinds through the
-//! caller's handlers, which clear what the code they cover left
+//! `return` that becomes the caller's `Return` releases the caller's
+//! variables as its other exits do (`return_releases`, #2114): while the
+//! caller is called they would go with its activation, but copied in a
+//! later pass it ends by a jump, with its parameters in its own caller's
+//! registers. One that stays a `ReturnOut` (the caller is a block)
+//! releases none: a block's parameters are moved into its own range,
+//! which the clear of its copy takes, and it unwinds through the
+//! handlers around it, which clear what the code they cover left
 //! (`handler_clear`). A `return` that
 //! leaves through the call a callee forwards its block to (#1278) is the
 //! forwarded closure's, not this rewrite's: it unwinds through the copy,
@@ -379,10 +385,39 @@ fn forward_of(f: &Function, params: &[Reg]) -> Option<(usize, usize)> {
 /// (`releasing_exits`: a `Return`, a `Resume` no handler covers), from
 /// which nothing reaches a `yield`.
 fn jump_releases(f: &Function) -> Vec<Reg> {
+    let mut at_yield = vec![false; f.nregs as usize];
+    released_before(f, |_, _, inst, state| {
+        if let Inst::Call {
+            kind: CallKind::Yield,
+            ..
+        } = inst
+        {
+            for (y, s) in at_yield.iter_mut().zip(state) {
+                *y |= *s;
+            }
+        }
+    });
+    let mut out: Vec<Reg> = (f.blocks.iter())
+        .flat_map(|b| &b.insts)
+        .filter_map(|i| match i {
+            Inst::Release { src } if !at_yield[*src as usize] => Some(*src),
+            _ => None,
+        })
+        .collect();
+    out.sort_unstable();
+    out.dedup();
+    out
+}
+
+/// The flow `jump_releases` and `return_releases` ask: before each
+/// instruction of `f` (its block, its index), the registers that may be
+/// released and not written since. `at` is called each time a block is
+/// gone through, with a state that only grows: a caller joins what it is
+/// given.
+fn released_before(f: &Function, mut at: impl FnMut(usize, usize, &Inst, &[bool])) {
     let n = f.nregs as usize;
     let mut entry: Vec<Option<Vec<bool>>> = vec![None; f.blocks.len()];
     entry[0] = Some(vec![false; n]);
-    let mut at_yield = vec![false; n];
     let mut todo = vec![0usize];
     let join = |to: &mut Option<Vec<bool>>, from: &[bool]| match to {
         None => {
@@ -405,21 +440,13 @@ fn jump_releases(f: &Function) -> Vec<Reg> {
         // What the block's handler may see: the state where something
         // raises, as C9 takes it.
         let mut to_handler = vec![false; n];
-        for inst in &blk.insts {
+        for (i, inst) in blk.insts.iter().enumerate() {
             if crate::verify::may_raise(f, inst) {
                 for (t, s) in to_handler.iter_mut().zip(&state) {
                     *t |= *s;
                 }
             }
-            if let Inst::Call {
-                kind: CallKind::Yield,
-                ..
-            } = inst
-            {
-                for (y, s) in at_yield.iter_mut().zip(&state) {
-                    *y |= *s;
-                }
-            }
+            at(b, i, inst, &state);
             for r in inst.defs() {
                 state[r as usize] = false;
             }
@@ -455,15 +482,88 @@ fn jump_releases(f: &Function) -> Vec<Reg> {
             }
         }
     }
-    let mut out: Vec<Reg> = (f.blocks.iter())
+}
+
+/// For each call of `g` given a literal block (by the call's block and
+/// index), the variables of `g` a `return` out of that block releases
+/// when the block is copied and its `return` becomes `g`'s own `Return`
+/// (#2114): what the lowering releases at `g`'s other exits, read from
+/// the scopes it recorded (`Function::scopes`: the function's own, whose
+/// variables `FnBuilder::finish` releases before every `Return`, and
+/// those of the passes of blocks lowered in place the call is in, the
+/// innermost first), but for a register that may already be released
+/// there (`released_before`, as `jump_releases`: never a second release).
+///
+/// The exit the rewrite makes released none of them: they went with the
+/// activation, which is right while `g` is called. Copied in a later
+/// pass, `g`'s `Return` is a jump, with a clear of its range where it
+/// may hold a value whose release is seen, and a parameter is outside
+/// that range (copy propagation keeps it in the
+/// outer caller's argument register), so only `g`'s own `Release`
+/// releases it where `g` ends. As for `jump_releases`, that rests on no
+/// parameter being left out: the lowering releases one at a reassignment,
+/// where a write follows at once, and at an exit.
+///
+/// A pass's scope is found by the block's register, made where the call
+/// is lowered: inside the range of each pass the call is in. The
+/// function's own is taken whatever that register is (a `MakeBlock` the
+/// inliner made for a callee that forwards its block has it in the
+/// copy's range).
+fn return_releases(g: &Function, orig: &[Function]) -> HashMap<(usize, usize), Vec<Reg>> {
+    let returning: Vec<Reg> = (g.blocks.iter())
         .flat_map(|b| &b.insts)
         .filter_map(|i| match i {
-            Inst::Release { src } if !at_yield[*src as usize] => Some(*src),
+            Inst::MakeBlock { dst, func, .. } if returns_out(&orig[*func as usize]) => Some(*dst),
             _ => None,
         })
         .collect();
-    out.sort_unstable();
-    out.dedup();
+    let mut out: HashMap<(usize, usize), Vec<Reg>> = HashMap::default();
+    if returning.is_empty() {
+        return out;
+    }
+    // (Every site, one the flow does not reach too: the rewrite asks for
+    // each, and a missing entry is a bug, not "nothing to release".)
+    let mut seen: HashMap<(usize, usize), (Reg, Vec<bool>)> = HashMap::default();
+    for (b, blk) in g.blocks.iter().enumerate() {
+        for (i, inst) in blk.insts.iter().enumerate() {
+            if let Inst::Call {
+                block: Some(br), ..
+            } = inst
+            {
+                if returning.contains(br) {
+                    seen.insert((b, i), (*br, vec![false; g.nregs as usize]));
+                }
+            }
+        }
+    }
+    released_before(g, |b, i, _, state| {
+        if let Some((_, at)) = seen.get_mut(&(b, i)) {
+            for (t, s) in at.iter_mut().zip(state) {
+                *t |= *s;
+            }
+        }
+    });
+    // The function's own scope, whatever the block's register is: the
+    // one `FnBuilder::finish` records, from register 0 over all the
+    // function had as lowered.
+    let own = (g.scopes.iter())
+        .filter(|s| s.from == 0)
+        .max_by_key(|s| s.to)
+        .expect("a method has the scope its lowering recorded");
+    for (site, (br, released)) in seen {
+        let mut around: Vec<&quarz_ir::Scope> = (g.scopes.iter())
+            .filter(|s| (s.from..s.to).contains(&br) && *s != own)
+            .collect();
+        around.sort_by_key(|s| s.to - s.from);
+        around.push(own);
+        let mut vars: Vec<Reg> = Vec::new();
+        for v in around.iter().flat_map(|s| &s.vars) {
+            if !released[*v as usize] && !vars.contains(v) {
+                vars.push(*v);
+            }
+        }
+        out.insert(site, vars);
+    }
     out
 }
 
@@ -888,6 +988,12 @@ fn inline_into(
         Vec::new()
     };
     let methods = tables.methods;
+    // What a copied block's `return` releases of the caller (#2114).
+    let returns = if release && matches!(g.kind, FuncKind::Method(_)) {
+        return_releases(g, orig)
+    } else {
+        HashMap::default()
+    };
     let blocks = std::mem::take(&mut g.blocks);
     // The blocks reading each register: a literal block's register read
     // after its call must be written first in the call's block, or be
@@ -1196,7 +1302,21 @@ fn inline_into(
                                 // caller's own registers go at its exit
                                 // (#1944): the value waits in the call's
                                 // register, outside both ranges.
+                                // (The caller's variables are released
+                                // before the three: the order among
+                                // what one flow releases is not
+                                // specified, #2060.)
                                 Term::ReturnOut(r) => {
+                                    // The method's variables, as its
+                                    // other exits release them (#2114):
+                                    // before the move, as the call's
+                                    // register may be one of them.
+                                    if release && caller_is_method {
+                                        for &src in &returns[&(bi, i)] {
+                                            nb2.insts.push(Inst::Release { src });
+                                            nb2.lines.push(bterm_line);
+                                        }
+                                    }
                                     let v = if release {
                                         nb2.insts.push(Inst::Move {
                                             dst: s.dst,

@@ -1,0 +1,824 @@
+# #2114: a block copied with its callee whose `return` leaves the method
+# releases that method's variables as the method's other exits do, the
+# arguments its parameters took among them, before the method's caller
+# goes on (docs/03 section 4: what a `return` releases is finalized
+# before whatever catches that flow goes on). The rewrite of the copied
+# `return` made the method's `Return` with nothing of the method
+# released: right while the method is called (they go with its
+# activation), but a method copied in a later pass ends by a jump, and a
+# parameter is kept by copy propagation in the outer caller's argument
+# register, which nothing then released before that caller's end.
+#
+# Each row runs a method of `K` (copied where the inliner can) beside
+# the same method of `Called`, which `Sub` overrides and six more
+# classes inherit: more classes than a call is split into class tests
+# for (`devirt`), so the twin is a call. The two print the same.
+# Expected lines are a call's, by the rule: the arguments (and what the
+# method holds) before ` got`; a value the caller still holds after it
+# (`gives`, `other`: the argument the `return` carries; `captured`: a
+# variable of the method the `return` carries; `closure`: a variable a
+# closure kept in the caller's box captures) at the caller's end, after
+# ` ;`. The order among the values one row releases together is not the
+# rule's (docs/03 section 4 leaves it open): it is what both back ends
+# do today.
+#
+# Axes: the argument (one, two, keyword, default left out and given) by
+# the inner callee (holding nothing; a local; a handler of its own) by
+# what the method holds (nothing; a local; a variable the call's value
+# is assigned to) by what the `return` carries (a constant; the
+# parameter the callee yields; a captured variable) by the levels (the
+# method in its caller; `three`, `four`: a method that returns so, in a
+# method, in a method) by where the outer call is (an assignment, under
+# an `ensure`, in a loop, its value unused), with a plain `return`, a
+# `break`, a `return` under the method's own `ensure` (`under`: the
+# block is not copied there), in a block lowered in place (`inplace`)
+# and through two blocks (`thru`) as controls.
+#
+# Copied into the caller, by the QIR: `one`, `two`, `kw`, `dflt`,
+# `dflt given`, `holds`, `assigned`, `plain`, `brk`, `three`, `gives`,
+# `ensure`, `loop`; `four` has `three` copied with the `one` in it a
+# call. The others are calls of the method: it keeps a closure
+# (`local`, `handled`, `under`, `unused`, whose inner callee is not
+# copied with a block that returns out while the inliner keeps the
+# order of the releases, so their `return` goes through the closure
+# and not through the rewrite this fixture is about), holds a frame
+# (`captured`, `closure`), is too large, or is small enough only after
+# the inliner's last pass (`thru`). (`dflt`'s block returns at once, to
+# stay small enough to copy: those two rows were right before the fix.)
+#
+# Cells skipped: a receiver made for the call (#2104); an argument
+# beside a splat and a literal's element (#2106); a `return` out of a
+# block whose caller is a block itself (it stays a `ReturnOut`: the
+# block's parameters are in its own range, which the clear of a copy
+# takes); another cog.
+class Box
+  var @f: (() -> Int)? = nil
+  def keep(f: () -> Int)
+    @f = f
+  end
+end
+
+class Res
+  @name: String
+  def initialize(@name: String); end
+  def name -> String = @name
+  def deinitialize
+    print " ~#{@name}"
+  end
+end
+
+class K
+  def t(n: Int, &blk: (Int) -> Int) -> Int
+    yield n
+  end
+  def tl(n: Int, &blk: (Int) -> Int) -> Int
+    r = Res.new("local")
+    yield n
+  end
+  def th(n: Int, &blk: (Int) -> Int) -> Int
+    begin
+      yield n
+    rescue ArgumentError
+      0
+    end
+  end
+  def tg(a: Res, &blk: (Res) -> Res) -> Res
+    yield a
+  end
+  def t0(&blk: () -> Int) -> Int
+    yield
+  end
+  def one(a: Res) -> Int
+    t(1) { |x| return 7 if x > 0; x }
+    0
+  end
+  def two(a: Res, b: Res) -> Int
+    t(1) { |x| return 7 if x > 0; x }
+    0
+  end
+  def kw(a: Res, *, b: Res) -> Int
+    t(1) { |x| return 7 if x > 0; x }
+    0
+  end
+  def dflt(a: Res, b: Res = Res.new("default")) -> Int
+    t0 { return 7 }
+    0
+  end
+  def local(a: Res) -> Int
+    tl(1) { |x| return 7 if x > 0; x }
+    0
+  end
+  def handled(a: Res) -> Int
+    th(1) { |x| return 7 if x > 0; x }
+    0
+  end
+  def holds(a: Res) -> Int
+    m = Res.new("mine")
+    t(1) { |x| return 7 if x > 0; x }
+    0
+  end
+  def gives(a: Res) -> Res
+    tg(a) { |x| return x if x.name.size > 0; x }
+    Res.new("unused")
+  end
+  def other(a: Res, b: Res) -> Res
+    tg(b) { |x| return x if x.name.size > 0; x }
+    Res.new("unused")
+  end
+  def captured(a: Res) -> Res
+    v = Res.new("kept")
+    t(1) { |x| return v if x > 0; x }
+    Res.new("unused")
+  end
+  def assigned(a: Res) -> Int
+    n = 0
+    n = t(1) { |x| return 7 if x > 0; x }
+    n
+  end
+  def plain(a: Res) -> Int
+    return 7 if a.name.size > 0
+    0
+  end
+  def brk(a: Res) -> Int
+    t(1) { |x| break 7 }
+  end
+  def under(a: Res) -> Int
+    begin
+      t(1) { |x| return 7 if x > 0; x }
+    ensure
+      print " in"
+    end
+    0
+  end
+  def inplace(a: Res) -> Int
+    [1].each do |i|
+      w = Res.new("pass")
+      t(i) { |x| return 7 if x > 0; x }
+    end
+    0
+  end
+  def thru(a: Res) -> Int
+    t(1) { |x| t(x) { |y| return 7 if y > 0; y } }
+    0
+  end
+  def closure(a: Res, box: Box) -> Int
+    v = Res.new("shared")
+    box.keep(-> { v.name.size })
+    t(1) { |x| return 7 if x > 0; x }
+    0
+  end
+  def three(a: Res) -> Int
+    v = one(Res.new("inner"))
+    print " mid"
+    v + 1
+  end
+  def four(a: Res) -> Int
+    v = three(Res.new("middle"))
+    print " top"
+    v + 1
+  end
+end
+
+class Called
+  def t(n: Int, &blk: (Int) -> Int) -> Int
+    yield n
+  end
+  def tl(n: Int, &blk: (Int) -> Int) -> Int
+    r = Res.new("local")
+    yield n
+  end
+  def th(n: Int, &blk: (Int) -> Int) -> Int
+    begin
+      yield n
+    rescue ArgumentError
+      0
+    end
+  end
+  def tg(a: Res, &blk: (Res) -> Res) -> Res
+    yield a
+  end
+  def t0(&blk: () -> Int) -> Int
+    yield
+  end
+  def one(a: Res) -> Int
+    t(1) { |x| return 7 if x > 0; x }
+    0
+  end
+  def two(a: Res, b: Res) -> Int
+    t(1) { |x| return 7 if x > 0; x }
+    0
+  end
+  def kw(a: Res, *, b: Res) -> Int
+    t(1) { |x| return 7 if x > 0; x }
+    0
+  end
+  def dflt(a: Res, b: Res = Res.new("default")) -> Int
+    t0 { return 7 }
+    0
+  end
+  def local(a: Res) -> Int
+    tl(1) { |x| return 7 if x > 0; x }
+    0
+  end
+  def handled(a: Res) -> Int
+    th(1) { |x| return 7 if x > 0; x }
+    0
+  end
+  def holds(a: Res) -> Int
+    m = Res.new("mine")
+    t(1) { |x| return 7 if x > 0; x }
+    0
+  end
+  def gives(a: Res) -> Res
+    tg(a) { |x| return x if x.name.size > 0; x }
+    Res.new("unused")
+  end
+  def other(a: Res, b: Res) -> Res
+    tg(b) { |x| return x if x.name.size > 0; x }
+    Res.new("unused")
+  end
+  def captured(a: Res) -> Res
+    v = Res.new("kept")
+    t(1) { |x| return v if x > 0; x }
+    Res.new("unused")
+  end
+  def assigned(a: Res) -> Int
+    n = 0
+    n = t(1) { |x| return 7 if x > 0; x }
+    n
+  end
+  def plain(a: Res) -> Int
+    return 7 if a.name.size > 0
+    0
+  end
+  def brk(a: Res) -> Int
+    t(1) { |x| break 7 }
+  end
+  def under(a: Res) -> Int
+    begin
+      t(1) { |x| return 7 if x > 0; x }
+    ensure
+      print " in"
+    end
+    0
+  end
+  def inplace(a: Res) -> Int
+    [1].each do |i|
+      w = Res.new("pass")
+      t(i) { |x| return 7 if x > 0; x }
+    end
+    0
+  end
+  def thru(a: Res) -> Int
+    t(1) { |x| t(x) { |y| return 7 if y > 0; y } }
+    0
+  end
+  def closure(a: Res, box: Box) -> Int
+    v = Res.new("shared")
+    box.keep(-> { v.name.size })
+    t(1) { |x| return 7 if x > 0; x }
+    0
+  end
+  def three(a: Res) -> Int
+    v = one(Res.new("inner"))
+    print " mid"
+    v + 1
+  end
+  def four(a: Res) -> Int
+    v = three(Res.new("middle"))
+    print " top"
+    v + 1
+  end
+end
+
+class Sub < Called
+  override def one(a: Res) -> Int
+    t(1) { |x| return 7 if x > 0; x }
+    0
+  end
+  override def two(a: Res, b: Res) -> Int
+    t(1) { |x| return 7 if x > 0; x }
+    0
+  end
+  override def kw(a: Res, *, b: Res) -> Int
+    t(1) { |x| return 7 if x > 0; x }
+    0
+  end
+  override def dflt(a: Res, b: Res = Res.new("default")) -> Int
+    t0 { return 7 }
+    0
+  end
+  override def local(a: Res) -> Int
+    tl(1) { |x| return 7 if x > 0; x }
+    0
+  end
+  override def handled(a: Res) -> Int
+    th(1) { |x| return 7 if x > 0; x }
+    0
+  end
+  override def holds(a: Res) -> Int
+    m = Res.new("mine")
+    t(1) { |x| return 7 if x > 0; x }
+    0
+  end
+  override def gives(a: Res) -> Res
+    tg(a) { |x| return x if x.name.size > 0; x }
+    Res.new("unused")
+  end
+  override def other(a: Res, b: Res) -> Res
+    tg(b) { |x| return x if x.name.size > 0; x }
+    Res.new("unused")
+  end
+  override def captured(a: Res) -> Res
+    v = Res.new("kept")
+    t(1) { |x| return v if x > 0; x }
+    Res.new("unused")
+  end
+  override def assigned(a: Res) -> Int
+    n = 0
+    n = t(1) { |x| return 7 if x > 0; x }
+    n
+  end
+  override def plain(a: Res) -> Int
+    return 7 if a.name.size > 0
+    0
+  end
+  override def brk(a: Res) -> Int
+    t(1) { |x| break 7 }
+  end
+  override def under(a: Res) -> Int
+    begin
+      t(1) { |x| return 7 if x > 0; x }
+    ensure
+      print " in"
+    end
+    0
+  end
+  override def inplace(a: Res) -> Int
+    [1].each do |i|
+      w = Res.new("pass")
+      t(i) { |x| return 7 if x > 0; x }
+    end
+    0
+  end
+  override def thru(a: Res) -> Int
+    t(1) { |x| t(x) { |y| return 7 if y > 0; y } }
+    0
+  end
+  override def closure(a: Res, box: Box) -> Int
+    v = Res.new("shared")
+    box.keep(-> { v.name.size })
+    t(1) { |x| return 7 if x > 0; x }
+    0
+  end
+  override def three(a: Res) -> Int
+    v = one(Res.new("inner"))
+    print " mid"
+    v + 1
+  end
+  override def four(a: Res) -> Int
+    v = three(Res.new("middle"))
+    print " top"
+    v + 1
+  end
+end
+
+class S1 < Called; end
+class S2 < Called; end
+class S3 < Called; end
+class S4 < Called; end
+class S5 < Called; end
+class S6 < Called; end
+
+def one_copy(k: K)
+  print "one, copied:"
+  v = k.one(Res.new("arg"))
+  print " got#{v}"
+  print " ;"
+end
+
+def one_call(k: Called)
+  print "one, called:"
+  v = k.one(Res.new("arg"))
+  print " got#{v}"
+  print " ;"
+end
+
+def two_copy(k: K)
+  print "two, copied:"
+  v = k.two(Res.new("a"), Res.new("b"))
+  print " got#{v}"
+  print " ;"
+end
+
+def two_call(k: Called)
+  print "two, called:"
+  v = k.two(Res.new("a"), Res.new("b"))
+  print " got#{v}"
+  print " ;"
+end
+
+def kw_copy(k: K)
+  print "kw, copied:"
+  v = k.kw(Res.new("a"), b: Res.new("b"))
+  print " got#{v}"
+  print " ;"
+end
+
+def kw_call(k: Called)
+  print "kw, called:"
+  v = k.kw(Res.new("a"), b: Res.new("b"))
+  print " got#{v}"
+  print " ;"
+end
+
+def dflt_copy(k: K)
+  print "dflt, copied:"
+  v = k.dflt(Res.new("arg"))
+  print " got#{v}"
+  print " ;"
+end
+
+def dflt_call(k: Called)
+  print "dflt, called:"
+  v = k.dflt(Res.new("arg"))
+  print " got#{v}"
+  print " ;"
+end
+
+def dflt_given_copy(k: K)
+  print "dflt given, copied:"
+  v = k.dflt(Res.new("a"), Res.new("b"))
+  print " got#{v}"
+  print " ;"
+end
+
+def dflt_given_call(k: Called)
+  print "dflt given, called:"
+  v = k.dflt(Res.new("a"), Res.new("b"))
+  print " got#{v}"
+  print " ;"
+end
+
+def local_copy(k: K)
+  print "local, copied:"
+  v = k.local(Res.new("arg"))
+  print " got#{v}"
+  print " ;"
+end
+
+def local_call(k: Called)
+  print "local, called:"
+  v = k.local(Res.new("arg"))
+  print " got#{v}"
+  print " ;"
+end
+
+def handled_copy(k: K)
+  print "handled, copied:"
+  v = k.handled(Res.new("arg"))
+  print " got#{v}"
+  print " ;"
+end
+
+def handled_call(k: Called)
+  print "handled, called:"
+  v = k.handled(Res.new("arg"))
+  print " got#{v}"
+  print " ;"
+end
+
+def holds_copy(k: K)
+  print "holds, copied:"
+  v = k.holds(Res.new("arg"))
+  print " got#{v}"
+  print " ;"
+end
+
+def holds_call(k: Called)
+  print "holds, called:"
+  v = k.holds(Res.new("arg"))
+  print " got#{v}"
+  print " ;"
+end
+
+def assigned_copy(k: K)
+  print "assigned, copied:"
+  v = k.assigned(Res.new("arg"))
+  print " got#{v}"
+  print " ;"
+end
+
+def assigned_call(k: Called)
+  print "assigned, called:"
+  v = k.assigned(Res.new("arg"))
+  print " got#{v}"
+  print " ;"
+end
+
+def plain_copy(k: K)
+  print "plain, copied:"
+  v = k.plain(Res.new("arg"))
+  print " got#{v}"
+  print " ;"
+end
+
+def plain_call(k: Called)
+  print "plain, called:"
+  v = k.plain(Res.new("arg"))
+  print " got#{v}"
+  print " ;"
+end
+
+def brk_copy(k: K)
+  print "brk, copied:"
+  v = k.brk(Res.new("arg"))
+  print " got#{v}"
+  print " ;"
+end
+
+def brk_call(k: Called)
+  print "brk, called:"
+  v = k.brk(Res.new("arg"))
+  print " got#{v}"
+  print " ;"
+end
+
+def under_copy(k: K)
+  print "under, copied:"
+  v = k.under(Res.new("arg"))
+  print " got#{v}"
+  print " ;"
+end
+
+def under_call(k: Called)
+  print "under, called:"
+  v = k.under(Res.new("arg"))
+  print " got#{v}"
+  print " ;"
+end
+
+def inplace_copy(k: K)
+  print "inplace, copied:"
+  v = k.inplace(Res.new("arg"))
+  print " got#{v}"
+  print " ;"
+end
+
+def inplace_call(k: Called)
+  print "inplace, called:"
+  v = k.inplace(Res.new("arg"))
+  print " got#{v}"
+  print " ;"
+end
+
+def thru_copy(k: K)
+  print "thru, copied:"
+  v = k.thru(Res.new("arg"))
+  print " got#{v}"
+  print " ;"
+end
+
+def thru_call(k: Called)
+  print "thru, called:"
+  v = k.thru(Res.new("arg"))
+  print " got#{v}"
+  print " ;"
+end
+
+def closure_copy(k: K)
+  print "closure, copied:"
+  box = Box.new
+  v = k.closure(Res.new("arg"), box)
+  print " got#{v}"
+  print " ;"
+end
+
+def closure_call(k: Called)
+  print "closure, called:"
+  box = Box.new
+  v = k.closure(Res.new("arg"), box)
+  print " got#{v}"
+  print " ;"
+end
+
+def three_copy(k: K)
+  print "three, copied:"
+  v = k.three(Res.new("arg"))
+  print " got#{v}"
+  print " ;"
+end
+
+def three_call(k: Called)
+  print "three, called:"
+  v = k.three(Res.new("arg"))
+  print " got#{v}"
+  print " ;"
+end
+
+def four_copy(k: K)
+  print "four, copied:"
+  v = k.four(Res.new("arg"))
+  print " got#{v}"
+  print " ;"
+end
+
+def four_call(k: Called)
+  print "four, called:"
+  v = k.four(Res.new("arg"))
+  print " got#{v}"
+  print " ;"
+end
+
+def gives_copy(k: K)
+  print "gives, copied:"
+  r = k.gives(Res.new("arg"))
+  print " got"
+  print " ;"
+end
+
+def gives_call(k: Called)
+  print "gives, called:"
+  r = k.gives(Res.new("arg"))
+  print " got"
+  print " ;"
+end
+
+def other_copy(k: K)
+  print "other, copied:"
+  r = k.other(Res.new("a"), Res.new("b"))
+  print " got"
+  print " ;"
+end
+
+def other_call(k: Called)
+  print "other, called:"
+  r = k.other(Res.new("a"), Res.new("b"))
+  print " got"
+  print " ;"
+end
+
+def captured_copy(k: K)
+  print "captured, copied:"
+  r = k.captured(Res.new("arg"))
+  print " got"
+  print " ;"
+end
+
+def captured_call(k: Called)
+  print "captured, called:"
+  r = k.captured(Res.new("arg"))
+  print " got"
+  print " ;"
+end
+
+def ensure_copy(k: K)
+  print "ensure, copied:"
+  begin
+    v = k.one(Res.new("arg"))
+    print " got#{v}"
+  ensure
+    print " ens"
+  end
+  print " ;"
+end
+
+def ensure_call(k: Called)
+  print "ensure, called:"
+  begin
+    v = k.one(Res.new("arg"))
+    print " got#{v}"
+  ensure
+    print " ens"
+  end
+  print " ;"
+end
+
+def loop_copy(k: K)
+  print "loop, copied:"
+  i = 0
+  while i < 2
+    k.one(Res.new("arg#{i}"))
+    print " round#{i}"
+    i += 1
+  end
+  print " ;"
+end
+
+def loop_call(k: Called)
+  print "loop, called:"
+  i = 0
+  while i < 2
+    k.one(Res.new("arg#{i}"))
+    print " round#{i}"
+    i += 1
+  end
+  print " ;"
+end
+
+def unused_copy(k: K)
+  print "unused, copied:"
+  k.local(Res.new("arg"))
+  print " ;"
+end
+
+def unused_call(k: Called)
+  print "unused, called:"
+  k.local(Res.new("arg"))
+  print " ;"
+end
+
+k = K.new
+s: Called = Sub.new
+one_copy(k)
+puts
+one_call(s)
+puts
+two_copy(k)
+puts
+two_call(s)
+puts
+kw_copy(k)
+puts
+kw_call(s)
+puts
+dflt_copy(k)
+puts
+dflt_call(s)
+puts
+dflt_given_copy(k)
+puts
+dflt_given_call(s)
+puts
+local_copy(k)
+puts
+local_call(s)
+puts
+handled_copy(k)
+puts
+handled_call(s)
+puts
+holds_copy(k)
+puts
+holds_call(s)
+puts
+assigned_copy(k)
+puts
+assigned_call(s)
+puts
+plain_copy(k)
+puts
+plain_call(s)
+puts
+brk_copy(k)
+puts
+brk_call(s)
+puts
+under_copy(k)
+puts
+under_call(s)
+puts
+inplace_copy(k)
+puts
+inplace_call(s)
+puts
+thru_copy(k)
+puts
+thru_call(s)
+puts
+closure_copy(k)
+puts
+closure_call(s)
+puts
+three_copy(k)
+puts
+three_call(s)
+puts
+four_copy(k)
+puts
+four_call(s)
+puts
+gives_copy(k)
+puts
+gives_call(s)
+puts
+other_copy(k)
+puts
+other_call(s)
+puts
+captured_copy(k)
+puts
+captured_call(s)
+puts
+ensure_copy(k)
+puts
+ensure_call(s)
+puts
+loop_copy(k)
+puts
+loop_call(s)
+puts
+unused_copy(k)
+puts
+unused_call(s)
+puts
