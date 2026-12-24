@@ -1,0 +1,557 @@
+# #2117: a block copied with its callee that leaves by `return` on every
+# path releases what the callee holds where a call would: after the
+# block's body, before the caller of the method that returns goes on
+# (docs/03 section 4: a variable whose release can be observed lives to
+# the end of its scope). The rewrite of the copied `return` cleared the
+# block's and the callee's registers and released nothing of the callee:
+# the callee's own releases are after its `yield`, which such a block
+# never reaches, so the register of the callee's parameter (the caller's
+# argument register, by copy propagation) had no read after its write,
+# shared its number with the block's registers, and the clear that
+# starts those released the argument before the block's body: a lock
+# released before the critical section. A caller that is a block lost
+# its own variables in the same way.
+#
+# Every row has both properties the earlier fixtures of this family
+# lacked together (`break_argument_2102`, `return_argument_2114`): the
+# block prints a mark (` in23`) before it leaves, and leaves on every
+# path. Expected lines are a call's, by the rule: the mark before every
+# `~` of a value the callee or the caller holds, and those before
+# ` got`. (`reassigned`: the argument goes at the reassignment, before
+# the `yield`.) The order among the values one row releases together is
+# not the rule's: it is what both back ends do today, and differs
+# between a copy and its twin in `beside`, `in map var`, `in each var`.
+#
+# Each row runs a function with a `K` (the callee copied where the
+# inliner can) beside the same with a `Called`, which `Sub` overrides
+# and six more classes inherit: more classes than a call is split into
+# class tests for (`devirt`), so the twin is a call.
+#
+# Axes: what is held (the callee's parameter: positional, keyword, two,
+# a default given, the caller's variable; the callee's own: a default
+# left out, a local, a reassigned parameter; a value the block makes; a
+# variable of the method beside the call; a variable of the caller's
+# block) by the caller (a method; a block of `map` and of `each`; under
+# an `ensure` of a block, which reads the block's variable on the way
+# out, and of a method; a block whose variable a closure kept elsewhere
+# captures: `captured`, released by neither the `return` nor the
+# unwinding, once, when the closure is dropped) by the levels (`two
+# levels`: the copy inside the block of another yielding method), with
+# a `raise` and a `break` on every path and a `return` under an `if` as
+# controls.
+#
+# Copied today, by the QIR: `param`, `keyword`, `two`, `variable`,
+# `yielded`, `beside`, `in map`, `in map var`, `in each var`, `ensure`,
+# `captured`, `raises`, `breaks`, `conditional`, and the inner call of
+# `two levels` (its `wrap` is a call). Calls today, for the day they are
+# copied: `default`, `default given`, `reassigned`, `local`, `in map
+# local` (the callee holds a value of its own), `block value` (the
+# block does), `method ensure` (a `return` out under a handler of a
+# method).
+#
+# Cells skipped: a receiver made for the call (#2104); an argument
+# beside a splat and a literal's element (#2106); a callee whose own
+# `ensure` is around the `yield` (never copied with such a block,
+# `yield_under_ensure`); another cog.
+class Res
+  @name: String
+  def initialize(@name: String); end
+  def name -> String = @name
+  def deinitialize
+    print " ~#{@name}"
+  end
+end
+
+class Stop < StandardError; end
+
+# Keeps a closure past the call that made it.
+class Keep
+  var @f: (() -> String)? = nil
+  def set(f: () -> String)
+    @f = f
+  end
+  def get -> String
+    f = @f
+    f ? f.call : "none"
+  end
+  def drop
+    @f = nil
+  end
+end
+
+class K
+  def holding(l: Res, &blk: () -> Int) -> Int
+    yield
+  end
+  def kw(*, l: Res, &blk: () -> Int) -> Int
+    yield
+  end
+  def dflt(l: Res = Res.new("dflt"), &blk: () -> Int) -> Int
+    yield
+  end
+  def two(a: Res, b: Res, &blk: () -> Int) -> Int
+    yield
+  end
+  def again(l: Res, &blk: () -> Int) -> Int
+    l = Res.new("again")
+    yield
+  end
+  def local(&blk: () -> Int) -> Int
+    l = Res.new("local")
+    yield
+  end
+  def gives(l: Res, &blk: (Res) -> Int) -> Int
+    yield l
+  end
+  def wrap(l: Res, &blk: () -> Int) -> Int
+    yield
+  end
+end
+
+class Called
+  def holding(l: Res, &blk: () -> Int) -> Int
+    yield
+  end
+  def kw(*, l: Res, &blk: () -> Int) -> Int
+    yield
+  end
+  def dflt(l: Res = Res.new("dflt"), &blk: () -> Int) -> Int
+    yield
+  end
+  def two(a: Res, b: Res, &blk: () -> Int) -> Int
+    yield
+  end
+  def again(l: Res, &blk: () -> Int) -> Int
+    l = Res.new("again")
+    yield
+  end
+  def local(&blk: () -> Int) -> Int
+    l = Res.new("local")
+    yield
+  end
+  def gives(l: Res, &blk: (Res) -> Int) -> Int
+    yield l
+  end
+  def wrap(l: Res, &blk: () -> Int) -> Int
+    yield
+  end
+end
+
+class Sub < Called
+  override def holding(l: Res, &blk: () -> Int) -> Int
+    yield
+  end
+  override def kw(*, l: Res, &blk: () -> Int) -> Int
+    yield
+  end
+  override def dflt(l: Res = Res.new("dflt"), &blk: () -> Int) -> Int
+    yield
+  end
+  override def two(a: Res, b: Res, &blk: () -> Int) -> Int
+    yield
+  end
+  override def again(l: Res, &blk: () -> Int) -> Int
+    l = Res.new("again")
+    yield
+  end
+  override def local(&blk: () -> Int) -> Int
+    l = Res.new("local")
+    yield
+  end
+  override def gives(l: Res, &blk: (Res) -> Int) -> Int
+    yield l
+  end
+  override def wrap(l: Res, &blk: () -> Int) -> Int
+    yield
+  end
+end
+class S1 < Called; end
+class S2 < Called; end
+class S3 < Called; end
+class S4 < Called; end
+class S5 < Called; end
+class S6 < Called; end
+
+def run(name: String, keep: Keep, &b: () -> Int)
+  print "#{name}:"
+  begin
+    v = yield
+    print " got#{v}"
+  rescue Stop
+    print " rescued"
+  end
+  # (The closure dropped: what it captured goes now, once.)
+  if keep.get != "none"
+    print " kept:#{keep.get}"
+    keep.drop
+    print " dropped"
+  end
+  puts
+end
+
+def param_copy(k: K, n: Int, keep: Keep) -> Int
+  k.holding(Res.new("arg")) { print " in#{n + 1}#{n + 2}"; return 7 }
+  0
+end
+
+def param_call(k: Called, n: Int, keep: Keep) -> Int
+  k.holding(Res.new("arg")) { print " in#{n + 1}#{n + 2}"; return 7 }
+  0
+end
+
+def keyword_copy(k: K, n: Int, keep: Keep) -> Int
+  k.kw(l: Res.new("arg")) { print " in#{n + 1}#{n + 2}"; return 7 }
+  0
+end
+
+def keyword_call(k: Called, n: Int, keep: Keep) -> Int
+  k.kw(l: Res.new("arg")) { print " in#{n + 1}#{n + 2}"; return 7 }
+  0
+end
+
+def default_copy(k: K, n: Int, keep: Keep) -> Int
+  k.dflt { print " in#{n + 1}#{n + 2}"; return 7 }
+  0
+end
+
+def default_call(k: Called, n: Int, keep: Keep) -> Int
+  k.dflt { print " in#{n + 1}#{n + 2}"; return 7 }
+  0
+end
+
+def default_given_copy(k: K, n: Int, keep: Keep) -> Int
+  k.dflt(Res.new("arg")) { print " in#{n + 1}#{n + 2}"; return 7 }
+  0
+end
+
+def default_given_call(k: Called, n: Int, keep: Keep) -> Int
+  k.dflt(Res.new("arg")) { print " in#{n + 1}#{n + 2}"; return 7 }
+  0
+end
+
+def two_copy(k: K, n: Int, keep: Keep) -> Int
+  k.two(Res.new("a"), Res.new("b")) { print " in#{n + 1}#{n + 2}"; return 7 }
+  0
+end
+
+def two_call(k: Called, n: Int, keep: Keep) -> Int
+  k.two(Res.new("a"), Res.new("b")) { print " in#{n + 1}#{n + 2}"; return 7 }
+  0
+end
+
+def reassigned_copy(k: K, n: Int, keep: Keep) -> Int
+  k.again(Res.new("arg")) { print " in#{n + 1}#{n + 2}"; return 7 }
+  0
+end
+
+def reassigned_call(k: Called, n: Int, keep: Keep) -> Int
+  k.again(Res.new("arg")) { print " in#{n + 1}#{n + 2}"; return 7 }
+  0
+end
+
+def local_copy(k: K, n: Int, keep: Keep) -> Int
+  k.local { print " in#{n + 1}#{n + 2}"; return 7 }
+  0
+end
+
+def local_call(k: Called, n: Int, keep: Keep) -> Int
+  k.local { print " in#{n + 1}#{n + 2}"; return 7 }
+  0
+end
+
+def variable_copy(k: K, n: Int, keep: Keep) -> Int
+  v = Res.new("var")
+  k.holding(v) { print " in#{n + 1}#{n + 2}"; return 7 }
+  0
+end
+
+def variable_call(k: Called, n: Int, keep: Keep) -> Int
+  v = Res.new("var")
+  k.holding(v) { print " in#{n + 1}#{n + 2}"; return 7 }
+  0
+end
+
+def yielded_copy(k: K, n: Int, keep: Keep) -> Int
+  k.gives(Res.new("arg")) { |r| print " in#{n + 1}#{n + 2}"; return r.name.size }
+  0
+end
+
+def yielded_call(k: Called, n: Int, keep: Keep) -> Int
+  k.gives(Res.new("arg")) { |r| print " in#{n + 1}#{n + 2}"; return r.name.size }
+  0
+end
+
+def block_value_copy(k: K, n: Int, keep: Keep) -> Int
+  k.holding(Res.new("arg")) { t = Res.new("blk"); print " in#{n + 1}#{n + 2}"; return t.name.size }
+  0
+end
+
+def block_value_call(k: Called, n: Int, keep: Keep) -> Int
+  k.holding(Res.new("arg")) { t = Res.new("blk"); print " in#{n + 1}#{n + 2}"; return t.name.size }
+  0
+end
+
+def beside_copy(k: K, n: Int, keep: Keep) -> Int
+  w = Res.new("methodvar")
+  k.holding(Res.new("arg")) { print " in#{n + 1}#{n + 2}"; return 7 }
+  0
+end
+
+def beside_call(k: Called, n: Int, keep: Keep) -> Int
+  w = Res.new("methodvar")
+  k.holding(Res.new("arg")) { print " in#{n + 1}#{n + 2}"; return 7 }
+  0
+end
+
+def in_map_copy(k: K, n: Int, keep: Keep) -> Int
+  [1].map { |x| k.holding(Res.new("arg")) { print " in#{n + 1}#{n + 2}"; return 7 + x } }
+  0
+end
+
+def in_map_call(k: Called, n: Int, keep: Keep) -> Int
+  [1].map { |x| k.holding(Res.new("arg")) { print " in#{n + 1}#{n + 2}"; return 7 + x } }
+  0
+end
+
+def in_map_var_copy(k: K, n: Int, keep: Keep) -> Int
+  [1].map do |x|
+    w = Res.new("blockvar")
+    k.holding(Res.new("arg")) { print " in#{n + 1}#{n + 2}"; return 7 + x }
+  end
+  0
+end
+
+def in_map_var_call(k: Called, n: Int, keep: Keep) -> Int
+  [1].map do |x|
+    w = Res.new("blockvar")
+    k.holding(Res.new("arg")) { print " in#{n + 1}#{n + 2}"; return 7 + x }
+  end
+  0
+end
+
+def in_each_var_copy(k: K, n: Int, keep: Keep) -> Int
+  [1].each do |x|
+    w = Res.new("passvar")
+    k.holding(Res.new("arg")) { print " in#{n + 1}#{n + 2}"; return 7 + x }
+  end
+  0
+end
+
+def in_each_var_call(k: Called, n: Int, keep: Keep) -> Int
+  [1].each do |x|
+    w = Res.new("passvar")
+    k.holding(Res.new("arg")) { print " in#{n + 1}#{n + 2}"; return 7 + x }
+  end
+  0
+end
+
+def in_map_local_copy(k: K, n: Int, keep: Keep) -> Int
+  [1].map do |x|
+    w = Res.new("blockvar")
+    k.local { print " in#{n + 1}#{n + 2}"; return 7 + x }
+  end
+  0
+end
+
+def in_map_local_call(k: Called, n: Int, keep: Keep) -> Int
+  [1].map do |x|
+    w = Res.new("blockvar")
+    k.local { print " in#{n + 1}#{n + 2}"; return 7 + x }
+  end
+  0
+end
+
+def two_levels_copy(k: K, n: Int, keep: Keep) -> Int
+  k.wrap(Res.new("outer")) { print " mid"; k.holding(Res.new("inner")) { print " in#{n + 1}#{n + 2}"; return 7 } }
+  0
+end
+
+def two_levels_call(k: Called, n: Int, keep: Keep) -> Int
+  k.wrap(Res.new("outer")) { print " mid"; k.holding(Res.new("inner")) { print " in#{n + 1}#{n + 2}"; return 7 } }
+  0
+end
+
+def ensure_copy(k: K, n: Int, keep: Keep) -> Int
+  [1].map do |x|
+    w = Res.new("blockvar")
+    begin
+      k.holding(Res.new("arg")) { print " in#{n + 1}#{n + 2}"; return 7 + x }
+    ensure
+      print " ensure:#{w.name}"
+    end
+  end
+  0
+end
+
+def ensure_call(k: Called, n: Int, keep: Keep) -> Int
+  [1].map do |x|
+    w = Res.new("blockvar")
+    begin
+      k.holding(Res.new("arg")) { print " in#{n + 1}#{n + 2}"; return 7 + x }
+    ensure
+      print " ensure:#{w.name}"
+    end
+  end
+  0
+end
+
+def method_ensure_copy(k: K, n: Int, keep: Keep) -> Int
+  w = Res.new("methodvar")
+  begin
+    k.holding(Res.new("arg")) { print " in#{n + 1}#{n + 2}"; return 7 }
+  ensure
+    print " ensure:#{w.name}"
+  end
+  0
+end
+
+def method_ensure_call(k: Called, n: Int, keep: Keep) -> Int
+  w = Res.new("methodvar")
+  begin
+    k.holding(Res.new("arg")) { print " in#{n + 1}#{n + 2}"; return 7 }
+  ensure
+    print " ensure:#{w.name}"
+  end
+  0
+end
+
+def captured_copy(k: K, n: Int, keep: Keep) -> Int
+  [1].map do |x|
+    w = Res.new("captured")
+    keep.set(-> { w.name })
+    k.holding(Res.new("arg")) { print " in#{n + 1}#{n + 2}"; return 7 + x }
+  end
+  0
+end
+
+def captured_call(k: Called, n: Int, keep: Keep) -> Int
+  [1].map do |x|
+    w = Res.new("captured")
+    keep.set(-> { w.name })
+    k.holding(Res.new("arg")) { print " in#{n + 1}#{n + 2}"; return 7 + x }
+  end
+  0
+end
+
+def raises_copy(k: K, n: Int, keep: Keep) -> Int
+  k.holding(Res.new("arg")) { print " in#{n + 1}#{n + 2}"; raise Stop, "x" }
+  0
+end
+
+def raises_call(k: Called, n: Int, keep: Keep) -> Int
+  k.holding(Res.new("arg")) { print " in#{n + 1}#{n + 2}"; raise Stop, "x" }
+  0
+end
+
+def breaks_copy(k: K, n: Int, keep: Keep) -> Int
+  v = k.holding(Res.new("arg")) { print " in#{n + 1}#{n + 2}"; break 7 }
+  print " after"
+  v
+end
+
+def breaks_call(k: Called, n: Int, keep: Keep) -> Int
+  v = k.holding(Res.new("arg")) { print " in#{n + 1}#{n + 2}"; break 7 }
+  print " after"
+  v
+end
+
+def conditional_copy(k: K, n: Int, keep: Keep) -> Int
+  k.holding(Res.new("arg")) { print " in#{n + 1}#{n + 2}"; return 7 if n > 0; 1 }
+  0
+end
+
+def conditional_call(k: Called, n: Int, keep: Keep) -> Int
+  k.holding(Res.new("arg")) { print " in#{n + 1}#{n + 2}"; return 7 if n > 0; 1 }
+  0
+end
+
+k = K.new
+s: Called = Sub.new
+keep = Keep.new
+run("param", keep) { param_copy(k, 1, keep) }
+keep = Keep.new
+run("   as a call", keep) { param_call(s, 1, keep) }
+keep = Keep.new
+run("keyword", keep) { keyword_copy(k, 1, keep) }
+keep = Keep.new
+run("   as a call", keep) { keyword_call(s, 1, keep) }
+keep = Keep.new
+run("default", keep) { default_copy(k, 1, keep) }
+keep = Keep.new
+run("   as a call", keep) { default_call(s, 1, keep) }
+keep = Keep.new
+run("default given", keep) { default_given_copy(k, 1, keep) }
+keep = Keep.new
+run("   as a call", keep) { default_given_call(s, 1, keep) }
+keep = Keep.new
+run("two", keep) { two_copy(k, 1, keep) }
+keep = Keep.new
+run("   as a call", keep) { two_call(s, 1, keep) }
+keep = Keep.new
+run("reassigned", keep) { reassigned_copy(k, 1, keep) }
+keep = Keep.new
+run("   as a call", keep) { reassigned_call(s, 1, keep) }
+keep = Keep.new
+run("local", keep) { local_copy(k, 1, keep) }
+keep = Keep.new
+run("   as a call", keep) { local_call(s, 1, keep) }
+keep = Keep.new
+run("variable", keep) { variable_copy(k, 1, keep) }
+keep = Keep.new
+run("   as a call", keep) { variable_call(s, 1, keep) }
+keep = Keep.new
+run("yielded", keep) { yielded_copy(k, 1, keep) }
+keep = Keep.new
+run("   as a call", keep) { yielded_call(s, 1, keep) }
+keep = Keep.new
+run("block value", keep) { block_value_copy(k, 1, keep) }
+keep = Keep.new
+run("   as a call", keep) { block_value_call(s, 1, keep) }
+keep = Keep.new
+run("beside", keep) { beside_copy(k, 1, keep) }
+keep = Keep.new
+run("   as a call", keep) { beside_call(s, 1, keep) }
+keep = Keep.new
+run("in map", keep) { in_map_copy(k, 1, keep) }
+keep = Keep.new
+run("   as a call", keep) { in_map_call(s, 1, keep) }
+keep = Keep.new
+run("in map var", keep) { in_map_var_copy(k, 1, keep) }
+keep = Keep.new
+run("   as a call", keep) { in_map_var_call(s, 1, keep) }
+keep = Keep.new
+run("in each var", keep) { in_each_var_copy(k, 1, keep) }
+keep = Keep.new
+run("   as a call", keep) { in_each_var_call(s, 1, keep) }
+keep = Keep.new
+run("in map local", keep) { in_map_local_copy(k, 1, keep) }
+keep = Keep.new
+run("   as a call", keep) { in_map_local_call(s, 1, keep) }
+keep = Keep.new
+run("two levels", keep) { two_levels_copy(k, 1, keep) }
+keep = Keep.new
+run("   as a call", keep) { two_levels_call(s, 1, keep) }
+keep = Keep.new
+run("ensure", keep) { ensure_copy(k, 1, keep) }
+keep = Keep.new
+run("   as a call", keep) { ensure_call(s, 1, keep) }
+keep = Keep.new
+run("method ensure", keep) { method_ensure_copy(k, 1, keep) }
+keep = Keep.new
+run("   as a call", keep) { method_ensure_call(s, 1, keep) }
+keep = Keep.new
+run("captured", keep) { captured_copy(k, 1, keep) }
+keep = Keep.new
+run("   as a call", keep) { captured_call(s, 1, keep) }
+keep = Keep.new
+run("raises", keep) { raises_copy(k, 1, keep) }
+keep = Keep.new
+run("   as a call", keep) { raises_call(s, 1, keep) }
+keep = Keep.new
+run("breaks", keep) { breaks_copy(k, 1, keep) }
+keep = Keep.new
+run("   as a call", keep) { breaks_call(s, 1, keep) }
+keep = Keep.new
+run("conditional", keep) { conditional_copy(k, 1, keep) }
+keep = Keep.new
+run("   as a call", keep) { conditional_call(s, 1, keep) }

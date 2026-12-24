@@ -481,6 +481,16 @@ def variable_copy(k: K) -> Void
   print " ;"
 end
 
+# A mark in the block before a `break` on every path (#2117's shape).
+def always_copy(k: K) -> Void
+  k.one(Res.new("arg"), 0) { |x| print " in#{x + 1}"; break 3 }
+  print " ;"
+end
+def always_call(k: Called) -> Void
+  k.one(Res.new("arg"), 0) { |x| print " in#{x + 1}"; break 3 }
+  print " ;"
+end
+
 def one_call(k: Called) -> Void
   v = k.one(Res.new("arg"), 0) { |x| break 3 if x > 0; x }
   print " ;"
@@ -715,3 +725,5 @@ print "pass break, copied:"; pass_break_copy(k); puts
 print "pass break, called:"; pass_break_call(c); puts
 print "variable, copied:"; variable_copy(k); puts
 print "variable, called:"; variable_call(c); puts
+print "always, copied:"; always_copy(k); puts
+print "always, called:"; always_call(c); puts

@@ -33,6 +33,10 @@
 # `break`, a `return` under the method's own `ensure` (`under`: the
 # block is not copied there), in a block lowered in place (`inplace`)
 # and through two blocks (`thru`) as controls.
+# Every row but one returns under an `if` and prints nothing in the block
+# before it; `always` prints a mark there and returns on every path: the
+# two properties #2117's shape needs (its rows are `return_always_2117`;
+# this one, whose inner callee is given no value, was right before it).
 #
 # Copied into the caller, by the QIR: `one`, `two`, `kw`, `dflt`,
 # `dflt given`, `holds`, `assigned`, `plain`, `brk`, `three`, `gives`,
@@ -90,6 +94,10 @@ class K
   end
   def one(a: Res) -> Int
     t(1) { |x| return 7 if x > 0; x }
+    0
+  end
+  def always(a: Res) -> Int
+    t(1) { |x| print " in#{x + 1}"; return 7 }
     0
   end
   def two(a: Res, b: Res) -> Int
@@ -204,6 +212,10 @@ class Called
     t(1) { |x| return 7 if x > 0; x }
     0
   end
+  def always(a: Res) -> Int
+    t(1) { |x| print " in#{x + 1}"; return 7 }
+    0
+  end
   def two(a: Res, b: Res) -> Int
     t(1) { |x| return 7 if x > 0; x }
     0
@@ -294,6 +306,10 @@ end
 class Sub < Called
   override def one(a: Res) -> Int
     t(1) { |x| return 7 if x > 0; x }
+    0
+  end
+  override def always(a: Res) -> Int
+    t(1) { |x| print " in#{x + 1}"; return 7 }
     0
   end
   override def two(a: Res, b: Res) -> Int
@@ -400,6 +416,20 @@ end
 def one_call(k: Called)
   print "one, called:"
   v = k.one(Res.new("arg"))
+  print " got#{v}"
+  print " ;"
+end
+
+def always_copy(k: K)
+  print "always, copied:"
+  v = k.always(Res.new("arg"))
+  print " got#{v}"
+  print " ;"
+end
+
+def always_call(k: Called)
+  print "always, called:"
+  v = k.always(Res.new("arg"))
   print " got#{v}"
   print " ;"
 end
@@ -821,4 +851,8 @@ puts
 unused_copy(k)
 puts
 unused_call(s)
+puts
+always_copy(k)
+puts
+always_call(s)
 puts
