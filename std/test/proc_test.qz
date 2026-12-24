@@ -10,6 +10,35 @@ class ProcTest < Test::Case
     assert_equal(2, add.arity)
   end
 
+  def keep_two(&b: (Int, String) -> Int) -> (Int, String) -> Int = b
+  def keep_one(&b: (String) -> Int) -> (String) -> Int = b
+  def pass_on(&b: (String) -> Int) -> (String) -> Int = keep_one(&b)
+  def as_proc(&b: (String) -> Int) -> Proc = b
+
+  # The count of the block as written, not of the type it is held as
+  # (#2090).
+  def test_arity_is_the_block_as_written
+    assert_equal(2, keep_two { |a, b| a + b.size }.arity)
+    assert_equal(1, keep_two { |a| a }.arity)
+    assert_equal(0, keep_two { 0 }.arity)
+    assert_equal(0, keep_one { 0 }.arity)
+    assert_equal(-1, keep_two { |*r| 0 }.arity)
+    assert_equal(-2, keep_two { |a, *r| a }.arity)
+    assert_equal(1, pass_on { |s| s.size }.arity)
+    assert_equal(0, pass_on { 0 }.arity)
+    assert_equal(0, as_proc { 0 }.arity)
+    one = ->(s: String) { s.size }
+    assert_equal(1, keep_one(&one).arity)
+  end
+
+  def test_arity_of_a_symbol_block_and_a_reference
+    assert_equal(1, keep_one(&:size).arity)
+    assert_equal(1, pass_on(&:size).arity)
+    assert_equal(1, as_proc(&:size).arity)
+    assert_equal(-1, "abc".:size.arity)
+    assert_equal(-1, "abc".:start_with?.arity)
+  end
+
   def make_counter -> () -> Int
     n = 0
     -> { n += 1 }

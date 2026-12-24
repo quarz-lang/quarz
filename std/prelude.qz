@@ -6316,10 +6316,18 @@ class Proc
   include Unshareable
   # The number of parameters: `-n - 1` for a block with a rest parameter
   # after `n` others (`{ |a, *rest| ... }` gives `-2`), as in Ruby. A
-  # method reference (`obj.:name`) gives `-1`.
+  # method reference (`obj.:name`) gives `-1`, and `&:name` gives `1`.
+  #
+  # It is the count of the block as written, not of the type it is held
+  # as: a block that takes fewer parameters than its type gives answers
+  # its own count.
   #
   # ```
   # ->(a: Int, b: Int) { a + b }.arity          # => 2
+  #
+  # def keep(&b: (Int, String) -> Int) -> (Int, String) -> Int = b
+  # keep { |a| a }.arity                        # => 1
+  # keep { 0 }.arity                            # => 0
   # ```
   native def arity -> Int
   # Lowering calls it on a block or lambda made as a shareable procedure.
