@@ -1,0 +1,46 @@
+one, copied: ~arg got7 ;
+one, called: ~arg got7 ;
+two, copied: ~a ~b got7 ;
+two, called: ~a ~b got7 ;
+kw, copied: ~a ~b got7 ;
+kw, called: ~a ~b got7 ;
+dflt, copied: ~arg ~default got7 ;
+dflt, called: ~arg ~default got7 ;
+dflt given, copied: ~a ~b got7 ;
+dflt given, called: ~a ~b got7 ;
+local, copied: ~local ~arg got7 ;
+local, called: ~local ~arg got7 ;
+handled, copied: ~arg got7 ;
+handled, called: ~arg got7 ;
+holds, copied: ~mine ~arg got7 ;
+holds, called: ~mine ~arg got7 ;
+assigned, copied: ~arg got7 ;
+assigned, called: ~arg got7 ;
+plain, copied: ~arg got7 ;
+plain, called: ~arg got7 ;
+brk, copied: ~arg got7 ;
+brk, called: ~arg got7 ;
+under, copied: in ~arg got7 ;
+under, called: in ~arg got7 ;
+inplace, copied: ~pass ~arg got7 ;
+inplace, called: ~pass ~arg got7 ;
+thru, copied: ~arg got7 ;
+thru, called: ~arg got7 ;
+closure, copied: ~arg got7 ; ~shared
+closure, called: ~arg got7 ; ~shared
+three, copied: ~inner mid ~arg got8 ;
+three, called: ~inner mid ~arg got8 ;
+four, copied: ~inner mid ~middle top ~arg got9 ;
+four, called: ~inner mid ~middle top ~arg got9 ;
+gives, copied: got ; ~arg
+gives, called: got ; ~arg
+other, copied: ~a got ; ~b
+other, called: ~a got ; ~b
+captured, copied: ~arg got ; ~kept
+captured, called: ~arg got ; ~kept
+ensure, copied: ~arg got7 ens ;
+ensure, called: ~arg got7 ens ;
+loop, copied: ~arg0 round0 ~arg1 round1 ;
+loop, called: ~arg0 round0 ~arg1 round1 ;
+unused, copied: ~local ~arg ;
+unused, called: ~local ~arg ;

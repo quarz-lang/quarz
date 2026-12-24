@@ -34,10 +34,14 @@
 //!   read, so `live::mark_moves` moves none into a call earlier than the
 //!   frame would have held it. A way out that inlining made (a `return`
 //!   in an inlined block, a callee's `ensure` continuing a flow out:
-//!   its terminator's line is an inlined one) releases no lexical
-//!   variable before it, which go with the activation: the frame's
-//!   registers could not be released after them there, so a function
-//!   with one keeps its frame.
+//!   its terminator's line is an inlined one) keeps the function its
+//!   frame: a callee's `ensure` continuing a flow out releases no
+//!   lexical variable before it, which go with the activation, so the
+//!   frame's registers could not be released after them there. (A
+//!   method's `return` in an inlined block releases them since #2114,
+//!   from the scopes as they were before this pass: a slot demoted here
+//!   would have no release on that exit, so it is refused with the
+//!   other.)
 //!
 //! A block's accesses past its own frame (`depth >= 1`) go one down:
 //! without a frame of its own a block runs in its closure's
@@ -81,10 +85,11 @@ fn demotable(f: &Function) -> bool {
         return false;
     }
     // (A way out inlining made, `return` in an inlined block or a
-    // callee's `ensure` continuing a flow out, releases none of the
-    // lexical variables before it: they go with the activation, and the
-    // frame went after them, which its registers' `Release`s there could
-    // not keep.)
+    // callee's `ensure` continuing a flow out: the second releases none
+    // of the lexical variables before it, which go with the activation,
+    // and the frame went after them, which its registers' `Release`s
+    // there could not keep. The first is refused with it; a method's
+    // releases them since #2114.)
     if releasing_exits(f)
         .iter()
         .any(|&(bi, _)| f.blocks[bi].term_line & INLINE_LINE_FLAG != 0)
