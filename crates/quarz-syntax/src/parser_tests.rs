@@ -201,9 +201,11 @@ fn blocks_and_do_binding() {
     assert_eq!(sexp("f({})"), "(call _ f (hash))");
     assert_eq!(sexp("map(&:to_s)"), "(call _ map (blockpass :to_s))");
     assert_eq!(
-        sexp("xs.each { |x: Int, *rest, k: Int, &b| }"),
-        "(call (call _ xs) each (block (params x:Int *rest kw:k:Int &b)))"
+        sexp("xs.each { |x: Int, *rest, k: Int| }"),
+        "(call (call _ xs) each (block (params x:Int *rest kw:k:Int)))"
     );
+    // (A block's `&b` is refused, #2089; it still parses.)
+    assert!(errors("xs.each { |x, &b| }")[0].contains("a block takes no `&block`"));
     assert_eq!(
         sexp("f = ->(x: Int) { x }\nf.(1)\nf.call(2)"),
         "(= f (lambda (params x:Int) x))\n(call f call 1)\n(call f call 2)"

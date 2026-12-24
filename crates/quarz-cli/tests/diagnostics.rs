@@ -1144,7 +1144,7 @@ fn a_range_pattern_needs_a_bound() {
 /// What a procedure type's keywords and a block's or a lambda's keyword
 /// parameters cannot be (docs/02 §1): a default in a written type, a
 /// `*rest` in a type or in a lambda (#2075: its body saw an element where
-/// a call bound an array), `&block` in a lambda (#2080), `**` in a block, a duplicate, a missing `->`.
+/// a call bound an array), `&block` in a lambda (#2080), `**` in a block, `&block` in a block (#2089), a duplicate, a missing `->`.
 #[test]
 fn procedure_type_keyword_syntax() {
     let out = common::diagnostics(
@@ -1174,6 +1174,16 @@ fn procedure_type_keyword_syntax() {
         "def e(&: (Int, Int) -> Void)\n  yield 1, 2\nend\ne { |a, *r| x: Array[Int] = r }\n";
     let out = common::diagnostics(block).join("\n");
     assert!(!out.contains("error:"), "{out}");
+    // A block's `&b` is refused as a lambda's is (#2089): it was accepted
+    // and never bound.
+    let amp = "def one(&: (Int) -> Int) -> Int = yield 1\np one { |x, &b| x }\none do |x, &b: (Int) -> Int|\n  x\nend\n";
+    let out = common::diagnostics(amp).join("\n");
+    assert_eq!(
+        out.matches("a block takes no `&block`: a procedure's type has no block parameter")
+            .count(),
+        2,
+        "{out}"
+    );
 }
 
 /// A field default's error and a required field's are reported in the

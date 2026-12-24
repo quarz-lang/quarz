@@ -4867,12 +4867,8 @@ fn a_block_parameter_and_a_block_pass_come_last() {
     );
     ok("def ok(a: Int, *r: Int, k: Int = 0, **o: Int, &blk: () -> Int) -> Int = 1\n");
     ok("def anon(a: Int, &: () -> Int) -> Int = yield\n");
-    // A block's parameter list too. (A lambda takes no block parameter
-    // at all, a parse error: #2080.)
-    err(
-        "p [1].map { |&b, x| x }\n",
-        "a block parameter is the last parameter",
-    );
+    // (A block and a lambda take no block parameter at all, a parse
+    // error: #2089, #2080.)
     err(
         "class A\n  def m(x: Int, &blk: () -> Int) -> Int = blk.()\nend\nclass B < A\n  override def m(x: Int, &blk: () -> Int) -> Int = super(&blk, x)\nend\n",
         "a block pass `&…` is the last argument",

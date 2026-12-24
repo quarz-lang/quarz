@@ -2188,6 +2188,15 @@ impl<'src> Parser<'src> {
                     span,
                 );
             }
+            // A block's `&b` was accepted and never bound: nothing gives a
+            // block a block (#2089).
+            if block && p.kind == ParamKind::Block {
+                let span = p.span;
+                self.error_at(
+                    "a block takes no `&block`: a procedure's type has no block parameter",
+                    span,
+                );
+            }
             // `|@x|` would read as assigning the field, as a method's
             // `@x` parameter does; it never did (#1320).
             if p.assigns_ivar {
