@@ -11344,6 +11344,19 @@ impl Checker {
                     );
                     return Type::Nothing;
                 }
+                // A procedure value is not generic: the method's own type
+                // parameters stayed in the reference's type as they were,
+                // and no call of it was accepted (#2088).
+                if let Some(tp) = m.type_params.first() {
+                    self.error(
+                        format!(
+                            "`{name}` has a type parameter of its own (`{}`), which a reference cannot decide (in `.:{name}`): write a block that calls it",
+                            tp.name
+                        ),
+                        expr.span,
+                    );
+                    return Type::Nothing;
+                }
                 let mut subst = subst;
                 subst.insert(SELF_PARAM, Self::self_binding(&self.world, &m, &rt));
                 let params: Vec<Type> = m

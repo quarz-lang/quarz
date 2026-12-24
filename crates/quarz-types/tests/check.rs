@@ -9132,6 +9132,54 @@ fn a_reference_names_a_method_that_needs_no_block_2081() {
     );
 }
 
+/// #2088: a method with a type parameter of its own has no reference: a
+/// procedure value is not generic, and the parameter stayed in the
+/// reference's type, where no call could meet it. Rows: the receiver (an
+/// instance, a class object, a native's, a generic class's), the
+/// reference alone and given with `&`; a method that only uses its
+/// class's or its extension's parameters keeps its reference.
+#[test]
+fn a_reference_to_a_method_with_its_own_type_parameter_is_refused_2088() {
+    let defs = "class C\n  def id[T](x: T) -> T = x\n  def self.mk[T](x: T) -> Array[T] = [x]\n  def two[A, B](a: A, b: B) -> A = a\n  def plain(x: Int) -> Int = x\nend\nclass G[E]\n  def initialize(@e: E); end\n  @e: E\n  def with[T](x: T) -> T = x\n  def get -> E = @e\nend\nmodule M\n  extension Array[E]\n    def firsts -> Array[E] = self\n  end\nend\nusing M\n";
+    let err = |src: &str, msg: &str| err(&format!("{defs}{src}"), msg);
+    let ok = |src: &str| ok(&format!("{defs}{src}"));
+    err(
+        "r = C.new.:id",
+        "`id` has a type parameter of its own (`T`), which a reference cannot decide (in `.:id`): write a block that calls it",
+    );
+    err(
+        "r = C.:mk",
+        "`mk` has a type parameter of its own (`T`), which a reference cannot decide (in `.:mk`)",
+    );
+    err(
+        "r = C.new.:two",
+        "`two` has a type parameter of its own (`A`), which a reference cannot decide (in `.:two`)",
+    );
+    err(
+        "r = G.new(1).:with",
+        "`with` has a type parameter of its own (`T`), which a reference cannot decide (in `.:with`)",
+    );
+    err(
+        "r = [9].:concat",
+        "`concat` has a type parameter of its own (`U`), which a reference cannot decide (in `.:concat`)",
+    );
+    // (`push[U >: T]`: the lower bound decides nothing either; the
+    // reference was `(U) -> Array[U]`.)
+    err(
+        "r = [1].:push",
+        "`push` has a type parameter of its own (`U`), which a reference cannot decide (in `.:push`)",
+    );
+    err(
+        "p [1].map(&C.new.:id)",
+        "`id` has a type parameter of its own (`T`), which a reference cannot decide (in `.:id`)",
+    );
+    // The class's and the extension's parameters are the receiver's.
+    ok("r: (Int) -> Int = C.new.:plain\np r.call(1)");
+    ok("r: () -> Int = G.new(1).:get\np r.call");
+    ok("r: () -> Array[Int] = [1].:reverse\np r.call");
+    ok("r: () -> Array[Int] = [1].:firsts\np r.call");
+}
+
 #[test]
 fn reraise_block_params_narrowing() {
     ok("begin\n  raise \"x\"\nrescue ArgumentError\n  raise\nend");
