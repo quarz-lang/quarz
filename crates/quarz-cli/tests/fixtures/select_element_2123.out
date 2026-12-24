@@ -1,0 +1,29 @@
+select none: ~s1 ~s2 after0 got1
+select all: after2 ~s1 ~s2 got1
+select first: ~s2 after1 ~s1 got1
+select last: ~s1 after1 ~s2 got1
+reject none: ~s1 ~s2 after0 got1
+reject all: after2 ~s1 ~s2 got1
+reject first: ~s2 after1 ~s1 got1
+reject last: ~s1 after1 ~s2 got1
+literal: ~s1 ~s2 after0 got1
+literal first: ~s2 after1 ~s1 got1
+variable: ~s1 ~s2 after0 ~t1 ~t2 got1
+variable last: ~s1 after1 ~t1 ~t2 ~s2 got1
+statement: ~s1 ~s2 after2 ~t1 ~t2 got1
+symbol: ~s1 ~s2 after0 got1
+symbol first: ~s2 after1 ~s1 got1
+reject symbol: ~s1 after1 ~s2 got1
+next: body ~s1 ~s2 after0 got1
+local: body ~bs1 body ~bs2 ~s1 ~s2 after0 got1
+break: ~s1 ~s2 after1 ~b got1
+box: ~s1 ~s2 after0 got1
+box first: ~s2 after1 ~s1 got1
+rescued: ~s1 ~s2 rescued after2 ~t1 ~t2 got1
+rescued first: ~s2 ~s1 rescued after2 ~t1 ~t2 got1
+ensure: ~s1 ~s2 ~t1 ~t2 in0 ens after0 got1
+ensure first: ~s2 ~t1 ~t2 in1 ens after1 ~s1 got1
+return: ret ~s1 ~s2 ~t1 ~t2 got2
+return ensure: ret ~s2 ~s1 ens ~t1 ~t2 got2
+handler break: e ~s1 ~s2 after1 ~b got1
+handler none: ~t1 ~t2 ~s1 ~s2 after0 got1
