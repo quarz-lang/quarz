@@ -2464,14 +2464,21 @@ p Z.new.nonlocal(Y.new)
 
     #[test]
     fn a_copied_return_ends_the_block_then_the_callee() {
-        let f = nonlocal(true);
-        assert!(!calls_with_a_block(&f), "`with` copied:\n{f:?}");
+        // (In a program without a base class as well: the jump's
+        // releases are every program's, #2128.)
+        for any_base in [true, false] {
+            copied_return_in_order(&nonlocal(any_base));
+        }
+    }
+
+    fn copied_return_in_order(f: &Function) {
+        assert!(!calls_with_a_block(f), "`with` copied:\n{f:?}");
         // The copied `return 5`: its value moved out, the block's range
         // cleared, what the callee releases released (#2117: nothing
         // here, where `with` holds an `Int`; the fixture
         // `return_always_2117` has the callees that do), the callee's
         // range cleared, the moved value returned.
-        let found = returns(&f).into_iter().any(|b| {
+        let found = returns(f).into_iter().any(|b| {
             let Term::Return(v) = b.term else {
                 return false;
             };
@@ -2502,18 +2509,6 @@ p Z.new.nonlocal(Y.new)
             .iter()
             .flat_map(|b| &b.insts)
             .any(|i| matches!(i, Inst::Call { block: Some(_), .. }))
-    }
-
-    #[test]
-    fn a_copied_return_clears_nothing_without_a_base_class() {
-        let f = nonlocal(false);
-        assert!(!calls_with_a_block(&f), "`with` copied:\n{f:?}");
-        assert!(
-            returns(&f)
-                .into_iter()
-                .all(|b| !b.insts.iter().any(|i| matches!(i, Inst::ClearRegs { .. }))),
-            "a clear without a base class:\n{f:?}"
-        );
     }
 
     /// The copy goes through every pass after the inliner, and the QIR
