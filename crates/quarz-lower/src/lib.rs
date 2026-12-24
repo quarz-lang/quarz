@@ -2466,22 +2466,25 @@ p Z.new.nonlocal(Y.new)
     fn a_copied_return_ends_the_block_then_the_callee() {
         let f = nonlocal(true);
         assert!(!calls_with_a_block(&f), "`with` copied:\n{f:?}");
-        // The copied `return 5`: its value moved out, the block's range,
-        // then the callee's, cleared, the moved value returned.
+        // The copied `return 5`: its value moved out, the block's range
+        // cleared, what the callee releases released (#2117: nothing
+        // here, where `with` holds an `Int`; the fixture
+        // `return_always_2117` has the callees that do), the callee's
+        // range cleared, the moved value returned.
         let found = returns(&f).into_iter().any(|b| {
             let Term::Return(v) = b.term else {
                 return false;
             };
-            let n = b.insts.len();
-            if n < 3 {
+            let Some((Inst::ClearRegs { from: cf, to: ct }, before)) = b.insts.split_last() else {
                 return false;
-            }
-            match (&b.insts[n - 3], &b.insts[n - 2], &b.insts[n - 1]) {
-                (
-                    Inst::Move { dst, .. },
-                    Inst::ClearRegs { from: bf, to: bt },
-                    Inst::ClearRegs { from: cf, to: ct },
-                ) => {
+            };
+            // (The callee's own variables, inside its range.)
+            let released = (before.iter().rev())
+                .take_while(|i| matches!(i, Inst::Release { src } if (*cf..*ct).contains(src)))
+                .count();
+            let before = &before[..before.len() - released];
+            match before {
+                [.., Inst::Move { dst, .. }, Inst::ClearRegs { from: bf, to: bt }] => {
                     // The callee's range starts past the caller's own
                     // registers, where the value waits; the block's lies
                     // past the callee's.

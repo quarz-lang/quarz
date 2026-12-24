@@ -54,19 +54,30 @@
 //! block itself (the block's closure carries the same method's tag, and
 //! a block's `ReturnOut` unwinds through its handlers as any). Where the
 //! inliner releases, the block's registers and then the callee's are
-//! cleared before either, as for `break v` (#1944). A `break v` also
-//! releases the registers the callee releases (`jump_releases`): a
-//! parameter is the callee's variable, which copy propagation keeps in
-//! the caller's argument register, outside both ranges, and the callee's
-//! own `Release` of it is on the path the `break` leaves (#2102). A
-//! `return` that becomes the caller's `Return` releases the caller's
-//! variables as its other exits do (`return_releases`, #2114): while the
-//! caller is called they would go with its activation, but copied in a
-//! later pass it ends by a jump, with its parameters in its own caller's
-//! registers. One that stays a `ReturnOut` (the caller is a block)
-//! releases none: a block's parameters are moved into its own range,
-//! which the clear of its copy takes, and it unwinds through the
-//! handlers around it, which clear what the code they cover left
+//! cleared before either, as for `break v` (#1944).
+//!
+//! Both rewrites cut the callee's body after its `yield` off the path
+//! taken, and with it the `Release`s the lowering put at the callee's
+//! exits. They must restore what the rest of the lowering relies on
+//! (stated in `regshare`'s module doc): every variable whose release is
+//! observed has a `Release` or another read on every path from its
+//! write to an exit of its function, and a `ClearRegs` is not a read.
+//! So a `break v` and a `return v` release the registers the callee
+//! releases (`jump_releases`, #2102, #2117): a parameter is the callee's
+//! variable, which copy propagation keeps in the caller's argument
+//! register, outside both ranges, and a variable inside them that
+//! nothing reads again would share its register with the block's, whose
+//! first clear would release it before the block's body. A `return`
+//! also releases the caller's variables as the caller's other exits do
+//! (`return_releases`, #2114): where it becomes a method's `Return`,
+//! they would go with the activation while the method is called, but
+//! copied in a later pass it ends by a jump, with its parameters in its
+//! own caller's registers; where it stays a `ReturnOut` (the caller is
+//! a block) the block's own exits are skipped in the same way (#2117),
+//! but for a call under a handler of that block, whose `ensure` runs on
+//! the way out and may read them: there the handler's own paths reach
+//! their `Release`s, so they are live through its region (`scope::held`
+//! guards that), and the handlers clear what the code they cover left
 //! (`handler_clear`). A `return` that
 //! leaves through the call a callee forwards its block to (#1278) is the
 //! forwarded closure's, not this rewrite's: it unwinds through the copy,
@@ -383,7 +394,17 @@ fn forward_of(f: &Function, params: &[Reg]) -> Option<(usize, usize)> {
 /// keeps in the caller's register: the lowering releases a parameter at
 /// a reassignment, where a write follows at once, and at an exit
 /// (`releasing_exits`: a `Return`, a `Resume` no handler covers), from
-/// which nothing reaches a `yield`.
+/// which nothing reaches a `yield`. (A register left out that holds a
+/// value on another path to the `yield` would have no read on the
+/// jump's path: a clear is none, `regshare`'s module doc. None is known
+/// among the callees copied today: a variable of the callee is released
+/// at a reassignment, where a write follows at once, at its pass's end
+/// or a jump out of the pass, where a clear follows and the pass starts
+/// with one, and at an exit. A temporary with a `Release` of its own (a
+/// statement's unused value; the array of a loop lowered in place,
+/// released after the loop) can be left out while it holds a value at
+/// an earlier `yield`: a callee with a `yield` in such a loop and one
+/// after it was not copied in the shapes tried for #2117.)
 fn jump_releases(f: &Function) -> Vec<Reg> {
     let mut at_yield = vec![false; f.nregs as usize];
     released_before(f, |_, _, inst, state| {
@@ -493,6 +514,8 @@ fn released_before(f: &Function, mut at: impl FnMut(usize, usize, &Inst, &[bool]
 /// those of the passes of blocks lowered in place the call is in, the
 /// innermost first), but for a register that may already be released
 /// there (`released_before`, as `jump_releases`: never a second release).
+/// The same for a `g` that is a block, whose `return` stays a
+/// `ReturnOut`: its own exits are skipped as a method's are (#2117).
 ///
 /// The exit the rewrite makes released none of them: they went with the
 /// activation, which is right while `g` is called. Copied in a later
@@ -549,7 +572,7 @@ fn return_releases(g: &Function, orig: &[Function]) -> HashMap<(usize, usize), V
     let own = (g.scopes.iter())
         .filter(|s| s.from == 0)
         .max_by_key(|s| s.to)
-        .expect("a method has the scope its lowering recorded");
+        .expect("a function has the scope its lowering recorded");
     for (site, (br, released)) in seen {
         let mut around: Vec<&quarz_ir::Scope> = (g.scopes.iter())
             .filter(|s| (s.from..s.to).contains(&br) && *s != own)
@@ -989,7 +1012,9 @@ fn inline_into(
     };
     let methods = tables.methods;
     // What a copied block's `return` releases of the caller (#2114).
-    let returns = if release && matches!(g.kind, FuncKind::Method(_)) {
+    // (A method's or a block's: a returning block is copied into no
+    // other kind, the `literal` condition below.)
+    let returns = if release && matches!(g.kind, FuncKind::Method(_) | FuncKind::Block) {
         return_releases(g, orig)
     } else {
         HashMap::default()
@@ -1307,11 +1332,23 @@ fn inline_into(
                                 // what one flow releases is not
                                 // specified, #2060.)
                                 Term::ReturnOut(r) => {
-                                    // The method's variables, as its
-                                    // other exits release them (#2114):
-                                    // before the move, as the call's
-                                    // register may be one of them.
-                                    if release && caller_is_method {
+                                    // The caller's variables, as its
+                                    // other exits release them (#2114;
+                                    // a block's too, whose own exits the
+                                    // `return` out skips as a method's
+                                    // are, #2117): before the move, as
+                                    // the call's register may be one of
+                                    // them. Not under a handler of a
+                                    // block caller: an `ensure` runs on
+                                    // the way out and may read them (a
+                                    // `rescue` alone is passed):
+                                    // there the handler's own paths
+                                    // reach their `Release`s (the
+                                    // module doc).
+                                    if release
+                                        && (caller_is_method
+                                            || (caller_is_block && handler.is_none()))
+                                    {
                                         for &src in &returns[&(bi, i)] {
                                             nb2.insts.push(Inst::Release { src });
                                             nb2.lines.push(bterm_line);
@@ -1328,6 +1365,17 @@ fn inline_into(
                                             to: bb + b.nregs,
                                         });
                                         nb2.lines.push(bterm_line);
+                                        // What the callee releases, as
+                                        // at a `break` (#2102): its own
+                                        // `Release`s are after the
+                                        // `yield`, which this exit never
+                                        // reaches, and a clear is no read
+                                        // (the invariant in `regshare`'s
+                                        // module doc, #2117).
+                                        for v in jump_releases(f) {
+                                            nb2.insts.push(Inst::Release { src: base_reg + v });
+                                            nb2.lines.push(bterm_line);
+                                        }
                                         nb2.insts.push(Inst::ClearRegs {
                                             from: base_reg,
                                             to: base_reg + f.nregs,

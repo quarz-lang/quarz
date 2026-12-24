@@ -46,3 +46,5 @@ pass break, copied: ~arg1 ens ;1 ~arg2 ens ;2
 pass break, called: ~arg1 ens ;1 ~arg2 ens ;2
 variable, copied: ens ; ~variable
 variable, called: ens ; ~variable
+always, copied: in4 ~arg ;
+always, called: in4 ~arg ;

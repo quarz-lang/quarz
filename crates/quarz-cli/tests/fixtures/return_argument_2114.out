@@ -44,3 +44,5 @@ loop, copied: ~arg0 round0 ~arg1 round1 ;
 loop, called: ~arg0 round0 ~arg1 round1 ;
 unused, copied: ~local ~arg ;
 unused, called: ~local ~arg ;
+always, copied: in2 ~arg got7 ;
+always, called: in2 ~arg got7 ;

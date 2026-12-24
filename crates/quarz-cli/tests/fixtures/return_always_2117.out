@@ -1,0 +1,44 @@
+param: in23 ~arg got7
+   as a call: in23 ~arg got7
+keyword: in23 ~arg got7
+   as a call: in23 ~arg got7
+default: in23 ~dflt got7
+   as a call: in23 ~dflt got7
+default given: in23 ~arg got7
+   as a call: in23 ~arg got7
+two: in23 ~a ~b got7
+   as a call: in23 ~a ~b got7
+reassigned: ~arg in23 ~again got7
+   as a call: ~arg in23 ~again got7
+local: in23 ~local got7
+   as a call: in23 ~local got7
+variable: in23 ~var got7
+   as a call: in23 ~var got7
+yielded: in23 ~arg got3
+   as a call: in23 ~arg got3
+block value: in23 ~blk ~arg got3
+   as a call: in23 ~blk ~arg got3
+beside: in23 ~methodvar ~arg got7
+   as a call: in23 ~arg ~methodvar got7
+in map: in23 ~arg got8
+   as a call: in23 ~arg got8
+in map var: in23 ~blockvar ~arg got8
+   as a call: in23 ~arg ~blockvar got8
+in each var: in23 ~passvar ~arg got8
+   as a call: in23 ~arg ~passvar got8
+in map local: in23 ~local ~blockvar got8
+   as a call: in23 ~local ~blockvar got8
+two levels: mid in23 ~inner ~outer got7
+   as a call: mid in23 ~inner ~outer got7
+ensure: in23 ~arg ensure:blockvar ~blockvar got8
+   as a call: in23 ~arg ensure:blockvar ~blockvar got8
+method ensure: in23 ~arg ensure:methodvar ~methodvar got7
+   as a call: in23 ~arg ensure:methodvar ~methodvar got7
+captured: in23 ~arg got8 kept:captured dropped ~captured
+   as a call: in23 ~arg got8 kept:captured dropped ~captured
+raises: in23 ~arg rescued
+   as a call: in23 ~arg rescued
+breaks: in23 ~arg after got7
+   as a call: in23 ~arg after got7
+conditional: in23 ~arg got7
+   as a call: in23 ~arg got7

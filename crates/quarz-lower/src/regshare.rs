@@ -17,6 +17,19 @@
 //! hold a counted value (dead numbers need no clearing), renumbered and
 //! split into the runs the new numbers form.
 //!
+//! A register nothing reads after its write is free at once, and a
+//! value still in it is released by the next write or clear of the
+//! number it shares. That keeps a variable to the end of its scope
+//! (docs/03 section 4) only by an invariant of the functions given:
+//! every variable whose release is observed has a `Release` or another
+//! read on every path from its write to an exit of its function; a
+//! `ClearRegs` is not a read. The lowering makes it so (a `Release` at
+//! every releasing exit, and no pass makes the code after a `raise` or a
+//! loop unreachable); the inliner's rewrites of a copied block's `break`
+//! and `return`, which leave the callee's and the caller's exits out of
+//! the path taken, must restore it (`inline`'s module doc, #2102, #2114,
+//! #2117).
+//!
 //! A variable that lives on in a handler counts as live there to the end
 //! of its scope, read or not (`scope::held`). The order of the numbers
 //! means nothing: the order a function's registers are released in is
