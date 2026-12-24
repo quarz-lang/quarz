@@ -1,0 +1,717 @@
+# #2102: a block copied with its callee that leaves by `break` releases
+# the arguments the caller made for the call before the caller goes on
+# (docs/03 section 4: what a `break` releases is finalized before
+# whatever catches that flow goes on, and an argument made for a call
+# alone goes where the call ends). The rewrite of the copied `break`
+# cleared the block's and the callee's registers; a parameter is the
+# callee's variable, kept by copy propagation in the caller's argument
+# register, which the rewrite left: the argument went at the method's
+# end, after an `ensure` body or the statements that follow.
+#
+# Each row runs a callee of `K` (copied where the inliner can) beside
+# the same callee of `Called`, which `Sub` overrides (always a call):
+# the two print the same. Expected lines are a call's, by the rule: the
+# arguments (and what the callee holds) before `;`, `ens` or a round's
+# mark; a value the caller still holds after it (`give`, `pick`: the
+# value of `break x`; `keeps`: stored in a box; `variable`: a variable
+# of the caller) at the end of that scope. The order among the values
+# one row releases together is not the rule's (docs/03 section 4 leaves
+# it open): it is what both back ends do today, and a change of it
+# alone is no failure of this fixture's subject.
+#
+# Axes: the argument (one, two, keyword, default left out and given,
+# rest) by what follows the call (a statement, an `ensure` body, a
+# loop's next round, a block's pass) by the callee (holding nothing;
+# a local; its parameter reassigned; a handler of its own, and one with a
+# `return` under it before the `yield`, where the parameters' releases
+# before that `return` must not count as done at the `yield`: `guarded`; a
+# variable written under an `if` before the `yield`; one first written
+# after it; two `yield`s; a `yield` whose value is a statement nobody
+# reads, released there, before the `yield` the block breaks from:
+# `pick`, `loop pick`),
+# with `next` and `return` as controls. Copied today: `one`, `two`,
+# `ensure`, `loop`, `kw`, `give`, `keeps`, `twice`, `pick`, `loop pick`,
+# `next`, `return in`, `pass break`, `variable`; the callees that hold a
+# value of their own stay calls while the block breaks out
+# (`out_of_order`), and so does `pass`, whose block returns out under a
+# handler of the caller (the `each` is lowered in place).
+#
+# Cells skipped: a receiver made for the call (the caller's temporary,
+# whose point a `break` does not fix, #2104); an argument beside a splat
+# and a literal's element (the caller's temporaries too, #2106); a
+# block's `break` under the callee's own `ensure` (never copied,
+# `yield_under_ensure`); another cog.
+class Res
+  @name: String
+  def initialize(@name: String); end
+  def name -> String = @name
+  def deinitialize -> Void
+    print " ~#{@name}"
+  end
+end
+def risky(n: Int) -> Int
+  raise ArgumentError, "odd" if n == 1
+  n
+end
+class Box
+  var @held: Res? = nil
+  def initialize; end
+  def put(r: Res) -> Void
+    @held = r
+  end
+  def name -> String
+    h = @held
+    h ? h.name : "none"
+  end
+end
+class K
+  def one(a: Res, n: Int, &blk: (Int) -> Int) -> Int
+    yield n + a.name.size
+  end
+  def two(a: Res, b: Res, n: Int, &blk: (Int) -> Int) -> Int
+    yield n + a.name.size + b.name.size
+  end
+  def local(a: Res, n: Int, &blk: (Int) -> Int) -> Int
+    r = Res.new("local")
+    yield n + a.name.size + r.name.size
+  end
+  def kw(a: Res, *, b: Res, &blk: (Int) -> Int) -> Int
+    yield a.name.size + b.name.size
+  end
+  def dflt(a: Res, b: Res = Res.new("default"), &blk: (Int) -> Int) -> Int
+    yield a.name.size + b.name.size
+  end
+  def rest(*xs: Res, &blk: (Int) -> Int) -> Int
+    yield xs.size
+  end
+  def give(a: Res, &blk: (Res) -> Res) -> Res
+    yield a
+  end
+  def reassigns(a: Res, n: Int, &blk: (Int) -> Int) -> Int
+    a = Res.new("second") if n == 0
+    yield n + a.name.size
+  end
+  def handled(a: Res, n: Int, &blk: (Int) -> Int) -> Int
+    begin
+      yield n
+    rescue ArgumentError
+      a.name.size
+    end
+  end
+  def inner(a: Res, n: Int, &blk: (Int) -> Int) -> Int
+    if n == 0
+      s = Res.new("inner")
+      n = n + s.name.size - 5
+    end
+    yield n + a.name.size
+  end
+  def later(a: Res, n: Int, &blk: (Int) -> Int) -> Int
+    v = yield n + a.name.size
+    t = Res.new("later")
+    v + t.name.size
+  end
+  def keeps(a: Res, box: Box, &blk: (Int) -> Int) -> Int
+    box.put(a)
+    yield 1
+  end
+  def pick(a: Res, b: Res, n: Int, &blk: (Res, Res, Int) -> Res) -> Res
+    yield a, b, n
+    yield a, b, n + 1
+  end
+  def loop_pick(a: Res, b: Res, &blk: (Res, Res, Int) -> Res) -> Res
+    i = 0
+    while i < 3
+      yield a, b, i
+      i += 1
+    end
+    a
+  end
+  def guarded(a: Res, n: Int, &blk: (Int) -> Int) -> Int
+    begin
+      return 0 if n > 5
+      risky(n)
+    rescue ArgumentError
+      n = 2
+    end
+    yield n + a.name.size
+  end
+  def twice(a: Res, n: Int, &blk: (Int) -> Int) -> Int
+    x = yield n
+    y = yield n + a.name.size
+    x + y
+  end
+end
+class Called
+  def one(a: Res, n: Int, &blk: (Int) -> Int) -> Int
+    yield n + a.name.size
+  end
+  def two(a: Res, b: Res, n: Int, &blk: (Int) -> Int) -> Int
+    yield n + a.name.size + b.name.size
+  end
+  def local(a: Res, n: Int, &blk: (Int) -> Int) -> Int
+    r = Res.new("local")
+    yield n + a.name.size + r.name.size
+  end
+  def kw(a: Res, *, b: Res, &blk: (Int) -> Int) -> Int
+    yield a.name.size + b.name.size
+  end
+  def dflt(a: Res, b: Res = Res.new("default"), &blk: (Int) -> Int) -> Int
+    yield a.name.size + b.name.size
+  end
+  def rest(*xs: Res, &blk: (Int) -> Int) -> Int
+    yield xs.size
+  end
+  def give(a: Res, &blk: (Res) -> Res) -> Res
+    yield a
+  end
+  def reassigns(a: Res, n: Int, &blk: (Int) -> Int) -> Int
+    a = Res.new("second") if n == 0
+    yield n + a.name.size
+  end
+  def handled(a: Res, n: Int, &blk: (Int) -> Int) -> Int
+    begin
+      yield n
+    rescue ArgumentError
+      a.name.size
+    end
+  end
+  def inner(a: Res, n: Int, &blk: (Int) -> Int) -> Int
+    if n == 0
+      s = Res.new("inner")
+      n = n + s.name.size - 5
+    end
+    yield n + a.name.size
+  end
+  def later(a: Res, n: Int, &blk: (Int) -> Int) -> Int
+    v = yield n + a.name.size
+    t = Res.new("later")
+    v + t.name.size
+  end
+  def keeps(a: Res, box: Box, &blk: (Int) -> Int) -> Int
+    box.put(a)
+    yield 1
+  end
+  def pick(a: Res, b: Res, n: Int, &blk: (Res, Res, Int) -> Res) -> Res
+    yield a, b, n
+    yield a, b, n + 1
+  end
+  def loop_pick(a: Res, b: Res, &blk: (Res, Res, Int) -> Res) -> Res
+    i = 0
+    while i < 3
+      yield a, b, i
+      i += 1
+    end
+    a
+  end
+  def guarded(a: Res, n: Int, &blk: (Int) -> Int) -> Int
+    begin
+      return 0 if n > 5
+      risky(n)
+    rescue ArgumentError
+      n = 2
+    end
+    yield n + a.name.size
+  end
+  def twice(a: Res, n: Int, &blk: (Int) -> Int) -> Int
+    x = yield n
+    y = yield n + a.name.size
+    x + y
+  end
+end
+class Sub < Called
+  override def one(a: Res, n: Int, &blk: (Int) -> Int) -> Int
+    yield n + a.name.size
+  end
+  override def two(a: Res, b: Res, n: Int, &blk: (Int) -> Int) -> Int
+    yield n + a.name.size + b.name.size
+  end
+  override def local(a: Res, n: Int, &blk: (Int) -> Int) -> Int
+    r = Res.new("local")
+    yield n + a.name.size + r.name.size
+  end
+  override def kw(a: Res, *, b: Res, &blk: (Int) -> Int) -> Int
+    yield a.name.size + b.name.size
+  end
+  override def dflt(a: Res, b: Res = Res.new("default"), &blk: (Int) -> Int) -> Int
+    yield a.name.size + b.name.size
+  end
+  override def rest(*xs: Res, &blk: (Int) -> Int) -> Int
+    yield xs.size
+  end
+  override def give(a: Res, &blk: (Res) -> Res) -> Res
+    yield a
+  end
+  override def reassigns(a: Res, n: Int, &blk: (Int) -> Int) -> Int
+    a = Res.new("second") if n == 0
+    yield n + a.name.size
+  end
+  override def handled(a: Res, n: Int, &blk: (Int) -> Int) -> Int
+    begin
+      yield n
+    rescue ArgumentError
+      a.name.size
+    end
+  end
+  override def inner(a: Res, n: Int, &blk: (Int) -> Int) -> Int
+    if n == 0
+      s = Res.new("inner")
+      n = n + s.name.size - 5
+    end
+    yield n + a.name.size
+  end
+  override def later(a: Res, n: Int, &blk: (Int) -> Int) -> Int
+    v = yield n + a.name.size
+    t = Res.new("later")
+    v + t.name.size
+  end
+  override def keeps(a: Res, box: Box, &blk: (Int) -> Int) -> Int
+    box.put(a)
+    yield 1
+  end
+  override def pick(a: Res, b: Res, n: Int, &blk: (Res, Res, Int) -> Res) -> Res
+    yield a, b, n
+    yield a, b, n + 1
+  end
+  override def loop_pick(a: Res, b: Res, &blk: (Res, Res, Int) -> Res) -> Res
+    i = 0
+    while i < 3
+      yield a, b, i
+      i += 1
+    end
+    a
+  end
+  override def guarded(a: Res, n: Int, &blk: (Int) -> Int) -> Int
+    begin
+      return 0 if n > 5
+      risky(n)
+    rescue ArgumentError
+      n = 2
+    end
+    yield n + a.name.size
+  end
+  override def twice(a: Res, n: Int, &blk: (Int) -> Int) -> Int
+    x = yield n
+    y = yield n + a.name.size
+    x + y
+  end
+end
+
+def one_copy(k: K) -> Void
+  v = k.one(Res.new("arg"), 0) { |x| break 3 if x > 0; x }
+  print " ;"
+end
+def two_copy(k: K) -> Void
+  v = k.two(Res.new("first"), Res.new("second"), 0) { |x| break 3 if x > 0; x }
+  print " ;"
+end
+def ensure_copy(k: K) -> Void
+  begin
+    k.one(Res.new("arg"), 0) { |x| break 3 if x > 0; x }
+  ensure
+    print " ens"
+  end
+end
+def loop_copy(k: K) -> Void
+  i = 0
+  while i < 2
+    k.two(Res.new("a#{i}"), Res.new("b#{i}"), 0) { |x| break 3 if x > 0; x }
+    print " ;#{i}"
+    i += 1
+  end
+end
+def local_copy(k: K) -> Void
+  begin
+    k.local(Res.new("arg"), 0) { |x| break 3 if x > 0; x }
+  ensure
+    print " ens"
+  end
+end
+def kw_copy(k: K) -> Void
+  begin
+    k.kw(Res.new("arg"), b: Res.new("kw")) { |x| break 1 if x > 0; x }
+  ensure
+    print " ens"
+  end
+end
+def dflt_copy(k: K) -> Void
+  begin
+    k.dflt(Res.new("arg")) { |x| break 1 if x > 0; x }
+  ensure
+    print " ens"
+  end
+end
+def dflt_given_copy(k: K) -> Void
+  begin
+    k.dflt(Res.new("arg"), Res.new("given")) { |x| break 1 if x > 0; x }
+  ensure
+    print " ens"
+  end
+end
+def rest_copy(k: K) -> Void
+  begin
+    k.rest(Res.new("r1"), Res.new("r2")) { |x| break 1 if x > 0; x }
+  ensure
+    print " ens"
+  end
+end
+def give_copy(k: K) -> Void
+  begin
+    v = k.give(Res.new("arg")) { |x| break x }
+    print " got:#{v.name}"
+  ensure
+    print " ens"
+  end
+  print " ;"
+end
+def reassigns_copy(k: K) -> Void
+  begin
+    k.reassigns(Res.new("arg"), 0) { |x| break 3 if x > 0; x }
+  ensure
+    print " ens"
+  end
+end
+def handled_copy(k: K) -> Void
+  begin
+    k.handled(Res.new("arg"), 0) { |x| break 3 if x == 0; x }
+  ensure
+    print " ens"
+  end
+end
+def inner_copy(k: K) -> Void
+  begin
+    k.inner(Res.new("arg"), 0) { |x| break 3 if x > 0; x }
+  ensure
+    print " ens"
+  end
+end
+def later_copy(k: K) -> Void
+  begin
+    k.later(Res.new("arg"), 0) { |x| break 3 if x > 0; x }
+  ensure
+    print " ens"
+  end
+end
+def keeps_copy(k: K) -> Void
+  box = Box.new
+  begin
+    k.keeps(Res.new("arg"), box) { |x| break 3 if x > 0; x }
+  ensure
+    print " ens"
+  end
+  print " ; kept:#{box.name}"
+end
+def twice_copy(k: K) -> Void
+  begin
+    k.twice(Res.new("arg"), 0) { |x| break 3 if x > 0; x }
+  ensure
+    print " ens"
+  end
+end
+def pick_copy(k: K) -> Void
+  begin
+    v = k.pick(Res.new("a"), Res.new("b"), 0) { |x, y, i| break x if i > 0; i == 0 ? x : y }
+    print " got:#{v.name}"
+  ensure
+    print " ens"
+  end
+  print " ;"
+end
+def loop_pick_copy(k: K) -> Void
+  begin
+    v = k.loop_pick(Res.new("a"), Res.new("b")) { |x, y, i| break y if i > 0; i == 0 ? x : y }
+    print " got:#{v.name}"
+  ensure
+    print " ens"
+  end
+  print " ;"
+end
+def guarded_copy(k: K) -> Void
+  begin
+    k.guarded(Res.new("arg"), 1) { |x| break 3 if x > 0; x }
+  ensure
+    print " ens"
+  end
+end
+def next_copy(k: K) -> Void
+  begin
+    k.one(Res.new("arg"), 0) { |x| next 3 if x > 0; x }
+  ensure
+    print " ens"
+  end
+end
+def return_copy(k: K) -> Int
+  k.two(Res.new("first"), Res.new("second"), 0) { |x| return 3 if x > 0; x }
+  print " not reached"
+  0
+end
+def return_in_copy(k: K) -> Int
+  begin
+    return_copy(k)
+  ensure
+    print " ens"
+  end
+end
+def pass_copy(k: K) -> Int
+  [1].each do |i|
+    begin
+      k.one(Res.new("arg"), 0) { |x| return 3 if x > 0; x }
+    ensure
+      print " ens"
+    end
+  end
+  0
+end
+def pass_break_copy(k: K) -> Void
+  [1, 2].each do |i|
+    begin
+      k.one(Res.new("arg#{i}"), 0) { |x| break 3 if x > 0; x }
+    ensure
+      print " ens"
+    end
+    print " ;#{i}"
+  end
+end
+def variable_copy(k: K) -> Void
+  a = Res.new("variable")
+  begin
+    k.one(a, 0) { |x| break 3 if x > 0; x }
+  ensure
+    print " ens"
+  end
+  print " ;"
+end
+
+def one_call(k: Called) -> Void
+  v = k.one(Res.new("arg"), 0) { |x| break 3 if x > 0; x }
+  print " ;"
+end
+def two_call(k: Called) -> Void
+  v = k.two(Res.new("first"), Res.new("second"), 0) { |x| break 3 if x > 0; x }
+  print " ;"
+end
+def ensure_call(k: Called) -> Void
+  begin
+    k.one(Res.new("arg"), 0) { |x| break 3 if x > 0; x }
+  ensure
+    print " ens"
+  end
+end
+def loop_call(k: Called) -> Void
+  i = 0
+  while i < 2
+    k.two(Res.new("a#{i}"), Res.new("b#{i}"), 0) { |x| break 3 if x > 0; x }
+    print " ;#{i}"
+    i += 1
+  end
+end
+def local_call(k: Called) -> Void
+  begin
+    k.local(Res.new("arg"), 0) { |x| break 3 if x > 0; x }
+  ensure
+    print " ens"
+  end
+end
+def kw_call(k: Called) -> Void
+  begin
+    k.kw(Res.new("arg"), b: Res.new("kw")) { |x| break 1 if x > 0; x }
+  ensure
+    print " ens"
+  end
+end
+def dflt_call(k: Called) -> Void
+  begin
+    k.dflt(Res.new("arg")) { |x| break 1 if x > 0; x }
+  ensure
+    print " ens"
+  end
+end
+def dflt_given_call(k: Called) -> Void
+  begin
+    k.dflt(Res.new("arg"), Res.new("given")) { |x| break 1 if x > 0; x }
+  ensure
+    print " ens"
+  end
+end
+def rest_call(k: Called) -> Void
+  begin
+    k.rest(Res.new("r1"), Res.new("r2")) { |x| break 1 if x > 0; x }
+  ensure
+    print " ens"
+  end
+end
+def give_call(k: Called) -> Void
+  begin
+    v = k.give(Res.new("arg")) { |x| break x }
+    print " got:#{v.name}"
+  ensure
+    print " ens"
+  end
+  print " ;"
+end
+def reassigns_call(k: Called) -> Void
+  begin
+    k.reassigns(Res.new("arg"), 0) { |x| break 3 if x > 0; x }
+  ensure
+    print " ens"
+  end
+end
+def handled_call(k: Called) -> Void
+  begin
+    k.handled(Res.new("arg"), 0) { |x| break 3 if x == 0; x }
+  ensure
+    print " ens"
+  end
+end
+def inner_call(k: Called) -> Void
+  begin
+    k.inner(Res.new("arg"), 0) { |x| break 3 if x > 0; x }
+  ensure
+    print " ens"
+  end
+end
+def later_call(k: Called) -> Void
+  begin
+    k.later(Res.new("arg"), 0) { |x| break 3 if x > 0; x }
+  ensure
+    print " ens"
+  end
+end
+def keeps_call(k: Called) -> Void
+  box = Box.new
+  begin
+    k.keeps(Res.new("arg"), box) { |x| break 3 if x > 0; x }
+  ensure
+    print " ens"
+  end
+  print " ; kept:#{box.name}"
+end
+def twice_call(k: Called) -> Void
+  begin
+    k.twice(Res.new("arg"), 0) { |x| break 3 if x > 0; x }
+  ensure
+    print " ens"
+  end
+end
+def pick_call(k: Called) -> Void
+  begin
+    v = k.pick(Res.new("a"), Res.new("b"), 0) { |x, y, i| break x if i > 0; i == 0 ? x : y }
+    print " got:#{v.name}"
+  ensure
+    print " ens"
+  end
+  print " ;"
+end
+def loop_pick_call(k: Called) -> Void
+  begin
+    v = k.loop_pick(Res.new("a"), Res.new("b")) { |x, y, i| break y if i > 0; i == 0 ? x : y }
+    print " got:#{v.name}"
+  ensure
+    print " ens"
+  end
+  print " ;"
+end
+def guarded_call(k: Called) -> Void
+  begin
+    k.guarded(Res.new("arg"), 1) { |x| break 3 if x > 0; x }
+  ensure
+    print " ens"
+  end
+end
+def next_call(k: Called) -> Void
+  begin
+    k.one(Res.new("arg"), 0) { |x| next 3 if x > 0; x }
+  ensure
+    print " ens"
+  end
+end
+def return_call(k: Called) -> Int
+  k.two(Res.new("first"), Res.new("second"), 0) { |x| return 3 if x > 0; x }
+  print " not reached"
+  0
+end
+def return_in_call(k: Called) -> Int
+  begin
+    return_call(k)
+  ensure
+    print " ens"
+  end
+end
+def pass_call(k: Called) -> Int
+  [1].each do |i|
+    begin
+      k.one(Res.new("arg"), 0) { |x| return 3 if x > 0; x }
+    ensure
+      print " ens"
+    end
+  end
+  0
+end
+def pass_break_call(k: Called) -> Void
+  [1, 2].each do |i|
+    begin
+      k.one(Res.new("arg#{i}"), 0) { |x| break 3 if x > 0; x }
+    ensure
+      print " ens"
+    end
+    print " ;#{i}"
+  end
+end
+def variable_call(k: Called) -> Void
+  a = Res.new("variable")
+  begin
+    k.one(a, 0) { |x| break 3 if x > 0; x }
+  ensure
+    print " ens"
+  end
+  print " ;"
+end
+k = K.new
+c: Called = Sub.new
+print "one, copied:"; one_copy(k); puts
+print "one, called:"; one_call(c); puts
+print "two, copied:"; two_copy(k); puts
+print "two, called:"; two_call(c); puts
+print "ensure, copied:"; ensure_copy(k); puts
+print "ensure, called:"; ensure_call(c); puts
+print "loop, copied:"; loop_copy(k); puts
+print "loop, called:"; loop_call(c); puts
+print "local, copied:"; local_copy(k); puts
+print "local, called:"; local_call(c); puts
+print "kw, copied:"; kw_copy(k); puts
+print "kw, called:"; kw_call(c); puts
+print "dflt, copied:"; dflt_copy(k); puts
+print "dflt, called:"; dflt_call(c); puts
+print "dflt given, copied:"; dflt_given_copy(k); puts
+print "dflt given, called:"; dflt_given_call(c); puts
+print "rest, copied:"; rest_copy(k); puts
+print "rest, called:"; rest_call(c); puts
+print "give, copied:"; give_copy(k); puts
+print "give, called:"; give_call(c); puts
+print "reassigns, copied:"; reassigns_copy(k); puts
+print "reassigns, called:"; reassigns_call(c); puts
+print "handled, copied:"; handled_copy(k); puts
+print "handled, called:"; handled_call(c); puts
+print "inner, copied:"; inner_copy(k); puts
+print "inner, called:"; inner_call(c); puts
+print "later, copied:"; later_copy(k); puts
+print "later, called:"; later_call(c); puts
+print "keeps, copied:"; keeps_copy(k); puts
+print "keeps, called:"; keeps_call(c); puts
+print "twice, copied:"; twice_copy(k); puts
+print "twice, called:"; twice_call(c); puts
+print "pick, copied:"; pick_copy(k); puts
+print "pick, called:"; pick_call(c); puts
+print "loop pick, copied:"; loop_pick_copy(k); puts
+print "loop pick, called:"; loop_pick_call(c); puts
+print "guarded, copied:"; guarded_copy(k); puts
+print "guarded, called:"; guarded_call(c); puts
+print "next, copied:"; next_copy(k); puts
+print "next, called:"; next_call(c); puts
+print "return in, copied:"; return_in_copy(k); puts
+print "return in, called:"; return_in_call(c); puts
+print "pass, copied:"; pass_copy(k); puts
+print "pass, called:"; pass_call(c); puts
+print "pass break, copied:"; pass_break_copy(k); puts
+print "pass break, called:"; pass_break_call(c); puts
+print "variable, copied:"; variable_copy(k); puts
+print "variable, called:"; variable_call(c); puts
