@@ -15662,12 +15662,12 @@ it: [Int, String] = [1, \"z\"]
     );
     err(
         &format!("{defs}f = ->(a: String) {{ a.size }}\np f.call(*arr)"),
-        "procedure takes 1 argument(s)",
+        "a procedure takes no `*splat`: its type gives each parameter, pass each argument",
     );
     err(
         &format!("{defs}def y(&blk: (String) -> Int) -> Int\n  yield *arr2\nend")
             .replace("arr2", "[\"x\"]"),
-        "the block takes 1 argument(s)",
+        "`yield` takes no `*splat`: the block's type gives each parameter, pass each value",
     );
     err(
         "xs: Array[Object] = [1]\nputs format(*xs, format: \"%d\")",
@@ -17176,6 +17176,28 @@ fn keyword_parameters_in_procedure_types() {
     err(
         &format!("{f}p f.call(1, **{{k: 1}})"),
         "a procedure takes no `**hash`",
+    );
+    // A splat is named, whatever the count beside it (#2074: one splat
+    // for one parameter read "takes 1 argument(s), 1 given").
+    for call in [
+        "f.call(*[1], k: 2)",
+        "f.(*[1], k: 2)",
+        "f[*[1], k: 2]",
+        "f.call(1, *[2], k: 2)",
+    ] {
+        err(
+            &format!("{f}p {call}"),
+            "a procedure takes no `*splat`: its type gives each parameter, pass each argument",
+        );
+    }
+    err(
+        "def two(&blk: (Int, Int) -> Int) -> Int\n  xs = [2]\n  yield 1, *xs\nend",
+        "`yield` takes no `*splat`: the block's type gives each parameter, pass each value",
+    );
+    // (A count that is wrong with no splat keeps its message.)
+    err(
+        &format!("{f}p f.call(1, 2, k: 2)"),
+        "procedure takes 1 argument(s), 2 given",
     );
     // An assignment in a keyword's default counts as the closure's.
     err(

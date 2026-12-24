@@ -26511,6 +26511,18 @@ impl Checker {
                 blindly(self);
                 return;
             }
+            // (Counted as one argument below, it read as a right call:
+            // "takes 1 argument(s), 1 given", #2074.)
+            if let Some(a) = args.iter().find(|a| matches!(a, Arg::Splat(_))) {
+                let message = if yielding {
+                    "`yield` takes no `*splat`: the block's type gives each parameter, pass each value"
+                } else {
+                    "a procedure takes no `*splat`: its type gives each parameter, pass each argument"
+                };
+                self.error(message, a.span());
+                blindly(self);
+                return;
+            }
             let given = args
                 .iter()
                 .filter(|a| !matches!(a, Arg::Keyword { .. }))
