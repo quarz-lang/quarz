@@ -24,13 +24,21 @@
 #       a variable of
 #       the method assigned in the covered code lives through the body
 #       (which reads it in the second) and goes at the method's end.
+#   written later    a variable of the pass first written after the
+#       jump, in a loop's body or a retried `begin`, holds the earlier
+#       round's value: before ` ens` like any variable of the pass, on a
+#       `return` (in the pass or in a block inside the loop), a `break`
+#       and an exception (#2096). Where the `return` is not taken the
+#       variable lives to the pass's end (after ` eop`, before ` after`),
+#       whatever the `ensure` body holds.
 #   read by the ensure, returned variable    the value returned is the
 #       caller's, read by the body or not: it goes at the caller's end,
 #       after ` ;`.
 #
 # Skipped: a block that is a function of its own (its `return` leaves as
-# a flow, through the handlers), `retry`, and a copy of a callee inlined
-# under the `ensure`.
+# a flow, through the handlers), a jump by `retry` (the "retried" rows
+# jump by `return` and `break` out of a `begin` that is retried), and a
+# copy of a callee inlined under the `ensure`.
 class Res
   @name: String
   def initialize(@name: String); end
@@ -212,6 +220,103 @@ def holds(f: (Int) -> Res) -> Void
   print " ;"
 end
 
+# A variable of the pass first written after the jump, in code that runs
+# again: it holds the earlier round's value when the jump runs (#2096).
+def later_return(n: Int) -> Void
+  begin
+    [1].each do |i|
+      j = 0
+      while j < 2
+        return if j == 1 && n > 0
+        t = mk("t")
+        j += 1
+      end
+    end
+  ensure
+    print " ens"
+  end
+end
+def later_raise(n: Int) -> Void
+  begin
+    [1].each do |i|
+      j = 0
+      while j < 2
+        boom(n) if j == 1
+        t = mk("t")
+        j += 1
+      end
+    end
+  ensure
+    print " ens"
+  end
+end
+# (The jump is in a block lowered in place inside the loop.)
+def later_nested(n: Int) -> Void
+  begin
+    [1].each do |i|
+      j = 0
+      while j < 2
+        [j].each { |k| return if k == 1 && n > 0 }
+        t = mk("t")
+        j += 1
+      end
+    end
+  ensure
+    print " ens"
+  end
+end
+def later_retried(n: Int) -> Void
+  begin
+    [1].each do |i|
+      j = 0
+      begin
+        j += 1
+        return if j == 2 && n > 0
+        t = mk("t")
+        raise ArgumentError, "again"
+      rescue ArgumentError
+        retry
+      end
+    end
+  ensure
+    print " ens"
+  end
+end
+def later_break(n: Int) -> Void
+  begin
+    [1].each do |i|
+      j = 0
+      begin
+        j += 1
+        break if j == 2 && n > 0
+        t = mk("t")
+        raise ArgumentError, "again"
+      rescue ArgumentError
+        retry
+      end
+    end
+  ensure
+    print " ens"
+  end
+end
+
+# The `return` is written and not taken, under an `ensure` whose body
+# has a block lowered in place: the pass's variable lives to the pass's
+# end as without the `return`.
+def later_not_taken(n: Int) -> Void
+  begin
+    [1].each do |i|
+      return if n < 0
+      t = mk("t")
+      print " x"
+      print " eop"
+    end
+    print " after"
+  ensure
+    [2].each { |j| print " ens" }
+  end
+end
+
 # #2039's two shapes as filed, with two passes' values (the order on each
 # side of ` ens` is what is implemented).
 def outer_ens(n: Int) -> Void
@@ -257,5 +362,11 @@ row("assigned receiver return", ->(n: Int) { assigned_receiver(n) })
 row("destructured return", ->(n: Int) { destructured(n) })
 row("read by the ensure", ->(n: Int) { holds(->(n: Int) { read_by_ensure(n) }) })
 row("returned variable", ->(n: Int) { holds(->(n: Int) { returned_var(n) }) })
+row("written later return", ->(n: Int) { later_return(n) })
+row("written later raise", ->(n: Int) { later_raise(n) })
+row("written later nested return", ->(n: Int) { later_nested(n) })
+row("written later retried return", ->(n: Int) { later_retried(n) })
+row("written later retried break", ->(n: Int) { later_break(n) })
+row("written later, not taken", ->(n: Int) { later_not_taken(n) })
 row("two passes return", ->(n: Int) { outer_ens(n) })
 row("two passes between return", ->(n: Int) { between_ens(n) })

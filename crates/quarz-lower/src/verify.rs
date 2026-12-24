@@ -77,8 +77,9 @@ pub struct Violation {
 /// It guards the lowering's emission against a later edit (a clear
 /// dropped, code put between the clear and the body): it trusts what was
 /// kept, and does not see a register made after the jump was lowered (a
-/// variable first written further down in code that runs again, #2096).
-/// It reads what
+/// temporary of code further down that runs again, #2134; not a pass's
+/// variable first written there, which has its register since its pass
+/// opened, #2096). It reads what
 /// the lowering wrote, right after it: not the registers a
 /// later pass adds (an inlined callee's, which `handler_clear` answers for
 /// at a handler), nor an exception's road, where each pass ends in its own

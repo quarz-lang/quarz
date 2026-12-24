@@ -64,6 +64,18 @@ struct InlineLevel {
     lexical: Vec<Reg>,
     /// How many of `lexical`, from its start, are parameters.
     nparams: usize,
+    /// Its variables given their registers when the pass opened and not
+    /// seen yet (`declare_pass_vars`): `seen_lexical` moves each to
+    /// `lexical` at its first use, so that the order there stays the
+    /// source's; until then a jump out of the pass takes it from here
+    /// (`level_vars`). (One that an `ensure` body inside the pass names
+    /// moves on to `deferred_lexical` when that `begin` opens,
+    /// `declare_ensure_vars`: a jump before its first use then ends it
+    /// by its clear, with no `Release`, as before #2096.) The level's
+    /// own list, not `deferred_lexical`: an
+    /// `ensure` body is lowered with the levels inside its region taken
+    /// off `FnBuilder::inline`, where an index names another level.
+    ahead: Vec<Reg>,
     /// The loops and `retry` targets around it (a pass runs its body
     /// once, unless a loop inside it repeats some of it).
     loops: usize,
@@ -104,6 +116,7 @@ impl InlineLevel {
             owner,
             lexical: Vec::new(),
             nparams: 0,
+            ahead: Vec::new(),
             loops,
             retries,
             regions,
@@ -515,11 +528,11 @@ impl<'a> FnBuilder<'a> {
     ///   borrowed (#2123). A clear and not a `Release`, which would be a
     ///   read: the element could then no longer be moved out in its pass.
     fn release_levels(&mut self, from: usize, to: usize) {
-        let regs: Vec<(Reg, bool)> = self.inline[from..to]
-            .iter()
+        let regs: Vec<(Reg, bool)> = (from..to)
             .rev()
-            .flat_map(|l| {
-                params_last(&l.lexical, l.nparams)
+            .flat_map(|i| {
+                let l = &self.inline[i];
+                self.level_vars(i)
                     .into_iter()
                     .map(|r| (r, true))
                     .chain(l.elem.map(|r| (r, false)))
@@ -554,9 +567,10 @@ impl<'a> FnBuilder<'a> {
     /// ends the blocks left and clears their registers (the call the
     /// outermost was given to is its scope's, which is not left here).
     /// The order among what one step releases is not specified. (A
-    /// variable that gets its register after this point, written further
-    /// down in a loop or a retried `begin` the jump is in, is not reached:
-    /// #2096.)
+    /// variable of a block left that is first written further down, in a
+    /// loop or a retried `begin` the jump is in, has its register since
+    /// its pass opened and is among those ended here: `declare_pass_vars`,
+    /// #2096. A temporary made further down is not reached: #2134.)
     fn leave_scopes(&mut self, depth: usize, from: usize, keep: &[Reg]) -> Vec<Region<'a>> {
         let mut kept = self.inline.len();
         let mut restore = Vec::new();
@@ -1633,6 +1647,27 @@ impl<'a> FnBuilder<'a> {
     /// register made there falls in that block's `ClearRegs` range, which
     /// would reset it on the block's next run.
     fn declare_ensure_vars(&mut self, body: &'a [Expr]) {
+        let refs = self.body_vars(body);
+        let own = self.lexical.len();
+        let levels: Vec<usize> = self.inline.iter().map(|l| l.lexical.len()).collect();
+        for r in refs {
+            self.resolve(r);
+        }
+        // (Listed for release where first seen, `seen_lexical`.)
+        for reg in self.lexical.split_off(own) {
+            self.deferred_lexical.push((None, reg));
+        }
+        for (i, n) in levels.into_iter().enumerate() {
+            for reg in self.inline[i].lexical.split_off(n) {
+                self.deferred_lexical.push((Some(i), reg));
+            }
+        }
+    }
+
+    /// The variables `body` reads or writes, but those of the blocks
+    /// written inside it: each as a reference from where `body` starts
+    /// (depth 0: the frame `body` is in).
+    fn body_vars(&self, body: &'a [Expr]) -> Vec<VarRef> {
         let mut refs: Vec<VarRef> = Vec::new();
         let out = self.out;
         let mut visit = |site: crate::capture::Site, nest: crate::capture::Nest| {
@@ -1656,25 +1691,54 @@ impl<'a> FnBuilder<'a> {
         for e in body {
             crate::capture::walk_expr(e, crate::capture::Nest { actual: 0, real: 0 }, &mut cx);
         }
-        let own = self.lexical.len();
-        let levels: Vec<usize> = self.inline.iter().map(|l| l.lexical.len()).collect();
+        refs
+    }
+
+    /// Give the variables of the pass just opened (the innermost block
+    /// lowered in place) that its body declares their registers now, as
+    /// `declare_ensure_vars` does an `ensure` body's: a jump out of the
+    /// pass (a `return`, a `break`, a `next` of a loop around it) may be
+    /// written before a variable's first use and run after it, in a later
+    /// round of a loop or of a retried `begin` inside the pass. The
+    /// variable must then be among those the jump releases
+    /// (`level_vars`), with its register below the count the jump's clear
+    /// goes up to (`clear_region`), #2096. A nested block's own variables
+    /// are its pass's.
+    fn declare_pass_vars(&mut self, body: &'a [Expr]) {
+        let mut refs = self.body_vars(body);
+        refs.retain(|r| r.depth == 0);
+        let level = self.inline.len() - 1;
+        let n = self.inline[level].lexical.len();
         for r in refs {
             self.resolve(r);
         }
-        // (Listed for release where first seen, `seen_lexical`.)
-        for reg in self.lexical.split_off(own) {
-            self.deferred_lexical.push((None, reg));
-        }
-        for (i, n) in levels.into_iter().enumerate() {
-            for reg in self.inline[i].lexical.split_off(n) {
-                self.deferred_lexical.push((Some(i), reg));
-            }
-        }
+        // (Listed where first seen, `seen_lexical`: until then a jump
+        // takes them from `ahead`.)
+        let l = &mut self.inline[level];
+        l.ahead = l.lexical.split_off(n);
+    }
+
+    /// The variables a jump out of the block lowered in place `i`
+    /// releases: those listed so far and those given their registers
+    /// when the pass opened and not seen yet (`InlineLevel::ahead`),
+    /// which hold a value when an earlier round wrote them; the
+    /// parameters last.
+    fn level_vars(&self, i: usize) -> Vec<Reg> {
+        let l = &self.inline[i];
+        let vars: Vec<Reg> = l.lexical.iter().chain(&l.ahead).copied().collect();
+        params_last(&vars, l.nparams)
     }
 
     /// A variable's register is used: list it for release now if it was
-    /// given ahead (`deferred_lexical`).
+    /// given ahead (`InlineLevel::ahead`, `deferred_lexical`).
     fn seen_lexical(&mut self, reg: Reg) {
+        for l in self.inline.iter_mut().rev() {
+            if let Some(i) = l.ahead.iter().position(|r| *r == reg) {
+                l.ahead.remove(i);
+                l.lexical.push(reg);
+                return;
+            }
+        }
         if self.deferred_lexical.is_empty() {
             return;
         }
@@ -1689,7 +1753,7 @@ impl<'a> FnBuilder<'a> {
 
     /// `return` from the function, running the `ensure` bodies it leaves.
     fn return_through_ensures(&mut self, mut v: Reg) {
-        if self.inline.iter().any(|l| !l.lexical.is_empty()) {
+        if (0..self.inline.len()).any(|i| !self.level_vars(i).is_empty()) {
             // The value may be one of the variables released.
             let r = self.reg();
             self.emit(Inst::Move { dst: r, src: v });
@@ -1725,7 +1789,7 @@ impl<'a> FnBuilder<'a> {
             .find(|&i| self.inline[i].regions >= inner)
             .unwrap_or(kept);
         if start < kept {
-            if self.inline[start..].iter().any(|l| !l.lexical.is_empty()) {
+            if (start..kept).any(|i| !self.level_vars(i).is_empty()) {
                 // The value may be one of the variables released.
                 let r = self.reg();
                 self.emit(Inst::Move { dst: r, src: v });
@@ -4394,6 +4458,7 @@ impl<'a> FnBuilder<'a> {
         l.lexical.extend(held);
         l.nparams = l.lexical.len();
         self.store_self_slot(SelfOwner::Block(e.id));
+        self.declare_pass_vars(&block.body);
         self.loops.push(LoopCtx {
             next: join,
             exit: join,
@@ -4822,6 +4887,9 @@ impl<'a> FnBuilder<'a> {
         l.held = held.clone();
         l.elem = counted_elem;
         self.store_self_slot(SelfOwner::Block(e.id));
+        if let Some(block) = block {
+            self.declare_pass_vars(&block.body);
+        }
         // `break` leaves through a block that clears the registers the
         // body used, as the loop's end does.
         let break_b = self.new_block();
