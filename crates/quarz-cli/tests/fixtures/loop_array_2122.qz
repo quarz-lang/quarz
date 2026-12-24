@@ -1,0 +1,450 @@
+# The array a loop lowered in place reads is released where a `return` or
+# a `break` leaves the loop (#2122), as at the loop's end: before, it was
+# left to a clear, and where the body jumped out on every path its
+# register could be given to a value the body made, which finalized its
+# elements before the body's own output.
+#
+# What the rules give (docs/03 §4), and every row pins: the elements go
+# after what the body printed (`body...`); where a `return` leaves the
+# method, before the caller's `got`, and before ` ens` where an `ensure`
+# around the loop is in the way (one inside the pass runs first: the
+# array is not of the code it covers); a value the jump carries (the
+# element, the array) outlives the loop.
+# Shown as it is today, and not specified: that an array made for the loop
+# goes before ` after` when the loop ends normally or by a `break` (a
+# temporary's point), and the order among the values one jump releases.
+class Res
+  @name: String
+  def initialize(@name: String); end
+  def name -> String = @name
+  def deinitialize
+    print " ~#{@name}"
+  end
+end
+
+def mk(s: String) -> Res = Res.new(s)
+def mka(s: String) -> Array[Res] = [Res.new(s + "1"), Res.new(s + "2")]
+
+def r_each_literal_plain(n: Int) -> Int
+  [mk("a1"), mk("a2")].each { |a| print " body"; return 7 }
+  print " after"
+  0
+end
+
+def r_map_literal_plain(n: Int) -> Int
+  [mk("a1"), mk("a2")].map { |a| print " body"; return 7 }
+  print " after"
+  0
+end
+
+def r_each_with_index_literal_plain(n: Int) -> Int
+  [mk("a1"), mk("a2")].each_with_index { |a, i| print " body"; return 7 }
+  print " after"
+  0
+end
+
+def r_each_made_array_plain(n: Int) -> Int
+  mka("a").each { |a| print " body"; return 7 }
+  print " after"
+  0
+end
+
+def r_map_made_array_plain(n: Int) -> Int
+  mka("a").map { |a| print " body"; return 7 }
+  print " after"
+  0
+end
+
+def r_each_with_index_made_array_plain(n: Int) -> Int
+  mka("a").each_with_index { |a, i| print " body"; return 7 }
+  print " after"
+  0
+end
+
+def r_each_literal_made(n: Int) -> Int
+  [mk("a1"), mk("a2")].each { |a| r = mk("r"); print " body#{r.name}"; return 7 }
+  print " after"
+  0
+end
+
+def r_map_literal_made(n: Int) -> Int
+  [mk("a1"), mk("a2")].map { |a| r = mk("r"); print " body#{r.name}"; return 7 }
+  print " after"
+  0
+end
+
+def r_each_with_index_literal_made(n: Int) -> Int
+  [mk("a1"), mk("a2")].each_with_index { |a, i| r = mk("r"); print " body#{r.name}"; return 7 }
+  print " after"
+  0
+end
+
+def r_each_made_array_made(n: Int) -> Int
+  mka("a").each { |a| r = mk("r"); print " body#{r.name}"; return 7 }
+  print " after"
+  0
+end
+
+def r_map_made_array_made(n: Int) -> Int
+  mka("a").map { |a| r = mk("r"); print " body#{r.name}"; return 7 }
+  print " after"
+  0
+end
+
+def r_each_with_index_made_array_made(n: Int) -> Int
+  mka("a").each_with_index { |a, i| r = mk("r"); print " body#{r.name}"; return 7 }
+  print " after"
+  0
+end
+
+def r_each_literal_strings(n: Int) -> Int
+  [mk("a1"), mk("a2")].each { |a| x = a.name; y = x + "!"; z = [y, x, y]; print " body#{z.size}"; return 7 }
+  print " after"
+  0
+end
+
+def r_map_literal_strings(n: Int) -> Int
+  [mk("a1"), mk("a2")].map { |a| x = a.name; y = x + "!"; z = [y, x, y]; print " body#{z.size}"; return 7 }
+  print " after"
+  0
+end
+
+def r_each_with_index_literal_strings(n: Int) -> Int
+  [mk("a1"), mk("a2")].each_with_index { |a, i| x = a.name; y = x + "!"; z = [y, x, y]; print " body#{z.size}"; return 7 }
+  print " after"
+  0
+end
+
+def r_each_made_array_strings(n: Int) -> Int
+  mka("a").each { |a| x = a.name; y = x + "!"; z = [y, x, y]; print " body#{z.size}"; return 7 }
+  print " after"
+  0
+end
+
+def r_map_made_array_strings(n: Int) -> Int
+  mka("a").map { |a| x = a.name; y = x + "!"; z = [y, x, y]; print " body#{z.size}"; return 7 }
+  print " after"
+  0
+end
+
+def r_each_with_index_made_array_strings(n: Int) -> Int
+  mka("a").each_with_index { |a, i| x = a.name; y = x + "!"; z = [y, x, y]; print " body#{z.size}"; return 7 }
+  print " after"
+  0
+end
+
+def r_each_literal_some(n: Int) -> Int
+  [mk("a1"), mk("a2")].each { |a| r = mk("r"); print " body#{r.name}"; return 7 if n > 1 }
+  print " after"
+  0
+end
+
+def r_map_literal_some(n: Int) -> Int
+  [mk("a1"), mk("a2")].map { |a| r = mk("r"); print " body#{r.name}"; return 7 if n > 1 }
+  print " after"
+  0
+end
+
+def r_each_with_index_literal_some(n: Int) -> Int
+  [mk("a1"), mk("a2")].each_with_index { |a, i| r = mk("r"); print " body#{r.name}"; return 7 if n > 1 }
+  print " after"
+  0
+end
+
+def r_each_made_array_some(n: Int) -> Int
+  mka("a").each { |a| r = mk("r"); print " body#{r.name}"; return 7 if n > 1 }
+  print " after"
+  0
+end
+
+def r_map_made_array_some(n: Int) -> Int
+  mka("a").map { |a| r = mk("r"); print " body#{r.name}"; return 7 if n > 1 }
+  print " after"
+  0
+end
+
+def r_each_with_index_made_array_some(n: Int) -> Int
+  mka("a").each_with_index { |a, i| r = mk("r"); print " body#{r.name}"; return 7 if n > 1 }
+  print " after"
+  0
+end
+
+def r_break(n: Int) -> Int
+  mka("a").each do |a|
+    r = mk("r")
+    print " body#{r.name}"
+    break
+  end
+  print " after"
+  n
+end
+
+def r_break_value(n: Int) -> Int
+  x = mka("a").map do |a|
+    r = mk("r")
+    print " body#{r.name}"
+    break [mk("b")]
+  end
+  print " after#{x.size}"
+  n
+end
+
+def r_variable(n: Int) -> Int
+  xs = mka("a")
+  xs.each do |a|
+    r = mk("r")
+    print " body#{r.name}"
+    return 7
+  end
+  print " after"
+  n
+end
+
+def r_nested(n: Int) -> Int
+  mka("a").each do |a|
+    mka("b").each do |b|
+      r = mk("r")
+      print " body#{r.name}"
+      return 7
+    end
+  end
+  print " after"
+  n
+end
+
+def r_nested_break(n: Int) -> Int
+  mka("a").each do |a|
+    mka("b" + a.name).each do |b|
+      r = mk("r")
+      print " body#{r.name}"
+      break
+    end
+    print " between"
+  end
+  print " after"
+  n
+end
+
+def r_ensure(n: Int) -> Int
+  begin
+    mka("a").each do |a|
+      r = mk("r")
+      print " body#{r.name}"
+      return 7
+    end
+  ensure
+    print " ens"
+  end
+  n
+end
+
+def r_inner_ensure(n: Int) -> Int
+  mka("a").each do |a|
+    begin
+      r = mk("r")
+      print " body#{r.name}"
+      return 7
+    ensure
+      print " ens"
+    end
+  end
+  n
+end
+
+def r_any(n: Int) -> Int
+  x = mka("a").any? do |a|
+    r = mk("r")
+    print " body#{r.name}"
+    true
+  end
+  print " after#{x}"
+  n
+end
+
+def r_all(n: Int) -> Int
+  x = mka("a").all? do |a|
+    r = mk("r")
+    print " body#{r.name}"
+    false
+  end
+  print " after#{x}"
+  n
+end
+
+def r_select_return(n: Int) -> Int
+  mka("a").select do |a|
+    r = mk("r")
+    print " body#{r.name}"
+    return 7
+  end
+  print " after"
+  n
+end
+
+# The value a jump carries is the element or the array itself: it
+# outlives the loop's release of both.
+def v_return_element(n: Int) -> Res
+  mka("a").each do |a|
+    print " body"
+    return a if a.name == "a2"
+  end
+  mk("z")
+end
+
+def v_return_array(n: Int) -> Array[Res]
+  xs = mka("a")
+  xs.each do |a|
+    print " body"
+    return xs
+  end
+  []
+end
+
+def v_break_element(n: Int) -> Int
+  x = mka("a").map do |a|
+    print " body"
+    break [a] if a.name == "a2"
+    a
+  end
+  print " after#{x.size}"
+  n
+end
+
+def v_break_array(n: Int) -> Int
+  xs = mka("a")
+  x = xs.map do |a|
+    print " body"
+    break xs
+  end
+  xs = []
+  print " after#{x.size}"
+  n
+end
+
+def v_find(n: Int) -> Res?
+  mka("a").find { |a| a.name == "a2" }
+end
+
+print "each literal plain:"
+v = r_each_literal_plain(1)
+puts " got#{v}"
+print "map literal plain:"
+v = r_map_literal_plain(1)
+puts " got#{v}"
+print "each_with_index literal plain:"
+v = r_each_with_index_literal_plain(1)
+puts " got#{v}"
+print "each made array plain:"
+v = r_each_made_array_plain(1)
+puts " got#{v}"
+print "map made array plain:"
+v = r_map_made_array_plain(1)
+puts " got#{v}"
+print "each_with_index made array plain:"
+v = r_each_with_index_made_array_plain(1)
+puts " got#{v}"
+print "each literal made:"
+v = r_each_literal_made(1)
+puts " got#{v}"
+print "map literal made:"
+v = r_map_literal_made(1)
+puts " got#{v}"
+print "each_with_index literal made:"
+v = r_each_with_index_literal_made(1)
+puts " got#{v}"
+print "each made array made:"
+v = r_each_made_array_made(1)
+puts " got#{v}"
+print "map made array made:"
+v = r_map_made_array_made(1)
+puts " got#{v}"
+print "each_with_index made array made:"
+v = r_each_with_index_made_array_made(1)
+puts " got#{v}"
+print "each literal strings:"
+v = r_each_literal_strings(1)
+puts " got#{v}"
+print "map literal strings:"
+v = r_map_literal_strings(1)
+puts " got#{v}"
+print "each_with_index literal strings:"
+v = r_each_with_index_literal_strings(1)
+puts " got#{v}"
+print "each made array strings:"
+v = r_each_made_array_strings(1)
+puts " got#{v}"
+print "map made array strings:"
+v = r_map_made_array_strings(1)
+puts " got#{v}"
+print "each_with_index made array strings:"
+v = r_each_with_index_made_array_strings(1)
+puts " got#{v}"
+print "each literal some:"
+v = r_each_literal_some(1)
+puts " got#{v}"
+print "map literal some:"
+v = r_map_literal_some(1)
+puts " got#{v}"
+print "each_with_index literal some:"
+v = r_each_with_index_literal_some(1)
+puts " got#{v}"
+print "each made array some:"
+v = r_each_made_array_some(1)
+puts " got#{v}"
+print "map made array some:"
+v = r_map_made_array_some(1)
+puts " got#{v}"
+print "each_with_index made array some:"
+v = r_each_with_index_made_array_some(1)
+puts " got#{v}"
+print "break:"
+v = r_break(1)
+puts " got#{v}"
+print "break value:"
+v = r_break_value(1)
+puts " got#{v}"
+print "variable:"
+v = r_variable(1)
+puts " got#{v}"
+print "nested:"
+v = r_nested(1)
+puts " got#{v}"
+print "nested break:"
+v = r_nested_break(1)
+puts " got#{v}"
+print "ensure:"
+v = r_ensure(1)
+puts " got#{v}"
+print "inner ensure:"
+v = r_inner_ensure(1)
+puts " got#{v}"
+print "any:"
+v = r_any(1)
+puts " got#{v}"
+print "all:"
+v = r_all(1)
+puts " got#{v}"
+print "select return:"
+v = r_select_return(1)
+puts " got#{v}"
+print "return element:"
+e = v_return_element(1)
+puts " got#{e.name}"
+e = mk("y")
+puts " then"
+print "return array:"
+es = v_return_array(1)
+puts " got#{es.size}"
+es = []
+puts " then"
+print "break element:"
+v = v_break_element(1)
+puts " got#{v}"
+print "break array:"
+v = v_break_array(1)
+puts " got#{v}"
+print "find:"
+q = v_find(1)
+puts " got#{q&.name}"
+q = nil
+puts " then"

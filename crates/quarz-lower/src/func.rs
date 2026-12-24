@@ -78,6 +78,15 @@ struct InlineLevel {
     call_from: Reg,
     /// The first of its registers (its `ClearRegs` range starts there).
     regs_from: Reg,
+    /// The array a loop lowered in place reads (`inline_iter`; its view
+    /// as words for an array of integers or floats, the bytes of
+    /// `each_byte`), which the loop holds
+    /// from one pass to the next and releases at its end: a jump that
+    /// leaves the loop releases it too (`release_levels`, #2122).
+    held: Vec<Reg>,
+    /// The register that loop reads its counted elements into, cleared
+    /// where the array is released (#2123).
+    elem: Option<Reg>,
 }
 
 impl InlineLevel {
@@ -101,6 +110,8 @@ impl InlineLevel {
             outer_self,
             call_from,
             regs_from,
+            held: Vec::new(),
+            elem: None,
         }
     }
 }
@@ -486,15 +497,44 @@ impl<'a> FnBuilder<'a> {
     }
 
     /// Release the variables of the blocks lowered in place `from..to`
-    /// (`FnBuilder::inline`), innermost first.
+    /// (`FnBuilder::inline`), innermost first, each followed by what its
+    /// loop holds from one pass to the next: the jump leaves the loop,
+    /// whose end would have ended them.
+    /// - The array (`InlineLevel::held`) is released. Left to a
+    ///   `ClearRegs`, or to the function's end, it would have no `Release`
+    ///   on this road, and register sharing could give its register away
+    ///   while the loop's last pass runs (#2122).
+    /// - The element's register (`InlineLevel::elem`) is cleared, before
+    ///   the array that holds its value. It is the parameter's register
+    ///   only where copy propagation made them one. Where the parameter
+    ///   stays a copy (the element is read after the body, as `select`
+    ///   does to keep it, or the body's code keeps them apart), nothing
+    ///   else would empty it, and the last element read would live as
+    ///   long as the function wherever the register is counted: in the
+    ///   interpreter always, in compiled code where the element is not
+    ///   borrowed (#2123). A clear and not a `Release`, which would be a
+    ///   read: the element could then no longer be moved out in its pass.
     fn release_levels(&mut self, from: usize, to: usize) {
-        let regs: Vec<Reg> = self.inline[from..to]
+        let regs: Vec<(Reg, bool)> = self.inline[from..to]
             .iter()
             .rev()
-            .flat_map(|l| params_last(&l.lexical, l.nparams))
+            .flat_map(|l| {
+                params_last(&l.lexical, l.nparams)
+                    .into_iter()
+                    .map(|r| (r, true))
+                    .chain(l.elem.map(|r| (r, false)))
+                    .chain(l.held.iter().map(|r| (*r, true)))
+            })
             .collect();
-        for src in regs {
-            self.emit(Inst::Release { src });
+        for (src, release) in regs {
+            if release {
+                self.emit(Inst::Release { src });
+            } else {
+                self.emit(Inst::ClearRegs {
+                    from: src,
+                    to: src + 1,
+                });
+            }
         }
     }
 
@@ -4648,6 +4688,12 @@ impl<'a> FnBuilder<'a> {
         // open: the blocks keep the order they have in a function with no
         // handler, by which `regshare` numbers the registers.)
         self.func.blocks[body_b as usize].handler = self.handlers.last().unwrap().handler;
+        // The register an array's counted elements are read into, which
+        // the loop holds from one pass to the next and clears where it is
+        // left (`InlineLevel::elem`).
+        let counted_elem =
+            (arr.is_some() && shape.words.is_none() && shape.source != Some(Source::Bytes))
+                .then(|| self.reg());
         self.term(Term::Jump(cond_b));
         self.switch(cond_b);
         let c = self.reg();
@@ -4690,7 +4736,7 @@ impl<'a> FnBuilder<'a> {
                 x
             }
             (Some(a), None) => {
-                let x = self.reg();
+                let x = counted_elem.expect("the element's register");
                 let objects = call
                     .recv
                     .as_ref()
@@ -4770,6 +4816,11 @@ impl<'a> FnBuilder<'a> {
         // lowered in place by `yield`.
         let l = self.inline.last_mut().expect("the inline level");
         l.nparams = l.lexical.len();
+        // (A range's element is its index; a byte or a word is not
+        // counted, and has no register to clear.)
+        let held: Vec<Reg> = arr.into_iter().collect();
+        l.held = held.clone();
+        l.elem = counted_elem;
         self.store_self_slot(SelfOwner::Block(e.id));
         // `break` leaves through a block that clears the registers the
         // body used, as the loop's end does.
@@ -4911,6 +4962,12 @@ impl<'a> FnBuilder<'a> {
                     from: clear_from,
                     to: clear_to,
                 });
+                if let Some(x) = counted_elem {
+                    self.emit(Inst::ClearRegs { from: x, to: x + 1 });
+                }
+                for &src in &held {
+                    self.emit(Inst::Release { src });
+                }
                 self.term(Term::Jump(exit_b));
                 self.switch(go_b);
             }
@@ -4978,13 +5035,21 @@ impl<'a> FnBuilder<'a> {
             }
             _ => {}
         }
+        // The array lives to the end of the loop, so that its elements
+        // can be borrowed (see `borrow`), and the last element read goes
+        // just before it. Each road to the loop's exit does both once:
+        // here, where `any?` or `all?` stops, and where a jump leaves the
+        // loop (`release_levels`). (An exception that leaves the pass
+        // under a handler clears both, with the call's other registers:
+        // `close_pass`.)
+        if let Some(x) = counted_elem {
+            self.emit(Inst::ClearRegs { from: x, to: x + 1 });
+        }
+        for &src in &held {
+            self.emit(Inst::Release { src });
+        }
         self.term(Term::Jump(exit_b));
         self.switch(exit_b);
-        // The array lives to the end of the loop, so that its elements
-        // can be borrowed (see `borrow`).
-        if let Some(a) = arr {
-            self.emit(Inst::Release { src: a });
-        }
         result
     }
 

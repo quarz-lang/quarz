@@ -1,0 +1,385 @@
+# The last element a loop lowered in place read ends with the loop, not
+# with the method (#2123): the register the elements are read into was
+# emptied by nothing after the loop wherever the block's parameter is a
+# copy of it, which `select` and `reject` make so by reading the element
+# again to keep it. It then lived on wherever that register is counted:
+# in the interpreter always, in compiled code under a handler (elsewhere
+# compiled code borrows the element from the array).
+#
+# What the rules give (docs/03 §4), and these rows pin:
+# - `variable`, `variable last`, `handler break`, `handler none`: the
+#   array is a variable, reassigned after the loop: an element that was
+#   not kept is finalized there, before `after`.
+# - `rescued`, `rescued first`, `return`, `return ensure`: what the
+#   exception or the `return` releases is finalized before `rescued`,
+#   `ens` or the caller's `got`.
+# - In every row a kept element lives with the result, a variable, to the
+#   end of its method: after `after`.
+# The other rows read an array made for the loop, a temporary, whose
+# point of release on a normal end or after a `break` is not specified,
+# as is the order among the values one step releases: they show today's,
+# the same on both back ends.
+class Res
+  @name: String
+  def initialize(@name: String); end
+  def name -> String = @name
+  def first? -> Bool = @name.end_with?("1")
+  def no? -> Bool = false
+  def deinitialize
+    print " ~#{@name}"
+  end
+end
+
+class Box
+  @res: Res
+  def initialize(@res: Res); end
+  def res -> Res = @res
+end
+
+def mk(s: String) -> Res = Res.new(s)
+def mka(s: String) -> Array[Res] = [Res.new(s + "1"), Res.new(s + "2")]
+def mkb(s: String) -> Array[Box] = [Box.new(mk(s + "1")), Box.new(mk(s + "2"))]
+def no(a: Res) -> Bool = a.name.size > 99
+def yes(a: Res) -> Bool = a.name.size > 0
+def first(a: Res) -> Bool = a.name.end_with?("1")
+def last(a: Res) -> Bool = a.name.end_with?("2")
+
+def r_select_none(n: Int) -> Int
+  r = mka("s").select { |a| no(a) }
+  print " after#{r.size}"
+  n
+end
+
+def r_select_all(n: Int) -> Int
+  r = mka("s").select { |a| yes(a) }
+  print " after#{r.size}"
+  n
+end
+
+def r_select_first(n: Int) -> Int
+  r = mka("s").select { |a| first(a) }
+  print " after#{r.size}"
+  n
+end
+
+def r_select_last(n: Int) -> Int
+  r = mka("s").select { |a| last(a) }
+  print " after#{r.size}"
+  n
+end
+
+def r_reject_none(n: Int) -> Int
+  r = mka("s").reject { |a| yes(a) }
+  print " after#{r.size}"
+  n
+end
+
+def r_reject_all(n: Int) -> Int
+  r = mka("s").reject { |a| no(a) }
+  print " after#{r.size}"
+  n
+end
+
+def r_reject_first(n: Int) -> Int
+  r = mka("s").reject { |a| last(a) }
+  print " after#{r.size}"
+  n
+end
+
+def r_reject_last(n: Int) -> Int
+  r = mka("s").reject { |a| first(a) }
+  print " after#{r.size}"
+  n
+end
+
+def r_literal(n: Int) -> Int
+  r = [mk("s1"), mk("s2")].select { |a| no(a) }
+  print " after#{r.size}"
+  n
+end
+
+def r_literal_first(n: Int) -> Int
+  r = [mk("s1"), mk("s2")].select { |a| first(a) }
+  print " after#{r.size}"
+  n
+end
+
+def r_variable(n: Int) -> Int
+  xs = mka("s")
+  r = xs.select { |a| no(a) }
+  xs = mka("t")
+  print " after#{r.size}"
+  n
+end
+
+def r_variable_last(n: Int) -> Int
+  xs = mka("s")
+  r = xs.select { |a| last(a) }
+  xs = mka("t")
+  print " after#{r.size}"
+  n
+end
+
+def r_statement(n: Int) -> Int
+  mka("s").select { |a| no(a) }
+  r = mka("t")
+  print " after#{r.size}"
+  n
+end
+
+def r_symbol(n: Int) -> Int
+  r = mka("s").select(&:no?)
+  print " after#{r.size}"
+  n
+end
+
+def r_symbol_first(n: Int) -> Int
+  r = mka("s").select(&:first?)
+  print " after#{r.size}"
+  n
+end
+
+def r_reject_symbol(n: Int) -> Int
+  r = mka("s").reject(&:first?)
+  print " after#{r.size}"
+  n
+end
+
+def r_next(n: Int) -> Int
+  r = mka("s").select do |a|
+    next false if first(a)
+    print " body"
+    false
+  end
+  print " after#{r.size}"
+  n
+end
+
+def r_local(n: Int) -> Int
+  r = mka("s").select do |a|
+    b = mk("b" + a.name)
+    print " body"
+    b.name.size > 99
+  end
+  print " after#{r.size}"
+  n
+end
+
+def r_break(n: Int) -> Int
+  r = mka("s").select do |a|
+    break [mk("b")] if last(a)
+    false
+  end
+  print " after#{r.size}"
+  n
+end
+
+def r_box(n: Int) -> Int
+  r = mkb("s").select { |b| no(b.res) }
+  print " after#{r.size}"
+  n
+end
+
+def r_box_first(n: Int) -> Int
+  r = mkb("s").select { |b| first(b.res) }
+  print " after#{r.size}"
+  n
+end
+
+def r_rescued(n: Int) -> Int
+  r = mka("t")
+  begin
+    r = mka("s").select do |a|
+      raise ArgumentError, "x" if last(a)
+      true
+    end
+  rescue ArgumentError
+    print " rescued"
+  end
+  print " after#{r.size}"
+  n
+end
+
+def r_rescued_first(n: Int) -> Int
+  r = mka("t")
+  begin
+    r = mka("s").select do |a|
+      raise ArgumentError, "x" if first(a)
+      true
+    end
+  rescue ArgumentError
+    print " rescued"
+  end
+  print " after#{r.size}"
+  n
+end
+
+def r_ensure(n: Int) -> Int
+  r = mka("t")
+  begin
+    r = mka("s").select { |a| no(a) }
+    print " in#{r.size}"
+  ensure
+    print " ens"
+  end
+  print " after#{r.size}"
+  n
+end
+
+def r_ensure_first(n: Int) -> Int
+  r = mka("t")
+  begin
+    r = mka("s").select { |a| first(a) }
+    print " in#{r.size}"
+  ensure
+    print " ens"
+  end
+  print " after#{r.size}"
+  n
+end
+
+def r_return(n: Int) -> Int
+  r = mka("t")
+  mka("s").select do |a|
+    if last(a)
+      print " ret"
+      return n + 1
+    end
+    false
+  end
+  print " after#{r.size}"
+  n
+end
+
+def r_return_ensure(n: Int) -> Int
+  r = mka("t")
+  begin
+    mka("s").select do |a|
+      if last(a)
+        print " ret"
+        return n + 1
+      end
+      true
+    end
+  ensure
+    print " ens"
+  end
+  print " after#{r.size}"
+  n
+end
+
+def r_handler_break(n: Int) -> Int
+  xs = mka("s")
+  r = xs.select do |a|
+    begin
+      break [mk("b")] if first(a)
+    ensure
+      print " e"
+    end
+    false
+  end
+  xs = []
+  print " after#{r.size}"
+  n
+end
+
+def r_handler_none(n: Int) -> Int
+  xs = mka("s")
+  r = mka("t")
+  begin
+    r = xs.select { |a| no(a) }
+    xs = []
+    print " after#{r.size}"
+  rescue ArgumentError
+    print " rescued"
+  end
+  n
+end
+
+print "select none:"
+v = r_select_none(1)
+puts " got#{v}"
+print "select all:"
+v = r_select_all(1)
+puts " got#{v}"
+print "select first:"
+v = r_select_first(1)
+puts " got#{v}"
+print "select last:"
+v = r_select_last(1)
+puts " got#{v}"
+print "reject none:"
+v = r_reject_none(1)
+puts " got#{v}"
+print "reject all:"
+v = r_reject_all(1)
+puts " got#{v}"
+print "reject first:"
+v = r_reject_first(1)
+puts " got#{v}"
+print "reject last:"
+v = r_reject_last(1)
+puts " got#{v}"
+print "literal:"
+v = r_literal(1)
+puts " got#{v}"
+print "literal first:"
+v = r_literal_first(1)
+puts " got#{v}"
+print "variable:"
+v = r_variable(1)
+puts " got#{v}"
+print "variable last:"
+v = r_variable_last(1)
+puts " got#{v}"
+print "statement:"
+v = r_statement(1)
+puts " got#{v}"
+print "symbol:"
+v = r_symbol(1)
+puts " got#{v}"
+print "symbol first:"
+v = r_symbol_first(1)
+puts " got#{v}"
+print "reject symbol:"
+v = r_reject_symbol(1)
+puts " got#{v}"
+print "next:"
+v = r_next(1)
+puts " got#{v}"
+print "local:"
+v = r_local(1)
+puts " got#{v}"
+print "break:"
+v = r_break(1)
+puts " got#{v}"
+print "box:"
+v = r_box(1)
+puts " got#{v}"
+print "box first:"
+v = r_box_first(1)
+puts " got#{v}"
+print "rescued:"
+v = r_rescued(1)
+puts " got#{v}"
+print "rescued first:"
+v = r_rescued_first(1)
+puts " got#{v}"
+print "ensure:"
+v = r_ensure(1)
+puts " got#{v}"
+print "ensure first:"
+v = r_ensure_first(1)
+puts " got#{v}"
+print "return:"
+v = r_return(1)
+puts " got#{v}"
+print "return ensure:"
+v = r_return_ensure(1)
+puts " got#{v}"
+print "handler break:"
+v = r_handler_break(1)
+puts " got#{v}"
+print "handler none:"
+v = r_handler_none(1)
+puts " got#{v}"

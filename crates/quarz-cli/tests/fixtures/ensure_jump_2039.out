@@ -12,5 +12,5 @@ assigned receiver return: ens e
 destructured return: ens v
 read by the ensure: ens:x ; x
 returned variable: ens ; v
-two passes return: tb ta a1 b1 ens
+two passes return: tb b1 ta a1 ens
 two passes between return: tb b1 ens ta a1
