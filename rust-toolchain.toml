@@ -1,6 +1,10 @@
 # The toolchain every checkout builds with, inside and outside the
-# development container. The minimum the sources need is in Cargo.toml
-# (`rust-version`).
+# development container, and CI: a version, not `stable`, so that a new
+# release's lints fail no pull request that did not ask for them
+# (#2130). Raised by a pull request of its own, which fixes what the
+# new lints report and changes the same version in the workflows'
+# `dtolnay/rust-toolchain@` steps. The minimum the sources need is in
+# Cargo.toml (`rust-version`).
 [toolchain]
-channel = "stable"
+channel = "1.101.0"
 components = ["rustfmt", "clippy"]
