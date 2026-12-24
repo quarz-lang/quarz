@@ -5405,7 +5405,7 @@ impl World {
                 Type::Union(ts) | Type::Tuple(ts) => ts.iter().any(&open),
                 Type::TypeOf(t) => open(t),
                 Type::Proc(r, ps, ret, _, kws) => {
-                    r.as_deref().is_some_and(&open)
+                    r.as_deref().is_some_and(open)
                         || ps.iter().any(&open)
                         || open(ret)
                         || kws.iter().any(|k| open(&k.ty))
@@ -5636,7 +5636,7 @@ impl World {
                         theirs,
                     });
                 }
-                let lower_narrowed = q.lower.as_ref().map(&see).filter(|l| {
+                let lower_narrowed = q.lower.as_ref().map(see).filter(|l| {
                     !p.lower
                         .as_ref()
                         .map(|pl| pl.subst(subst))
@@ -10328,176 +10328,6 @@ fn compose(
     out
 }
 
-#[cfg(test)]
-mod std_group_tests {
-    use super::*;
-
-    fn file_std(required: &[&str], mentioned: &[&str], declared: &[&str]) -> FileStd {
-        let v = |xs: &[&str]| xs.iter().map(|s| s.to_string()).collect();
-        FileStd {
-            required: v(required),
-            mentioned: v(mentioned),
-            declared: v(declared),
-        }
-    }
-
-    /// Which standard modules' top-level extensions a group has active
-    /// (#936): those one of its files requires, or names without its
-    /// group declaring one of their names; loaded ones only; not those a
-    /// required module requires in turn; a standard module's own alike.
-    #[test]
-    fn a_groups_standard_modules_are_its_files_requires_and_names() {
-        let mut w = World::default();
-        for (m, f) in [("decimal", 20), ("http", 21), ("uri", 22), ("json", 23)] {
-            w.std_module_files.insert(m.to_string(), f);
-        }
-        let groups = [
-            (1, UnitGroup::App, file_std(&["http"], &["decimal"], &[])),
-            (2, UnitGroup::App, file_std(&[], &[], &[])),
-            (3, UnitGroup::Cog(0), file_std(&["json"], &[], &[])),
-            (4, UnitGroup::Cog(1), file_std(&[], &["decimal"], &[])),
-            (5, UnitGroup::Cog(1), file_std(&[], &[], &["decimal"])),
-            (6, UnitGroup::Cog(2), file_std(&[], &["digest"], &[])),
-            (21, UnitGroup::Std(21), file_std(&["json"], &["uri"], &[])),
-        ];
-        for (f, g, s) in groups {
-            w.file_groups.insert(f, g);
-            w.file_std.insert(f, s);
-        }
-        // Another file of the group names `decimal`, and `http` is
-        // required; `http`'s own `json` and `uri` are not the group's.
-        assert_eq!(w.group_std_modules(2), vec!["decimal", "http"]);
-        assert_eq!(w.group_std_modules(3), vec!["json"]);
-        // Named in one file, a name of it declared in another.
-        assert!(w.group_std_modules(4).is_empty());
-        // Named, but not loaded.
-        assert!(w.group_std_modules(6).is_empty());
-        // A standard module's own requires and names.
-        assert_eq!(w.group_std_modules(21), vec!["json", "uri"]);
-        // The prelude has no group.
-        assert!(w.group_std_modules(0).is_empty());
-    }
-
-    /// The debug guard of the group memos (#942): a write that forgets to
-    /// bump `std_use_version` after an entry was checked is caught when the
-    /// next method is checked (`guard_new_method` re-arms it), not left as
-    /// a stale set.
-    #[test]
-    #[cfg(debug_assertions)]
-    #[should_panic(expected = "`group_std_memo` is stale")]
-    fn a_write_without_the_bump_is_caught_after_the_next_method() {
-        let mut w = World::default();
-        w.std_module_files.insert("json".to_string(), 23);
-        w.file_groups.insert(1, UnitGroup::App);
-        w.file_std.insert(1, file_std(&[], &[], &[]));
-        assert!(w.group_std_modules(1).is_empty());
-        assert!(w.group_std_modules(1).is_empty());
-        // (No `std_use_version += 1`.)
-        w.file_std.insert(1, file_std(&["json"], &[], &[]));
-        w.guard_new_method();
-        w.group_std_modules(1);
-    }
-
-    /// The debug guard of `replaceable_type_classes`' memo (#717, #1809):
-    /// a stale entry is caught once `guard_new_method` re-arms the guard.
-    #[test]
-    #[cfg(debug_assertions)]
-    #[should_panic(expected = "`replaceable_type_classes` kept a stale result")]
-    fn a_stale_type_classes_entry_is_caught_after_the_next_method() {
-        let w = World::default();
-        let fresh = w.replaceable_type_classes();
-        // Hit, and checked: its first in this method.
-        assert_eq!(w.replaceable_type_classes(), fresh);
-        // Made stale under the same key.
-        let key = w.type_classes_memo.borrow().as_ref().unwrap().0.clone();
-        let stale: Vec<ClassId> = fresh.iter().copied().chain([ClassId::MAX]).collect();
-        *w.type_classes_memo.borrow_mut() = Some((key, stale));
-        w.guard_new_method();
-        w.replaceable_type_classes();
-    }
-
-    /// The same guard compares a hit on its first in each method checked
-    /// only, not on every hit (#1809: that was most of a debug build's
-    /// check of a large program).
-    #[test]
-    #[cfg(debug_assertions)]
-    fn a_type_classes_hit_is_compared_once_per_method() {
-        let w = World::default();
-        w.replaceable_type_classes();
-        for _ in 0..3 {
-            w.replaceable_type_classes();
-        }
-        let g = &w.type_classes_guarded.0;
-        assert_eq!((g.hits.get(), g.checked.get()), (3, 1));
-        w.guard_new_method();
-        w.replaceable_type_classes();
-        w.replaceable_type_classes();
-        assert_eq!((g.hits.get(), g.checked.get()), (5, 2));
-    }
-
-    /// During declaration (the ancestors memo off), the same guard is
-    /// re-armed by a method of another class (`overrides`, #1809): a
-    /// stale entry is caught at its first hit in the next class, not
-    /// left until the first method is checked.
-    #[test]
-    #[cfg(debug_assertions)]
-    #[should_panic(expected = "`replaceable_type_classes` kept a stale result")]
-    fn a_stale_type_classes_entry_is_caught_in_the_next_class_declared() {
-        let w = World::default();
-        w.guard_type_classes_in(1);
-        let fresh = w.replaceable_type_classes();
-        assert_eq!(w.replaceable_type_classes(), fresh);
-        let key = w.type_classes_memo.borrow().as_ref().unwrap().0.clone();
-        let stale: Vec<ClassId> = fresh.iter().copied().chain([ClassId::MAX]).collect();
-        *w.type_classes_memo.borrow_mut() = Some((key, stale.clone()));
-        // Within the same class, not compared again.
-        w.guard_type_classes_in(1);
-        assert_eq!(w.replaceable_type_classes(), stale);
-        w.guard_type_classes_in(2);
-        w.replaceable_type_classes();
-    }
-
-    /// A new phase (`freeze_ancestors`, as a REPL unit's declaration or a
-    /// recheck starts) re-arms the guard, even when its first class is
-    /// the one the last phase asked about.
-    #[test]
-    #[cfg(debug_assertions)]
-    #[should_panic(expected = "`replaceable_type_classes` kept a stale result")]
-    fn a_stale_type_classes_entry_is_caught_in_the_next_declaration() {
-        let mut w = World::default();
-        w.guard_type_classes_in(1);
-        let fresh = w.replaceable_type_classes();
-        assert_eq!(w.replaceable_type_classes(), fresh);
-        let key = w.type_classes_memo.borrow().as_ref().unwrap().0.clone();
-        let stale: Vec<ClassId> = fresh.iter().copied().chain([ClassId::MAX]).collect();
-        *w.type_classes_memo.borrow_mut() = Some((key, stale));
-        w.freeze_ancestors(true);
-        w.freeze_ancestors(false);
-        w.guard_type_classes_in(1);
-        w.replaceable_type_classes();
-    }
-
-    /// The same, counted: a class's hits compare once, a new class's once
-    /// more; a class asked about again in a row does not re-arm it.
-    #[test]
-    #[cfg(debug_assertions)]
-    fn a_type_classes_hit_is_compared_once_per_class_declared() {
-        let w = World::default();
-        w.guard_type_classes_in(1);
-        w.replaceable_type_classes();
-        for _ in 0..3 {
-            w.guard_type_classes_in(1);
-            w.replaceable_type_classes();
-        }
-        let g = &w.type_classes_guarded.0;
-        assert_eq!((g.hits.get(), g.checked.get()), (3, 1));
-        w.guard_type_classes_in(2);
-        w.replaceable_type_classes();
-        w.replaceable_type_classes();
-        assert_eq!((g.hits.get(), g.checked.get()), (5, 2));
-    }
-}
-
 impl World {
     /// The condition an override pair failed, in a few words: the note of
     /// a union table's refusal (#1507), where the pair is no declared
@@ -10702,5 +10532,175 @@ impl ClassObjectReading {
             ClassObjectReading::As(b) => b,
             _ => t.clone(),
         }
+    }
+}
+
+#[cfg(test)]
+mod std_group_tests {
+    use super::*;
+
+    fn file_std(required: &[&str], mentioned: &[&str], declared: &[&str]) -> FileStd {
+        let v = |xs: &[&str]| xs.iter().map(|s| s.to_string()).collect();
+        FileStd {
+            required: v(required),
+            mentioned: v(mentioned),
+            declared: v(declared),
+        }
+    }
+
+    /// Which standard modules' top-level extensions a group has active
+    /// (#936): those one of its files requires, or names without its
+    /// group declaring one of their names; loaded ones only; not those a
+    /// required module requires in turn; a standard module's own alike.
+    #[test]
+    fn a_groups_standard_modules_are_its_files_requires_and_names() {
+        let mut w = World::default();
+        for (m, f) in [("decimal", 20), ("http", 21), ("uri", 22), ("json", 23)] {
+            w.std_module_files.insert(m.to_string(), f);
+        }
+        let groups = [
+            (1, UnitGroup::App, file_std(&["http"], &["decimal"], &[])),
+            (2, UnitGroup::App, file_std(&[], &[], &[])),
+            (3, UnitGroup::Cog(0), file_std(&["json"], &[], &[])),
+            (4, UnitGroup::Cog(1), file_std(&[], &["decimal"], &[])),
+            (5, UnitGroup::Cog(1), file_std(&[], &[], &["decimal"])),
+            (6, UnitGroup::Cog(2), file_std(&[], &["digest"], &[])),
+            (21, UnitGroup::Std(21), file_std(&["json"], &["uri"], &[])),
+        ];
+        for (f, g, s) in groups {
+            w.file_groups.insert(f, g);
+            w.file_std.insert(f, s);
+        }
+        // Another file of the group names `decimal`, and `http` is
+        // required; `http`'s own `json` and `uri` are not the group's.
+        assert_eq!(w.group_std_modules(2), vec!["decimal", "http"]);
+        assert_eq!(w.group_std_modules(3), vec!["json"]);
+        // Named in one file, a name of it declared in another.
+        assert!(w.group_std_modules(4).is_empty());
+        // Named, but not loaded.
+        assert!(w.group_std_modules(6).is_empty());
+        // A standard module's own requires and names.
+        assert_eq!(w.group_std_modules(21), vec!["json", "uri"]);
+        // The prelude has no group.
+        assert!(w.group_std_modules(0).is_empty());
+    }
+
+    /// The debug guard of the group memos (#942): a write that forgets to
+    /// bump `std_use_version` after an entry was checked is caught when the
+    /// next method is checked (`guard_new_method` re-arms it), not left as
+    /// a stale set.
+    #[test]
+    #[cfg(debug_assertions)]
+    #[should_panic(expected = "`group_std_memo` is stale")]
+    fn a_write_without_the_bump_is_caught_after_the_next_method() {
+        let mut w = World::default();
+        w.std_module_files.insert("json".to_string(), 23);
+        w.file_groups.insert(1, UnitGroup::App);
+        w.file_std.insert(1, file_std(&[], &[], &[]));
+        assert!(w.group_std_modules(1).is_empty());
+        assert!(w.group_std_modules(1).is_empty());
+        // (No `std_use_version += 1`.)
+        w.file_std.insert(1, file_std(&["json"], &[], &[]));
+        w.guard_new_method();
+        w.group_std_modules(1);
+    }
+
+    /// The debug guard of `replaceable_type_classes`' memo (#717, #1809):
+    /// a stale entry is caught once `guard_new_method` re-arms the guard.
+    #[test]
+    #[cfg(debug_assertions)]
+    #[should_panic(expected = "`replaceable_type_classes` kept a stale result")]
+    fn a_stale_type_classes_entry_is_caught_after_the_next_method() {
+        let w = World::default();
+        let fresh = w.replaceable_type_classes();
+        // Hit, and checked: its first in this method.
+        assert_eq!(w.replaceable_type_classes(), fresh);
+        // Made stale under the same key.
+        let key = w.type_classes_memo.borrow().as_ref().unwrap().0.clone();
+        let stale: Vec<ClassId> = fresh.iter().copied().chain([ClassId::MAX]).collect();
+        *w.type_classes_memo.borrow_mut() = Some((key, stale));
+        w.guard_new_method();
+        w.replaceable_type_classes();
+    }
+
+    /// The same guard compares a hit on its first in each method checked
+    /// only, not on every hit (#1809: that was most of a debug build's
+    /// check of a large program).
+    #[test]
+    #[cfg(debug_assertions)]
+    fn a_type_classes_hit_is_compared_once_per_method() {
+        let w = World::default();
+        w.replaceable_type_classes();
+        for _ in 0..3 {
+            w.replaceable_type_classes();
+        }
+        let g = &w.type_classes_guarded.0;
+        assert_eq!((g.hits.get(), g.checked.get()), (3, 1));
+        w.guard_new_method();
+        w.replaceable_type_classes();
+        w.replaceable_type_classes();
+        assert_eq!((g.hits.get(), g.checked.get()), (5, 2));
+    }
+
+    /// During declaration (the ancestors memo off), the same guard is
+    /// re-armed by a method of another class (`overrides`, #1809): a
+    /// stale entry is caught at its first hit in the next class, not
+    /// left until the first method is checked.
+    #[test]
+    #[cfg(debug_assertions)]
+    #[should_panic(expected = "`replaceable_type_classes` kept a stale result")]
+    fn a_stale_type_classes_entry_is_caught_in_the_next_class_declared() {
+        let w = World::default();
+        w.guard_type_classes_in(1);
+        let fresh = w.replaceable_type_classes();
+        assert_eq!(w.replaceable_type_classes(), fresh);
+        let key = w.type_classes_memo.borrow().as_ref().unwrap().0.clone();
+        let stale: Vec<ClassId> = fresh.iter().copied().chain([ClassId::MAX]).collect();
+        *w.type_classes_memo.borrow_mut() = Some((key, stale.clone()));
+        // Within the same class, not compared again.
+        w.guard_type_classes_in(1);
+        assert_eq!(w.replaceable_type_classes(), stale);
+        w.guard_type_classes_in(2);
+        w.replaceable_type_classes();
+    }
+
+    /// A new phase (`freeze_ancestors`, as a REPL unit's declaration or a
+    /// recheck starts) re-arms the guard, even when its first class is
+    /// the one the last phase asked about.
+    #[test]
+    #[cfg(debug_assertions)]
+    #[should_panic(expected = "`replaceable_type_classes` kept a stale result")]
+    fn a_stale_type_classes_entry_is_caught_in_the_next_declaration() {
+        let mut w = World::default();
+        w.guard_type_classes_in(1);
+        let fresh = w.replaceable_type_classes();
+        assert_eq!(w.replaceable_type_classes(), fresh);
+        let key = w.type_classes_memo.borrow().as_ref().unwrap().0.clone();
+        let stale: Vec<ClassId> = fresh.iter().copied().chain([ClassId::MAX]).collect();
+        *w.type_classes_memo.borrow_mut() = Some((key, stale));
+        w.freeze_ancestors(true);
+        w.freeze_ancestors(false);
+        w.guard_type_classes_in(1);
+        w.replaceable_type_classes();
+    }
+
+    /// The same, counted: a class's hits compare once, a new class's once
+    /// more; a class asked about again in a row does not re-arm it.
+    #[test]
+    #[cfg(debug_assertions)]
+    fn a_type_classes_hit_is_compared_once_per_class_declared() {
+        let w = World::default();
+        w.guard_type_classes_in(1);
+        w.replaceable_type_classes();
+        for _ in 0..3 {
+            w.guard_type_classes_in(1);
+            w.replaceable_type_classes();
+        }
+        let g = &w.type_classes_guarded.0;
+        assert_eq!((g.hits.get(), g.checked.get()), (3, 1));
+        w.guard_type_classes_in(2);
+        w.replaceable_type_classes();
+        w.replaceable_type_classes();
+        assert_eq!((g.hits.get(), g.checked.get()), (5, 2));
     }
 }
