@@ -26,32 +26,133 @@ env:
   QUARZ_AOT_OPT: "2"
 
 jobs:
-  # Format, lint and the standard library's docs: apart from the tests, so
-  # that they run beside them.
-  lint:
-    name: Lint
+  # Format, lint, the standard library's docs, the minimum supported Rust
+  # and the Lean model, in one job, apart from the tests so that it runs
+  # beside them. Three stages, in that order; every step runs whatever
+  # the ones before it did (`!cancelled()`), so that a format error does
+  # not hide the Lean result, and the job fails when any step failed.
+  #
+  # A pull request that changes only documentation (tools/ci-docs-only.sh)
+  # skips the Lean stage alone: format, lint, the docs check and the
+  # MSRV check run for every change.
+  checks:
+    name: Checks (lint, MSRV, Lean)
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          # The merge commit and its first parent (tools/ci-docs-only.sh).
+          fetch-depth: 2
+      - name: Decide whether the change needs the Lean stage
+        id: changes
+        run: tools/ci-docs-only.sh
+      # rust-toolchain.toml pins `stable` and takes precedence over the
+      # default toolchain an action sets: 1.96 is used only where
+      # RUSTUP_TOOLCHAIN names it.
+      - uses: dtolnay/rust-toolchain@1.96
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
       # Caches are saved from main only: the repository's caches are over
-      # GitHub's limit, and a pull request's would evict main's.
+      # GitHub's limit, and a pull request's would evict main's. The cache
+      # holds `target/` (the stable toolchain's: lint and the one build);
+      # the MSRV check writes to a directory of its own outside it, so
+      # that its artifacts do not grow the cache.
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: lint
           save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      # Stage one: lint.
       - name: Format
+        if: ${{ !cancelled() }}
         run: cargo fmt --all -- --check
       - name: Lint
+        if: ${{ !cancelled() }}
         run: cargo clippy --all-targets -- -D warnings
+      # One debug build of `quarz`, for the docs check and the Lean
+      # stage's conformance run.
+      - name: Build quarz
+        if: ${{ !cancelled() }}
+        run: cargo build -p quarz-cli
       # The standard library's API reference is published from main by
       # docs.yml (https://api.quarz.dev/); here its links are checked, so
       # a pull request that breaks them fails.
       - name: Check the standard library's docs
-        run: cargo run -q --bin quarz -- doc --std --check
+        if: ${{ !cancelled() }}
+        run: target/debug/quarz doc --std --check
+
+      # Stage two: the minimum supported Rust.
+      - name: Check (Rust 1.96)
+        if: ${{ !cancelled() }}
+        run: |
+          rustc --version
+          cargo check --workspace --all-targets
+        env:
+          RUSTUP_TOOLCHAIN: "1.96"
+          CARGO_TARGET_DIR: ${{ runner.temp }}/target-msrv
+
+      # Stage three: the Lean model of the checker's core
+      # (formal/README.md): the proofs (and no `sorry` under them), the
+      # random test, and the differential test against the Rust checker.
+      # The toolchain `lean-toolchain` names, from the GitHub release, run
+      # directly from its `bin/` (#459: no elan, whose own download from
+      # GitHub's releases failed the job with 504s; elan's source,
+      # releases.lean-lang.org, is not reachable from the runners).
+      - name: Lean version
+        if: ${{ !cancelled() && steps.changes.outputs.run == 'true' }}
+        id: lean
+        working-directory: formal/quarz-core
+        run: echo "version=$(sed 's|^leanprover/lean4:||' lean-toolchain)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v6
+        if: ${{ !cancelled() && steps.changes.outputs.run == 'true' }}
+        id: lean-toolchain
+        with:
+          path: ~/.lean-toolchain
+          key: lean-toolchain-${{ steps.lean.outputs.version }}
+      # On a miss: retried through transient errors, and once more after
+      # a minute.
+      - name: Download the Lean toolchain
+        if: ${{ !cancelled() && steps.changes.outputs.run == 'true' && steps.lean-toolchain.outputs.cache-hit != 'true' }}
+        shell: bash
+        run: |
+          v="${{ steps.lean.outputs.version }}"
+          url="https://github.com/leanprover/lean4/releases/download/$v/lean-${v#v}-linux.tar.zst"
+          get() {
+            rm -rf ~/.lean-toolchain && mkdir -p ~/.lean-toolchain &&
+              curl -sSfL --retry 5 --retry-all-errors --retry-delay 10 "$url" |
+              tar --zstd -x --strip-components=1 -C ~/.lean-toolchain
+          }
+          get || { sleep 60; get; }
+      - name: Put the Lean toolchain on the path
+        if: ${{ !cancelled() && steps.changes.outputs.run == 'true' }}
+        run: |
+          echo "$HOME/.lean-toolchain/bin" >> "$GITHUB_PATH"
+          "$HOME/.lean-toolchain/bin/lean" --version
+      - uses: actions/cache@v6
+        if: ${{ !cancelled() && steps.changes.outputs.run == 'true' }}
+        with:
+          path: formal/quarz-core/.lake
+          key: lake-${{ hashFiles('formal/quarz-core/lean-toolchain', 'formal/quarz-core/lake-manifest.json') }}
+      - name: Build the Lean model
+        if: ${{ !cancelled() && steps.changes.outputs.run == 'true' }}
+        working-directory: formal/quarz-core
+        run: lake build
+      - name: No sorry
+        if: ${{ !cancelled() && steps.changes.outputs.run == 'true' }}
+        working-directory: formal/quarz-core
+        run: "! lake env lean Axioms.lean | grep sorryAx"
+      - name: Random programs
+        if: ${{ !cancelled() && steps.changes.outputs.run == 'true' }}
+        working-directory: formal/quarz-core
+        run: lake exe fuzz 20000
+      # (With the `quarz` built in stage one.)
+      - name: Conformance
+        if: ${{ !cancelled() && steps.changes.outputs.run == 'true' }}
+        working-directory: formal/quarz-core
+        run: ./conformance.sh
 
   # The tests, in seven jobs run side by side (#453, #1048, #1265, #1789):
   # `tests/std.rs` in two, each running its half of the test files
@@ -66,7 +167,7 @@ jobs:
   #
   # A pull request that changes only documentation (`docs/**`, `*.md`, as
   # tools/ci-docs-only.sh decides) runs none of a job's steps after the decision,
-  # here and in `wasm` and `formal`, and the job passes:
+  # here and in `wasm` (and `checks` its Lean stage), and the job passes:
   # its check is still reported under its name, which a skipped job
   # (`if:` on the job) would not keep for a matrix.
   test:
@@ -192,23 +293,6 @@ jobs:
         if: steps.changes.outputs.run == 'true' && matrix.part == 'rest-1'
         run: cargo test --workspace --exclude quarz-vm-jspi --doc
 
-  msrv:
-    name: Check (Rust 1.96)
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@1.96
-      - uses: Swatinem/rust-cache@v2
-      # rust-toolchain.toml pins `stable` and takes precedence over the
-      # default toolchain the action sets; RUSTUP_TOOLCHAIN overrides it.
-      - run: cargo check --workspace --all-targets
-        env:
-          RUSTUP_TOOLCHAIN: "1.96"
-      - run: rustc --version
-        env:
-          RUSTUP_TOOLCHAIN: "1.96"
-
   # The wasm32-wasip1 target (#1676, experimental): lints, the task
   # switching and run-loop harness (Asyncify; JSPI, which `--js` modules
   # use, #1682, runs in the compiled programs on Node), and `quarz` itself built for wasm
@@ -321,82 +405,3 @@ jobs:
           tools/wasm-native-symbols.sh target/wasm32-wasip1/release/libquarz_vm_jspi.a
           cargo build -p quarz-cli
           tools/wasm-build-smoke.sh target/debug/quarz
-
-  # The Lean model of the checker's core (formal/README.md): the proofs
-  # (and no `sorry` under them), the random test, and the differential
-  # test against the Rust checker.
-  formal:
-    name: Formal (Lean)
-    runs-on: ubuntu-latest
-    timeout-minutes: 40
-    defaults:
-      run:
-        working-directory: formal/quarz-core
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-          # The merge commit and its first parent (tools/ci-docs-only.sh).
-          fetch-depth: 2
-      - name: Decide whether the change needs the job
-        id: changes
-        working-directory: .
-        run: tools/ci-docs-only.sh
-      - uses: dtolnay/rust-toolchain@stable
-        if: steps.changes.outputs.run == 'true'
-      - uses: Swatinem/rust-cache@v2
-        if: steps.changes.outputs.run == 'true'
-      # The toolchain `lean-toolchain` names, from the GitHub release, run
-      # directly from its `bin/` (#459: no elan, whose own download from
-      # GitHub's releases failed the job with 504s; elan's source,
-      # releases.lean-lang.org, is not reachable from the runners).
-      - name: Lean version
-        if: steps.changes.outputs.run == 'true'
-        id: lean
-        run: echo "version=$(sed 's|^leanprover/lean4:||' lean-toolchain)" >> "$GITHUB_OUTPUT"
-      - uses: actions/cache@v6
-        if: steps.changes.outputs.run == 'true'
-        id: lean-toolchain
-        with:
-          path: ~/.lean-toolchain
-          key: lean-toolchain-${{ steps.lean.outputs.version }}
-      # On a miss: retried through transient errors, and once more after
-      # a minute.
-      - name: Download the Lean toolchain
-        if: steps.changes.outputs.run == 'true' && steps.lean-toolchain.outputs.cache-hit != 'true'
-        shell: bash
-        run: |
-          v="${{ steps.lean.outputs.version }}"
-          url="https://github.com/leanprover/lean4/releases/download/$v/lean-${v#v}-linux.tar.zst"
-          get() {
-            rm -rf ~/.lean-toolchain && mkdir -p ~/.lean-toolchain &&
-              curl -sSfL --retry 5 --retry-all-errors --retry-delay 10 "$url" |
-              tar --zstd -x --strip-components=1 -C ~/.lean-toolchain
-          }
-          get || { sleep 60; get; }
-      - name: Put the Lean toolchain on the path
-        if: steps.changes.outputs.run == 'true'
-        run: |
-          echo "$HOME/.lean-toolchain/bin" >> "$GITHUB_PATH"
-          "$HOME/.lean-toolchain/bin/lean" --version
-      - uses: actions/cache@v6
-        if: steps.changes.outputs.run == 'true'
-        with:
-          path: formal/quarz-core/.lake
-          key: lake-${{ hashFiles('formal/quarz-core/lean-toolchain', 'formal/quarz-core/lake-manifest.json') }}
-      - name: Build
-        if: steps.changes.outputs.run == 'true'
-        run: lake build
-      - name: No sorry
-        if: steps.changes.outputs.run == 'true'
-        run: "! lake env lean Axioms.lean | grep sorryAx"
-      - name: Random programs
-        if: steps.changes.outputs.run == 'true'
-        run: lake exe fuzz 20000
-      - name: Build quarz
-        if: steps.changes.outputs.run == 'true'
-        run: cargo build -p quarz-cli
-        working-directory: .
-      - name: Conformance
-        if: steps.changes.outputs.run == 'true'
-        run: ./conformance.sh
