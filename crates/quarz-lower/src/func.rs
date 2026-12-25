@@ -68,13 +68,12 @@ struct InlineLevel {
     /// seen yet (`declare_pass_vars`): `seen_lexical` moves each to
     /// `lexical` at its first use, so that the order there stays the
     /// source's; until then a jump out of the pass takes it from here
-    /// (`level_vars`). (One that an `ensure` body inside the pass names
-    /// moves on to `deferred_lexical` when that `begin` opens,
-    /// `declare_ensure_vars`: a jump before its first use then ends it
-    /// by its clear, with no `Release`, as before #2096.) The level's
-    /// own list, not `deferred_lexical`: an
-    /// `ensure` body is lowered with the levels inside its region taken
-    /// off `FnBuilder::inline`, where an index names another level.
+    /// (`level_vars`). So does one that an `ensure` body inside the pass
+    /// names and that is not seen yet where that `begin` opens
+    /// (`declare_ensure_vars`, #2137). The level's own list, not one of
+    /// the function's with the level's index: an `ensure` body is
+    /// lowered with the levels inside its region taken off
+    /// `FnBuilder::inline`, where an index names another level.
     ahead: Vec<Reg>,
     /// The loops and `retry` targets around it (a pass runs its body
     /// once, unless a loop inside it repeats some of it).
@@ -216,11 +215,11 @@ pub struct FnBuilder<'a> {
     drain_calls: Vec<(BlockId, usize, Reg, Span)>,
     /// The lexical variables assigned so far (in lowering order).
     assigned: HashSet<Reg>,
-    /// Lexical variables given a register ahead of where they are first
-    /// seen (`declare_ensure_vars`), with the level whose `lexical` list
-    /// takes them there (`None`: this function's), so that their order
-    /// there stays the source's (an order of this implementation, #2060).
-    deferred_lexical: Vec<(Option<usize>, Reg)>,
+    /// The function's own lexical variables given a register ahead of
+    /// where they are first seen (`declare_ensure_vars`): `lexical` takes
+    /// each there, so that its order stays the source's (an order of
+    /// this implementation, #2060). (A level's: `InlineLevel::ahead`.)
+    deferred_lexical: Vec<Reg>,
     /// What `leave_scopes` cleared before the `ensure` body `leave_regions`
     /// copies next (`Function::ensure_entries`): the range and what was
     /// kept.
@@ -1655,12 +1654,13 @@ impl<'a> FnBuilder<'a> {
         }
         // (Listed for release where first seen, `seen_lexical`.)
         for reg in self.lexical.split_off(own) {
-            self.deferred_lexical.push((None, reg));
+            self.deferred_lexical.push(reg);
         }
+        // (A level's wait in its own list: a jump out of the level
+        // releases them, #2137.)
         for (i, n) in levels.into_iter().enumerate() {
-            for reg in self.inline[i].lexical.split_off(n) {
-                self.deferred_lexical.push((Some(i), reg));
-            }
+            let regs = self.inline[i].lexical.split_off(n);
+            self.inline[i].ahead.extend(regs);
         }
     }
 
@@ -1742,12 +1742,9 @@ impl<'a> FnBuilder<'a> {
         if self.deferred_lexical.is_empty() {
             return;
         }
-        if let Some(i) = self.deferred_lexical.iter().position(|(_, r)| *r == reg) {
-            let (level, reg) = self.deferred_lexical.swap_remove(i);
-            match level {
-                None => self.lexical.push(reg),
-                Some(l) => self.inline[l].lexical.push(reg),
-            }
+        if let Some(i) = self.deferred_lexical.iter().position(|r| *r == reg) {
+            self.deferred_lexical.swap_remove(i);
+            self.lexical.push(reg);
         }
     }
 
