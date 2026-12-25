@@ -2107,6 +2107,16 @@ pub fn lower_checked_with(mut lw: Lowerer, checked: &Checked, files: &[SourceFil
     // (Each round checked against its input, `verify::copyprop_round`.)
     copyprop::propagate_copies(&mut functions);
     check(&functions, verify::Stage::Copyprop);
+    // (Here: `drop_unobserved` moves the releases nothing can tell from
+    // an earlier one up to a last use.)
+    verify::check_released_at_exits(
+        &functions,
+        &inline::Tables {
+            methods: &delta.world.methods,
+            classes: &delta.world.classes,
+            observable: &observable.classes,
+        },
+    );
     release::drop_unobserved(&mut functions, &delta.world.methods, &delta.world.builtin);
     check(&functions, verify::Stage::Release);
     borrow::mark_borrows(&mut functions);
@@ -2356,6 +2366,9 @@ fn first_difference(fresh: &RtWorld, kept: &RtWorld) -> Option<String> {
         .find(|(_, same)| !same)
         .map(|(name, _)| format!("the table `{name}`"))
 }
+
+#[cfg(test)]
+mod exit_tests;
 
 #[cfg(test)]
 mod json_decode_tests {

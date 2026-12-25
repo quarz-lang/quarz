@@ -224,17 +224,64 @@ pub(crate) fn held(f: &Function, wanted: &dyn Fn(Reg) -> bool) -> Held {
 
 /// The scopes of a function once the copies `moves` (`dst`, `src`) are
 /// gone: a variable's value stays in the register it was copied from.
-pub(crate) fn after_copies(scopes: &[Scope], moves: &[(Reg, Reg)]) -> Vec<Scope> {
+/// That register is `Scope::lent` there where the copy is one of `gone`
+/// (`released_with_copy`) or was itself lent: the scope's claim on it
+/// ended at releases the source outlived. A register the scope already
+/// had, or gets from a copy that is neither, is the scope's own.
+pub(crate) fn after_copies(scopes: &[Scope], moves: &[(Reg, Reg)], gone: &[Reg]) -> Vec<Scope> {
     let mut out = scopes.to_vec();
     for s in &mut out {
         for &(dst, src) in moves {
             if let Some(at) = s.vars.iter().position(|v| *v == dst) {
+                let lent = gone.contains(&dst) || s.lent.contains(&dst);
                 if !s.vars.contains(&src) {
                     s.vars.insert(at + 1, src);
+                    if lent {
+                        s.lent.push(src);
+                    }
+                } else if !lent {
+                    s.lent.retain(|r| *r != src);
                 }
             }
         }
+        s.lent.sort_unstable();
     }
+    out
+}
+
+/// Of the copies a round of copy propagation deletes from `f` (the
+/// `Move`s among the sites `deleted`), the destinations whose `Release`s
+/// all went with the copy: at least one is deleted, and none stays (one
+/// that stays releases the source instead, `copyprop::releases_only_src`).
+/// A copy with no `Release` at all is not one: nothing showed that its
+/// source outlives it.
+pub(crate) fn released_with_copy(f: &Function, deleted: &[(usize, usize)]) -> Vec<Reg> {
+    let at = |&(bi, ii): &(usize, usize)| f.blocks.get(bi).and_then(|b| b.insts.get(ii));
+    let dropped: Vec<Reg> = (deleted.iter())
+        .filter_map(|d| match at(d)? {
+            Inst::Release { src } => Some(*src),
+            _ => None,
+        })
+        .collect();
+    let mut kept = vec![0usize; f.nregs as usize];
+    for i in f.blocks.iter().flat_map(|b| &b.insts) {
+        if let Inst::Release { src } = i {
+            kept[*src as usize] += 1;
+        }
+    }
+    for r in &dropped {
+        kept[*r as usize] -= 1;
+    }
+    let mut out: Vec<Reg> = (deleted.iter())
+        .filter_map(|d| match at(d)? {
+            Inst::Move { dst, .. } if dropped.contains(dst) && kept[*dst as usize] == 0 => {
+                Some(*dst)
+            }
+            _ => None,
+        })
+        .collect();
+    out.sort_unstable();
+    out.dedup();
     out
 }
 
@@ -244,5 +291,6 @@ pub(crate) fn of_copy(f: &Function, base: Reg) -> impl Iterator<Item = Scope> + 
         from: base + s.from,
         to: base + s.to,
         vars: s.vars.iter().map(|v| base + v).collect(),
+        lent: s.lent.iter().map(|v| base + v).collect(),
     })
 }

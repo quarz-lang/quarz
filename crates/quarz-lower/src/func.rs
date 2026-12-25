@@ -406,6 +406,7 @@ impl<'a> FnBuilder<'a> {
             from: 0,
             to: self.func.nregs,
             vars: lexical,
+            lent: Vec::new(),
         });
         self.func
     }
@@ -422,6 +423,7 @@ impl<'a> FnBuilder<'a> {
             from: level.regs_from,
             to: self.func.nregs,
             vars,
+            lent: Vec::new(),
         });
     }
 

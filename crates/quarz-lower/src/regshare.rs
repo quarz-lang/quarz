@@ -28,7 +28,8 @@
 //! loop unreachable); the inliner's rewrites of a copied block's `break`
 //! and `return`, which leave the callee's and the caller's exits out of
 //! the path taken, must restore it (`inline`'s module doc, #2102, #2114,
-//! #2117).
+//! #2117). `verify::released_at_exits` checks it after copy propagation,
+//! with what it leaves out.
 //!
 //! A variable that lives on in a handler counts as live there to the end
 //! of its scope, read or not (`scope::held`). The order of the numbers

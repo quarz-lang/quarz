@@ -1,0 +1,886 @@
+//! `verify::released_at_exits` on small programs.
+use super::*;
+use quarz_syntax::{parse, parse_with_bases};
+use quarz_types::load::unit_base;
+use quarz_types::{check, PRELUDE_SOURCE};
+
+const SRC: &str = r#"class Res
+  @name: String
+  def initialize(@name: String); end
+  def name -> String = @name
+  def deinitialize
+    print " ~#{@name}"
+  end
+end
+class K
+  def holding(l: Res, &blk: () -> Int) -> Int
+    yield
+  end
+end
+def two_exits(c: Bool) -> Int
+  r = Res.new("r")
+  return 1 if c
+  print r.name
+  2
+end
+def reassigned(c: Bool) -> Int
+  r = Res.new("a")
+  r = Res.new("b") if c
+  print r.name
+  2
+end
+def passed_on -> Res
+  r = Res.new("a")
+  r
+end
+def pass_variable(n: Int) -> Int
+  t = 0
+  [1, 2].each do |x|
+    w = Res.new("w")
+    t += x + w.name.size
+  end
+  t
+end
+def copied_return(k: K, n: Int) -> Int
+  k.holding(Res.new("arg")) { print " in#{n + 1}"; return 7 }
+  0
+end
+def copied_break(k: K, n: Int) -> Int
+  v = k.holding(Res.new("arg")) { print " in#{n + 1}"; break 7 }
+  print " after"
+  v
+end
+def copied_return_under_ensure(k: K, n: Int) -> Int
+  [1].map do |x|
+    w = Res.new("blockvar")
+    begin
+      k.holding(Res.new("arg")) { print " in#{n + 1}"; return 7 + x }
+    ensure
+      print " ensure:#{w.name}"
+    end
+  end
+  0
+end
+def jump_past_inner_ensure(k: K, n: Int) -> Int
+  [1].map do |x|
+    begin
+      k.holding(Res.new("arg")) { return 7 + x }
+    ensure
+      begin
+        begin
+          w = Res.new("w")
+          raise "x"
+        ensure
+          print " inner"
+        end
+      rescue => e
+        print " rescued"
+      end
+    end
+  end
+  0
+end
+def each2(&blk: (Int) -> Nil) -> Nil
+  yield 1
+  nil
+end
+def run2(&blk: (Int) -> Nil) -> Nil
+  each2(&blk)
+end
+def jump_under_rescue(n: Int) -> Int
+  run2 do |x|
+    b = Res.new("b")
+    begin
+      begin
+        return x
+      ensure
+        print " ensure"
+      end
+    rescue => e
+      print " rescued"
+    end
+    nil
+  end
+  0
+end
+def retried_under_rescue(n: Int) -> Int
+  j = 0
+  run2 do |x|
+    begin
+      begin
+        j += 1
+        risky(j < 2)
+        return x
+      ensure
+        print " ensure"
+      end
+    rescue => e
+      retry
+    end
+    nil
+  end
+  0
+end
+def take(r: Res, n: Int) -> Int = n + r.name.size
+def pending_argument(n: Int) -> Int
+  run2 do |x|
+    take(Res.new("t"), begin
+        return x
+      ensure
+        print " ensure"
+      end)
+    nil
+  end
+  0
+end
+def shared(r: Res) -> Int = r.name.size
+def lends(n: Int) -> Int
+  r = Res.new("lent")
+  shared(r) + shared(r) + n
+end
+def written_in_ensure(n: Int) -> Int
+  [1].each do |i|
+    j = 0
+    while j < n
+      begin
+        j += 1
+      ensure
+        return 5 if j == 2
+        t = Res.new("t")
+      end
+    end
+  end
+  0
+end
+def jump_past_inner_rescue(k: K, n: Int) -> Int
+  [1].map do |x|
+    v = Res.new("v")
+    begin
+      k.holding(Res.new("arg")) { return 7 + x }
+    ensure
+      begin
+        w = Res.new("w")
+        risky(n == 0)
+        return 3
+      rescue => e
+        print " rescued"
+      end
+    end
+  end
+  0
+end
+def elements(rs: Array[Res], n: Int) -> Int
+  rs.each do |r|
+    return 1 if r.name.size == n
+  end
+  0
+end
+def risky(c: Bool) -> Int
+  raise "boom" if c
+  1
+end
+def in_rescue(c: Bool) -> Int
+  begin
+    x = Res.new("x")
+    risky(c)
+  rescue => e
+    y = Res.new("y")
+    print " rescued"
+    return 1
+  end
+  print " tail #{x.name}"
+  0
+end
+def reassigned_under_begin(c: Bool) -> Int
+  x = Res.new("first")
+  print " start #{x.name}"
+  begin
+    x = Res.new("second") if c
+    risky(c)
+  rescue => e
+    print " rescued"
+    return 1
+  end
+  print " tail"
+  0
+end
+def jump_from_rescue(k: K, n: Int) -> Int
+  [1].map do |x|
+    w = Res.new("blockvar")
+    begin
+      begin
+        risky(n == 1)
+      rescue => e
+        k.holding(Res.new("arg")) { print " in#{n + 1}"; return 7 + x }
+      end
+    ensure
+      print " ensure"
+    end
+  end
+  0
+end
+def strings_early(c: Bool, also: Array[String] = []) -> Bool
+  return false if c
+  also.each do |s|
+    return true if s.size == 3
+  end
+  false
+end
+def strings(also: Array[String] = []) -> Bool
+  also.each do |s|
+    return true if s.size == 3
+  end
+  false
+end
+def mk_or(c: Bool) -> Array[String] | Res = c ? ["a", "b"] : Res.new("u")
+def narrowed(c: Bool) -> Int
+  xs = mk_or(c)
+  return 7 if xs.is_a?(Res)
+  t = 0
+  xs.each { |x| t += x.size }
+  t
+end
+def maybe(c: Bool) -> Res? = c ? Res.new("m") : nil
+def falsy(c: Bool) -> Int
+  r = maybe(c)
+  return 0 unless r
+  print r.name
+  1
+end
+def first_of(xs: Array[Res]) -> Res? = xs.size > 5 ? xs[0] : nil
+def or_return(xs: Array[Res]) -> Res
+  kept = Res.new("kept")
+  row = first_of(xs) || return kept
+  print " not here"
+  row
+end
+def mixed(also: Array[String | Regexp] = []) -> Bool
+  also.each do |s|
+    return true if s.is_a?(String)
+  end
+  false
+end
+k = K.new
+rs: Array[Result[Res, String]] = [Result.ok(Res.new("ok"))]
+p Result.all(rs).ok?, or_return([Res.new("o")]).name, mixed
+p in_rescue(true), reassigned_under_begin(true), jump_from_rescue(k, 1), strings_early(true)
+p two_exits(true), reassigned(true), passed_on.name, pass_variable(1)
+p copied_return(k, 1), copied_break(k, 1), copied_return_under_ensure(k, 1)
+p jump_past_inner_rescue(k, 0), written_in_ensure(3), lends(1), jump_past_inner_ensure(k, 0), jump_under_rescue(1)
+p retried_under_rescue(1), pending_argument(1)
+p elements([Res.new("e")], 1), strings(["abc"]), strings, narrowed(true), falsy(true)
+"#;
+
+struct Staged {
+    functions: Vec<Function>,
+    world: std::sync::Arc<quarz_ir::RtWorld>,
+    observable: Vec<bool>,
+}
+
+impl Staged {
+    fn tables(&self) -> inline::Tables<'_> {
+        inline::Tables {
+            methods: &self.world.methods,
+            classes: &self.world.classes,
+            observable: &self.observable,
+        }
+    }
+    fn f(&self, name: &str) -> &Function {
+        (self.functions.iter())
+            .find(|f| f.name == name)
+            .unwrap_or_else(|| panic!("no function {name}"))
+    }
+}
+
+/// `SRC` where the rule reads it: lowered and through copy propagation.
+fn staged() -> Staged {
+    let prelude = parse(PRELUDE_SOURCE);
+    let base = unit_base(0);
+    let parsed = parse_with_bases(SRC, base, base);
+    let (checked, diags) = check(&prelude.program, &parsed.program);
+    assert!(diags.iter().all(|(_, d)| !d.is_error()), "{diags:?}");
+    let checked = checked.expect("checked");
+    let max_file = checked.units.iter().map(|u| u.file).max().unwrap_or(0);
+    let files = (0..=max_file)
+        .map(|_| SourceFile::new(String::new(), ""))
+        .collect();
+    let inputs: Vec<UnitInput> = checked
+        .units
+        .iter()
+        .map(|u| UnitInput {
+            file: u.file,
+            name: u.name.clone(),
+            main_class: u.main_class,
+            body: &u.body,
+            repl: false,
+        })
+        .collect();
+    let mut lw = Lowerer::new();
+    lw.quoted_once = true;
+    let delta = lw.lower(&checked.world, &checked.output, &inputs, files);
+    let mut functions = std::mem::take(&mut lw.done);
+    functions.extend(delta.functions);
+    cha::rewrite(&mut functions, &delta.world);
+    devirt::devirtualize(&mut functions, &delta.world);
+    devirt::negate_eq(&mut functions, &delta.world);
+    let observable = observable::observable_classes(&checked.world, &delta.world);
+    inline::inline_calls(
+        &mut functions,
+        &delta.world.methods,
+        &delta.world.classes,
+        &observable,
+        2,
+    );
+    demote::demote_frames(&mut functions);
+    sroa::scalar_replace(&mut functions, &delta.world.methods, &delta.world.classes);
+    copyprop::propagate_copies(&mut functions);
+    Staged {
+        functions,
+        world: delta.world,
+        observable: observable.classes,
+    }
+}
+
+/// What the rule says of `f` with one block's `Release`s of one watched
+/// register taken out, and with each made a `ClearRegs`.
+struct Dropped {
+    /// The block the releases were in.
+    from: usize,
+    reg: Reg,
+    /// The blocks the rule then reports, for each change.
+    removed: Vec<BlockId>,
+    cleared: Vec<BlockId>,
+}
+
+fn dropped(s: &Staged, f: &Function) -> Vec<Dropped> {
+    let t = s.tables();
+    let watched = verify::watched(f, &t);
+    let at = |g: &Function| -> Vec<BlockId> {
+        (verify::released_at_exits(g, &t).iter())
+            .map(|v| v.block)
+            .collect()
+    };
+    assert_eq!(at(f), [], "{}: reported as lowered", f.name);
+    let mut out = Vec::new();
+    for (bi, b) in f.blocks.iter().enumerate() {
+        let mut regs: Vec<Reg> = (b.insts.iter())
+            .filter_map(|i| match i {
+                Inst::Release { src } if watched[*src as usize] => Some(*src),
+                _ => None,
+            })
+            .collect();
+        regs.dedup();
+        for reg in regs {
+            let named = |i: &Inst| matches!(i, Inst::Release { src } if *src == reg);
+            let mut removed = f.clone();
+            removed.blocks[bi].insts.retain(|i| !named(i));
+            let mut cleared = f.clone();
+            for i in (cleared.blocks[bi].insts.iter_mut()).filter(|i| named(i)) {
+                *i = Inst::ClearRegs {
+                    from: reg,
+                    to: reg + 1,
+                };
+            }
+            out.push(Dropped {
+                from: bi,
+                reg,
+                removed: at(&removed),
+                cleared: at(&cleared),
+            });
+        }
+    }
+    out
+}
+
+fn exits(f: &Function, by: impl Fn(&Term) -> bool) -> Vec<usize> {
+    (0..f.blocks.len())
+        .filter(|b| by(&f.blocks[*b].term))
+        .collect()
+}
+
+#[test]
+fn what_the_lowering_makes_is_accepted() {
+    let s = staged();
+    let t = s.tables();
+    for f in &s.functions {
+        // (#2140: reported though right, `a_pending_argument_...`.)
+        if f.name == "block in main#pending_argument" {
+            continue;
+        }
+        let found = verify::released_at_exits(f, &t);
+        let what: Vec<&String> = found.iter().map(|v| &v.what).collect();
+        assert!(what.is_empty(), "{}: {what:?}", f.name);
+    }
+    // (Among them the shapes where a register holds nothing on a road
+    // with no `Release` of it: the left side of `|| return`, nil there,
+    // and the field a pattern did not find.)
+    let by_name = (s.f("block in Result.all").blocks.iter())
+        .flat_map(|b| &b.insts)
+        .filter(|i| matches!(i, Inst::FieldGetByName { .. }))
+        .count();
+    assert!(by_name > 0);
+    s.f("main#or_return");
+}
+
+#[test]
+fn a_variable_is_released_at_each_exit() {
+    let s = staged();
+    // Each `Return` has the variable's `Release`; without it, or with a
+    // clear in its place, that exit is reported.
+    let f = s.f("main#two_exits");
+    let d = dropped(&s, f);
+    let returns = exits(f, |t| matches!(t, Term::Return(_)));
+    assert_eq!(returns.len(), 2);
+    assert_eq!(d.len(), 2);
+    for x in &d {
+        assert!(returns.contains(&x.from));
+        assert_eq!(x.removed, [x.from as BlockId]);
+        assert_eq!(x.cleared, [x.from as BlockId]);
+    }
+    // A variable given back: the one release it has is needed.
+    let d = dropped(&s, s.f("main#passed_on"));
+    assert!(d.iter().all(|x| !x.removed.is_empty()) && !d.is_empty());
+    // The release of a reassigned variable's last value, and of a pass's
+    // variable (reported at the method's end, which the loop leads to).
+    for name in ["main#reassigned", "main#pass_variable", "main#falsy"] {
+        let d = dropped(&s, s.f(name));
+        assert!(d.iter().any(|x| !x.removed.is_empty()), "{name}");
+    }
+}
+
+#[test]
+fn a_copied_return_releases_what_the_callee_holds() {
+    let s = staged();
+    // #2117: the copied `return` is a `Return` of the caller, which
+    // releases the callee's parameter beside the caller's own variable.
+    let f = s.f("main#copied_return");
+    let d = dropped(&s, f);
+    let at_one: Vec<&Dropped> = (d.iter())
+        .filter(|x| x.removed == [x.from as BlockId])
+        .collect();
+    assert_eq!(at_one.len(), 2, "the caller's and the callee's");
+    assert_eq!(at_one[0].from, at_one[1].from);
+    assert!(matches!(f.blocks[at_one[0].from].term, Term::Return(_)));
+    assert!(at_one.iter().all(|x| x.cleared == x.removed));
+}
+
+#[test]
+fn a_copied_return_under_the_blocks_ensure_is_checked_after_it() {
+    let s = staged();
+    // The copied `return` is a `ReturnOut` that the block's `ensure`
+    // takes: what it left held is reported where the handler passes the
+    // jump on.
+    let f = s.f("block in main#copied_return_under_ensure");
+    let d = dropped(&s, f);
+    let resumes = exits(f, |t| matches!(t, Term::Resume(_)));
+    let found = d.iter().any(|x| {
+        let b = &f.blocks[x.from];
+        matches!(b.term, Term::ReturnOut(_))
+            && quarz_ir::flow_handler(&f.blocks, b).is_some()
+            && x.removed.len() == 1
+            && resumes.contains(&(x.removed[0] as usize))
+            && x.cleared == x.removed
+    });
+    assert!(found, "no release before the jump that the rule asks for");
+}
+
+#[test]
+fn a_jump_from_a_rescue_clause_brings_what_the_exception_left() {
+    let s = staged();
+    // The copied `return` is in a `rescue` clause under the block's
+    // `ensure`: the block's variable, held on the exception's road, is
+    // still asked for where the `ensure` passes the jump on.
+    let f = s.f("block in main#jump_from_rescue");
+    let d = dropped(&s, f);
+    // (The block's variable, the clause's exception and the block's
+    // parameter at least: each release at that `Resume` is asked for.)
+    let found = exits(f, |t| matches!(t, Term::Resume(_)))
+        .into_iter()
+        .any(|b| {
+            let here: Vec<&Dropped> = d.iter().filter(|x| x.from == b).collect();
+            here.len() >= 3 && here.iter().all(|x| x.removed == [b as BlockId])
+        });
+    assert!(found);
+}
+
+#[test]
+fn a_pass_variable_an_ensure_body_writes_is_released_at_an_earlier_jump() {
+    let s = staged();
+    // #2137: the `return` is written before the variable's first use and
+    // taken in a later round. Its `Release` at that `Return` is asked
+    // for: a clear in its place is reported there.
+    let f = s.f("main#written_in_ensure");
+    let returns = exits(f, |t| matches!(t, Term::Return(_)));
+    let d = dropped(&s, f);
+    let asked = d
+        .iter()
+        .filter(|x| returns.contains(&x.from) && x.removed == [x.from as BlockId])
+        .filter(|x| x.cleared == x.removed)
+        .count();
+    // (At the early `return`: the pass's parameter and `t`.)
+    assert!(asked >= 2, "{asked}");
+}
+
+#[test]
+fn a_jump_goes_on_through_a_rescue_clause_of_the_ensure_body() {
+    let s = staged();
+    // The first `return` enters the block's `ensure`, whose body holds
+    // a `begin` that never ends normally: the only road to the `Resume`
+    // that passes the jump on is an exception into the inner `rescue`
+    // clause. The block's variable, the body's, the clause's exception
+    // and the block's parameter are each asked for there.
+    let f = s.f("block in main#jump_past_inner_rescue");
+    let d = dropped(&s, f);
+    let found = exits(f, |t| matches!(t, Term::Resume(_)))
+        .into_iter()
+        .any(|b| {
+            let here: Vec<&Dropped> = d.iter().filter(|x| x.from == b).collect();
+            here.len() >= 4 && here.iter().all(|x| x.removed == [b as BlockId])
+        });
+    assert!(found);
+}
+
+#[test]
+fn a_variable_that_lives_on_in_a_rescue_is_released_at_its_return() {
+    let s = staged();
+    // Written under the `begin` (so not "what the covered code does not
+    // write") and open in the handler: the `return` in the clause needs
+    // its `Release` as the method's end does.
+    for name in ["main#in_rescue", "main#reassigned_under_begin"] {
+        let f = s.f(name);
+        let d = dropped(&s, f);
+        let returns = exits(f, |t| matches!(t, Term::Return(_)));
+        assert!(returns.len() >= 2, "{name}");
+        for b in returns {
+            let here: Vec<&Dropped> = d.iter().filter(|x| x.from == b).collect();
+            // (The clause's own variables hold nothing at the method's
+            // end: only what was written on the road is asked for.)
+            let asked = here.iter().filter(|x| x.removed == [b as BlockId]);
+            assert!(asked.count() >= 1, "{name}: block {b}");
+            assert!(here
+                .iter()
+                .all(|x| x.removed.is_empty() || x.removed == [b as BlockId]));
+        }
+        // The clause's `return`: every release there is asked for, the
+        // variable written under the `begin` among them.
+        let whole = exits(f, |t| matches!(t, Term::Return(_)))
+            .into_iter()
+            .any(|b| {
+                let here: Vec<&Dropped> = d.iter().filter(|x| x.from == b).collect();
+                here.len() >= 2 && here.iter().all(|x| x.removed == [b as BlockId])
+            });
+        assert!(whole, "{name}");
+    }
+}
+
+#[test]
+fn a_copied_break_releases_what_the_callee_holds() {
+    let s = staged();
+    // #2102: the copied `break` goes on in the caller, so the callee's
+    // parameter is released where it jumps; left held, it is reported at
+    // the method's end.
+    let f = s.f("main#copied_break");
+    let d = dropped(&s, f);
+    let found = d.iter().any(|x| {
+        matches!(f.blocks[x.from].term, Term::Jump(_))
+            && x.removed.len() == 1
+            && matches!(f.blocks[x.removed[0] as usize].term, Term::Return(_))
+            && x.cleared == x.removed
+    });
+    assert!(found);
+}
+
+#[test]
+fn a_loops_element_ends_with_its_array() {
+    let s = staged();
+    let f = s.f("main#elements");
+    let element = (f.blocks.iter().flat_map(|b| &b.insts))
+        .find_map(|i| match i {
+            Inst::ArrayGetReg { dst, .. } => Some(*dst),
+            _ => None,
+        })
+        .expect("a loop in place");
+    let d = dropped(&s, f);
+    // The array holds the element: with the array watched, a clear ends
+    // the element's register, and no release of it is asked for.
+    assert!(d.iter().any(|x| x.reg == element));
+    for x in &d {
+        assert_eq!(x.reg == element, x.removed.is_empty(), "r{}", x.reg);
+    }
+}
+
+#[test]
+fn a_resume_under_a_rescue_is_no_exit_for_what_is_live_into_the_handler() {
+    let s = staged();
+    let t = s.tables();
+    // The block stays a function; its `return` leaves through an
+    // `ensure` inside a `begin` with a `rescue`. The `Resume` that
+    // passes the jump out is under the `rescue` handler and has no
+    // `Release` of the block's variable, which is live into the handler.
+    let f = s.f("block in main#jump_under_rescue");
+    assert!(verify::released_at_exits(f, &t).is_empty());
+    let under: Vec<usize> = exits(f, |t| matches!(t, Term::Resume(_)))
+        .into_iter()
+        .filter(|b| {
+            let blk = &f.blocks[*b];
+            blk.handler
+                .is_some_and(|h| h.kind == quarz_ir::HandlerKind::Rescue)
+                && quarz_ir::flow_handler(&f.blocks, blk).is_none()
+        })
+        .collect();
+    assert!(!under.is_empty());
+    // The same `Resume` under no handler is an exit like any other: the
+    // variable is asked for there.
+    let mut g = f.clone();
+    for b in &under {
+        g.blocks[*b].handler = None;
+    }
+    let found = verify::released_at_exits(&g, &t);
+    assert!(found.iter().any(|v| under.contains(&(v.block as usize))));
+    // And one that is not live into the handler: with every `Release`
+    // of the variable gone, nothing reads it.
+    let reported: Vec<Reg> = found
+        .iter()
+        .filter_map(|v| v.what.strip_prefix('r')?.split(' ').next()?.parse().ok())
+        .collect();
+    let mut g = f.clone();
+    for b in &mut g.blocks {
+        let keep: Vec<bool> = (b.insts.iter())
+            .map(|i| !matches!(i, Inst::Release { src } if reported.contains(src)))
+            .collect();
+        let mut k = keep.iter();
+        b.insts.retain(|_| *k.next().unwrap());
+        let mut k = keep.iter();
+        b.lines.retain(|_| *k.next().unwrap());
+    }
+    // (Register sharing would still keep it, `scope::held`: asked
+    // without that table, to see the liveness alone.)
+    let found = verify::released_at_exits(&g, &t);
+    assert!(!found.iter().any(|v| under.contains(&(v.block as usize))));
+    let none: crate::scope::Held = vec![Vec::new(); g.blocks.len()];
+    let found = verify::released_of(&g, &verify::watched(&g, &t), &none);
+    assert!(found.iter().any(|v| under.contains(&(v.block as usize))));
+}
+
+#[test]
+fn a_clause_variable_kept_by_register_sharing_is_not_asked_for_there() {
+    let s = staged();
+    let t = s.tables();
+    // The `rescue` clause's exception, carried round by `retry` to the
+    // `Resume` under the `rescue` that passes the `return` out: written
+    // before any read in the clause, so not live there, and kept by
+    // `scope::held`, which is what register sharing goes by.
+    let f = s.f("block in main#retried_under_rescue");
+    assert!(verify::released_at_exits(f, &t).is_empty());
+    let watched = verify::watched(f, &t);
+    let none: crate::scope::Held = vec![Vec::new(); f.blocks.len()];
+    let found = verify::released_of(f, &watched, &none);
+    assert!(!found.is_empty());
+    for v in &found {
+        let blk = &f.blocks[v.block as usize];
+        assert!(matches!(blk.term, Term::Resume(_)));
+        assert!(blk
+            .handler
+            .is_some_and(|h| h.kind == quarz_ir::HandlerKind::Rescue));
+        assert!(quarz_ir::flow_handler(&f.blocks, blk).is_none());
+    }
+}
+
+#[test]
+fn a_pending_argument_of_a_copied_callee_is_reported_though_right() {
+    let s = staged();
+    let t = s.tables();
+    // #2140: `take` is copied, and its parameter's register is the
+    // argument's temporary, which the `return` leaves before the
+    // copy's code is reached (it goes as a temporary does, with no
+    // `Release`). Reported: a known false report. (A rule
+    // that tells the roads that never enter the copy fails here: turn
+    // the row around then, and take the function's name out of
+    // `what_the_lowering_makes_is_accepted`.)
+    let f = s.f("block in main#pending_argument");
+    let found = verify::released_at_exits(f, &t);
+    assert_eq!(found.len(), 1, "#2140");
+    let blk = &f.blocks[found[0].block as usize];
+    assert!(matches!(blk.term, Term::Resume(_)) && blk.handler.is_none());
+}
+
+#[test]
+fn a_jump_through_an_inner_ensure_of_the_ensure_body_is_not_followed() {
+    let s = staged();
+    // #2139, "Not checked": the exception passes an `ensure` handler
+    // inside the outer `ensure` body before the body's `rescue` clause
+    // takes it, and the inner `begin` never ends normally. Whatever
+    // `Release` is taken out, nothing is reported where the outer
+    // `ensure` passes the jump on. (A rule that follows this road fails
+    // here: turn the row around then.)
+    let f = s.f("block in main#jump_past_inner_ensure");
+    let d = dropped(&s, f);
+    // The outer `ensure`'s `Resume`: under no handler, its flow caught
+    // in another block.
+    let outer: Vec<usize> = exits(f, |t| matches!(t, Term::Resume(_)))
+        .into_iter()
+        .filter(|b| {
+            let blk = &f.blocks[*b];
+            blk.handler.is_none() && !blk.insts.iter().any(|i| matches!(i, Inst::CatchAny { .. }))
+        })
+        .collect();
+    assert_eq!(outer.len(), 1);
+    let here: Vec<&Dropped> = d.iter().filter(|x| x.from == outer[0]).collect();
+    // (The block's parameter, the body's variable and the clause's
+    // exception are released there; only the last, written on the part
+    // of the road the rule does follow, is asked for.)
+    assert_eq!(here.len(), 3);
+    let asked = here.iter().filter(|x| !x.removed.is_empty()).count();
+    assert_eq!(asked, 1, "the road is followed now: #2139");
+}
+
+#[test]
+fn a_lent_register_is_not_watched_through_that_scope_alone() {
+    // (Copy propagation records `lent` only where the verifier runs.)
+    if !verify::enabled() {
+        return;
+    }
+    let s = staged();
+    let t = s.tables();
+    // `shared(r)` copied twice into `lends`: the parameter stays in the
+    // caller's register, and each copy's `Release` of it went with the
+    // copy, the caller's variable holding the value on. The caller's own
+    // scope lists the register too: it stays watched.
+    let f = s.f("main#lends");
+    let lent: Vec<Reg> = (f.scopes.iter())
+        .flat_map(|sc| sc.lent.iter().copied())
+        .collect();
+    assert!(!lent.is_empty(), "nothing lent: {:?}", f.scopes);
+    let r = lent[0];
+    let own = (f.scopes.iter()).any(|sc| sc.vars.contains(&r) && !sc.lent.contains(&r));
+    assert!(own, "{:?}", f.scopes);
+    assert!(verify::watched(f, &t)[r as usize]);
+    // Through the lending scopes alone it is not, unless a `Release`
+    // names it (the caller's own, here).
+    let mut g = f.clone();
+    g.scopes.retain(|sc| sc.lent.contains(&r));
+    let named = (g.blocks.iter().flat_map(|b| &b.insts))
+        .any(|i| matches!(i, Inst::Release { src } if *src == r));
+    assert!(named);
+    assert!(verify::watched(&g, &t)[r as usize]);
+    for b in &mut g.blocks {
+        let keep: Vec<bool> = (b.insts.iter())
+            .map(|i| !matches!(i, Inst::Release { src } if *src == r))
+            .collect();
+        let mut k = keep.iter();
+        b.insts.retain(|_| *k.next().unwrap());
+        let mut k = keep.iter();
+        b.lines.retain(|_| *k.next().unwrap());
+    }
+    assert!(!verify::watched(&g, &t)[r as usize]);
+    // The same scopes with the register not lent: watched.
+    for sc in &mut g.scopes {
+        sc.lent.clear();
+    }
+    assert!(verify::watched(&g, &t)[r as usize]);
+}
+
+#[test]
+fn only_a_copy_whose_releases_all_went_is_lent() {
+    use crate::scope::{after_copies, released_with_copy};
+    let s = staged();
+    let mut f = s.f("main#lends").clone();
+    let (d, src, other) = (f.nregs, f.nregs + 1, f.nregs + 2);
+    f.nregs += 3;
+    let b = &mut f.blocks[0];
+    let at = b.insts.len();
+    b.insts.push(Inst::Move { dst: d, src });
+    b.insts.push(Inst::Release { src: d });
+    b.insts.push(Inst::Release { src: d });
+    b.insts.push(Inst::Move { dst: other, src });
+    b.lines.resize(b.insts.len(), 0);
+    // Both releases go with the copy: lent.
+    assert_eq!(
+        released_with_copy(&f, &[(0, at), (0, at + 1), (0, at + 2)]),
+        [d]
+    );
+    // One stays (it releases the source instead): not lent.
+    assert!(released_with_copy(&f, &[(0, at), (0, at + 1)]).is_empty());
+    // A copy with no release at all (a callee that never ends normally,
+    // #2117): not lent.
+    assert!(released_with_copy(&f, &[(0, at + 3)]).is_empty());
+    // Per scope: lent where the copy was the scope's variable; a scope
+    // that gets the source from a copy that is not keeps it its own.
+    let scope = |vars: &[Reg]| quarz_ir::Scope {
+        from: 0,
+        to: 1,
+        vars: vars.to_vec(),
+        lent: Vec::new(),
+    };
+    let out = after_copies(
+        &[scope(&[d]), scope(&[other])],
+        &[(d, src), (other, src)],
+        &[d],
+    );
+    assert_eq!((&out[0].vars, &out[0].lent), (&vec![d, src], &vec![src]));
+    assert_eq!((&out[1].vars, &out[1].lent), (&vec![other, src], &vec![]));
+    // One scope with both: the copy that is not lent keeps it watched,
+    // in either order.
+    for moves in [[(d, src), (other, src)], [(other, src), (d, src)]] {
+        let out = after_copies(&[scope(&[d, other])], &moves, &[d]);
+        assert!(out[0].lent.is_empty(), "{:?}", out[0]);
+    }
+    // A lent register's own source is lent too.
+    let mut lent = scope(&[d, src]);
+    lent.lent = vec![src];
+    let out = after_copies(&[lent], &[(src, other)], &[]);
+    assert_eq!(out[0].lent, [src, other]);
+}
+
+#[test]
+fn an_array_read_plain_is_watched_only_as_a_variable() {
+    let s = staged();
+    let t = s.tables();
+    let plain_arrays = |f: &Function| -> Vec<Reg> {
+        (f.blocks.iter().flat_map(|b| &b.insts))
+            .filter_map(|i| match i {
+                Inst::ArrayGetReg {
+                    arr, plain: true, ..
+                } => Some(*arr),
+                _ => None,
+            })
+            .collect()
+    };
+    // A parameter the checker releases unobservably, which is the loop's
+    // array after copy propagation: the loop's `Release` names it and
+    // the instructions alone have it observable, but its elements are
+    // read plain.
+    for name in ["main#strings", "main#mixed"] {
+        let f = s.f(name);
+        let arrays = plain_arrays(f);
+        assert_eq!(arrays.len(), 1, "{name}");
+        let a = arrays[0] as usize;
+        assert!(inline::observable_regs(f, &t, false, true)[a], "{name}");
+        let released = (f.blocks.iter().flat_map(|b| &b.insts))
+            .any(|i| matches!(i, Inst::Release { src } if *src as usize == a));
+        assert!(released, "{name}");
+        assert!(!verify::watched(f, &t)[a], "{name}");
+    }
+    // The clause is what keeps the rule silent where a `return` comes
+    // before the loop: with the array watched, that exit is reported.
+    let f = s.f("main#strings_early");
+    let a = plain_arrays(f)[0] as usize;
+    let mut watched = verify::watched(f, &t);
+    assert!(!watched[a]);
+    assert!(verify::released_of(f, &watched, &crate::regshare::held_on(f, &t)).is_empty());
+    watched[a] = true;
+    assert!(!verify::released_of(f, &watched, &crate::regshare::held_on(f, &t)).is_empty());
+    // A variable of a union type, narrowed before the loop: read plain
+    // too, and still watched as its scope's variable, at the early
+    // `return` as at the end.
+    let f = s.f("main#narrowed");
+    let arrays = plain_arrays(f);
+    assert_eq!(arrays.len(), 1);
+    assert!(verify::watched(f, &t)[arrays[0] as usize]);
+    let d = dropped(&s, f);
+    assert_eq!(d.len(), 2);
+    for x in &d {
+        assert_eq!(x.reg, arrays[0]);
+        assert_eq!(x.removed, [x.from as BlockId]);
+    }
+}

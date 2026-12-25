@@ -136,7 +136,15 @@ fn deleted_sites(decided: &[Decided]) -> HashSet<Site> {
 /// `delete` (`deleted_sites`) removed.
 fn rewrite(f: &mut Function, decided: &[Decided], delete: &HashSet<Site>) {
     let moves: Vec<(Reg, Reg)> = decided.iter().map(|c| (c.dst, c.src)).collect();
-    f.scopes = crate::scope::after_copies(&f.scopes, &moves);
+    // (For the verifier alone, `Scope::lent`: nothing where it is off.)
+    let gone = if crate::verify::enabled() {
+        let mut sites: Vec<Site> = delete.iter().copied().collect();
+        sites.sort_unstable();
+        crate::scope::released_with_copy(f, &sites)
+    } else {
+        Vec::new()
+    };
+    f.scopes = crate::scope::after_copies(&f.scopes, &moves, &gone);
     for c in decided {
         let (dst, src) = (c.dst, c.src);
         for &(bi, ii) in &c.reads {
