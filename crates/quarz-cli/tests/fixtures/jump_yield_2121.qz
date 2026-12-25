@@ -1,0 +1,996 @@
+# #2121: a `break` or `return` out of a block copied with its callee
+# releases what the callee holds at the `yield` it jumps from (docs/03
+# section 4: what a `break` or a `return` releases is finalized before
+# whatever catches that flow goes on). The inliner's rewrite of the
+# jump took one list of registers for every `yield` of the callee and
+# left out a temporary released between two of them (the array of a
+# loop lowered in place, released after the loop and before a second
+# `yield`): a jump from the `yield` in the loop then had no release of
+# the array on its path. The exits rule reported the copy (a debug
+# build stopped), and where the block jumped on every path `quarz run`
+# released the array before the block's body ran (the rows `always`,
+# which printed ` ~m1` before ` body1`).
+#
+# Each row runs a callee of `K` (copied) beside the same callee of
+# `Called`, which `Sub` overrides (always a call): the two print the
+# same. Each array holds two values; only the second prints at its
+# `deinitialize` (the order among the elements of one collection is not
+# specified, and the back ends differ in it), and both are counted: the
+# number in brackets is how many ran, read where the caller goes on
+# (`after`) and at the row's end. Expected lines, by the rule: the
+# array's values go after the body that jumps and before `after`, where
+# both have run; a row whose block never jumps releases them after the
+# loop, before the second `yield`'s body.
+#
+# Axes: the temporary (the array made in the callee: `made`; one given
+# as an argument made for the call: `given`; one held by a variable of
+# the callee: `var`; the loop's element read before the `yield`:
+# `elem`; a loop with an index: `index`; a statement's unused value
+# after the first `yield`: `unused`, and before it: `before`; the
+# callee reached through another that passes its block on: `nested`)
+# by where the block jumps (on every path: `always`; at the first
+# `yield` on one path: `first`; at the second: `second`; nowhere:
+# `never`) by the jump (`break`, `return`). Every callee of `K` is
+# copied but `nested`'s (a call: it gives `made` a block of its own).
+#
+# Cells skipped: a callee with a handler of its own around the loop; a
+# block's jump under the caller's `ensure` (return_always_2117,
+# break_argument_2102); another cog.
+DEAD = Atom[Int].new(0)
+class Res
+  @name: String
+  def initialize(@name: String); end
+  def name -> String = @name
+  def deinitialize -> Void
+    DEAD.set(DEAD.value + 1)
+    print " ~#{@name}" unless @name.end_with?("0")
+  end
+end
+class K
+  def mk(s: String) -> Array[Res]
+    [Res.new(s + "0"), Res.new(s + "1")]
+  end
+  def made(s: String, &blk: (Int) -> Int) -> Int
+    mk(s).each { |x| yield 1 }
+    yield 2
+  end
+  def given(a: Array[Res], &blk: (Int) -> Int) -> Int
+    a.each { |x| yield 1 }
+    yield 2
+  end
+  def var(s: String, &blk: (Int) -> Int) -> Int
+    a = mk(s)
+    a.each { |x| yield 1 }
+    yield 2
+  end
+  def elem(s: String, &blk: (Int) -> Int) -> Int
+    mk(s).each { |x| yield x.name.size - 1 }
+    yield 2
+  end
+  def index(s: String, &blk: (Int) -> Int) -> Int
+    mk(s).each_with_index { |x, j| yield 1 }
+    yield 2
+  end
+  def unused(s: String, &blk: (Int) -> Int) -> Int
+    yield 1
+    Res.new(s + "1")
+    yield 2
+  end
+  def before(s: String, &blk: (Int) -> Int) -> Int
+    Res.new(s + "1")
+    yield 1
+    yield 2
+  end
+  def nested(s: String, &blk: (Int) -> Int) -> Int
+    made(s) { |i| yield i }
+  end
+end
+class Called
+  def mk(s: String) -> Array[Res]
+    [Res.new(s + "0"), Res.new(s + "1")]
+  end
+  def made(s: String, &blk: (Int) -> Int) -> Int
+    mk(s).each { |x| yield 1 }
+    yield 2
+  end
+  def given(a: Array[Res], &blk: (Int) -> Int) -> Int
+    a.each { |x| yield 1 }
+    yield 2
+  end
+  def var(s: String, &blk: (Int) -> Int) -> Int
+    a = mk(s)
+    a.each { |x| yield 1 }
+    yield 2
+  end
+  def elem(s: String, &blk: (Int) -> Int) -> Int
+    mk(s).each { |x| yield x.name.size - 1 }
+    yield 2
+  end
+  def index(s: String, &blk: (Int) -> Int) -> Int
+    mk(s).each_with_index { |x, j| yield 1 }
+    yield 2
+  end
+  def unused(s: String, &blk: (Int) -> Int) -> Int
+    yield 1
+    Res.new(s + "1")
+    yield 2
+  end
+  def before(s: String, &blk: (Int) -> Int) -> Int
+    Res.new(s + "1")
+    yield 1
+    yield 2
+  end
+  def nested(s: String, &blk: (Int) -> Int) -> Int
+    made(s) { |i| yield i }
+  end
+end
+class Sub < Called
+  override def made(s: String, &blk: (Int) -> Int) -> Int
+    mk(s).each { |x| yield 1 }
+    yield 2
+  end
+  override def given(a: Array[Res], &blk: (Int) -> Int) -> Int
+    a.each { |x| yield 1 }
+    yield 2
+  end
+  override def var(s: String, &blk: (Int) -> Int) -> Int
+    a = mk(s)
+    a.each { |x| yield 1 }
+    yield 2
+  end
+  override def elem(s: String, &blk: (Int) -> Int) -> Int
+    mk(s).each { |x| yield x.name.size - 1 }
+    yield 2
+  end
+  override def index(s: String, &blk: (Int) -> Int) -> Int
+    mk(s).each_with_index { |x, j| yield 1 }
+    yield 2
+  end
+  override def unused(s: String, &blk: (Int) -> Int) -> Int
+    yield 1
+    Res.new(s + "1")
+    yield 2
+  end
+  override def before(s: String, &blk: (Int) -> Int) -> Int
+    Res.new(s + "1")
+    yield 1
+    yield 2
+  end
+  override def nested(s: String, &blk: (Int) -> Int) -> Int
+    made(s) { |i| yield i }
+  end
+end
+def made_always_break_copy(k: K) -> Void
+  v = k.made("m") { |i| print " body#{i}"; break 5 }
+  print " after#{v}[#{DEAD.value}]"
+end
+def made_always_return_copy_in(k: K) -> Int
+  k.made("m") { |i| print " body#{i}"; return 5 }
+end
+def made_always_return_copy(k: K) -> Void
+  v = made_always_return_copy_in(k)
+  print " after#{v}[#{DEAD.value}]"
+end
+def made_always_break_call(k: Called) -> Void
+  v = k.made("m") { |i| print " body#{i}"; break 5 }
+  print " after#{v}[#{DEAD.value}]"
+end
+def made_always_return_call_in(k: Called) -> Int
+  k.made("m") { |i| print " body#{i}"; return 5 }
+end
+def made_always_return_call(k: Called) -> Void
+  v = made_always_return_call_in(k)
+  print " after#{v}[#{DEAD.value}]"
+end
+def made_first_break_copy(k: K) -> Void
+  v = k.made("m") { |i| print " body#{i}"; break 5 if i == 1; i }
+  print " after#{v}[#{DEAD.value}]"
+end
+def made_first_return_copy_in(k: K) -> Int
+  k.made("m") { |i| print " body#{i}"; return 5 if i == 1; i }
+end
+def made_first_return_copy(k: K) -> Void
+  v = made_first_return_copy_in(k)
+  print " after#{v}[#{DEAD.value}]"
+end
+def made_first_break_call(k: Called) -> Void
+  v = k.made("m") { |i| print " body#{i}"; break 5 if i == 1; i }
+  print " after#{v}[#{DEAD.value}]"
+end
+def made_first_return_call_in(k: Called) -> Int
+  k.made("m") { |i| print " body#{i}"; return 5 if i == 1; i }
+end
+def made_first_return_call(k: Called) -> Void
+  v = made_first_return_call_in(k)
+  print " after#{v}[#{DEAD.value}]"
+end
+def made_second_break_copy(k: K) -> Void
+  v = k.made("m") { |i| print " body#{i}"; break 5 if i == 2; i }
+  print " after#{v}[#{DEAD.value}]"
+end
+def made_second_return_copy_in(k: K) -> Int
+  k.made("m") { |i| print " body#{i}"; return 5 if i == 2; i }
+end
+def made_second_return_copy(k: K) -> Void
+  v = made_second_return_copy_in(k)
+  print " after#{v}[#{DEAD.value}]"
+end
+def made_second_break_call(k: Called) -> Void
+  v = k.made("m") { |i| print " body#{i}"; break 5 if i == 2; i }
+  print " after#{v}[#{DEAD.value}]"
+end
+def made_second_return_call_in(k: Called) -> Int
+  k.made("m") { |i| print " body#{i}"; return 5 if i == 2; i }
+end
+def made_second_return_call(k: Called) -> Void
+  v = made_second_return_call_in(k)
+  print " after#{v}[#{DEAD.value}]"
+end
+def made_never_break_copy(k: K) -> Void
+  v = k.made("m") { |i| print " body#{i}"; break 5 if i == 9; i }
+  print " after#{v}[#{DEAD.value}]"
+end
+def made_never_return_copy_in(k: K) -> Int
+  k.made("m") { |i| print " body#{i}"; return 5 if i == 9; i }
+end
+def made_never_return_copy(k: K) -> Void
+  v = made_never_return_copy_in(k)
+  print " after#{v}[#{DEAD.value}]"
+end
+def made_never_break_call(k: Called) -> Void
+  v = k.made("m") { |i| print " body#{i}"; break 5 if i == 9; i }
+  print " after#{v}[#{DEAD.value}]"
+end
+def made_never_return_call_in(k: Called) -> Int
+  k.made("m") { |i| print " body#{i}"; return 5 if i == 9; i }
+end
+def made_never_return_call(k: Called) -> Void
+  v = made_never_return_call_in(k)
+  print " after#{v}[#{DEAD.value}]"
+end
+def given_always_break_copy(k: K) -> Void
+  v = k.given(k.mk("g")) { |i| print " body#{i}"; break 5 }
+  print " after#{v}[#{DEAD.value}]"
+end
+def given_always_return_copy_in(k: K) -> Int
+  k.given(k.mk("g")) { |i| print " body#{i}"; return 5 }
+end
+def given_always_return_copy(k: K) -> Void
+  v = given_always_return_copy_in(k)
+  print " after#{v}[#{DEAD.value}]"
+end
+def given_always_break_call(k: Called) -> Void
+  v = k.given(k.mk("g")) { |i| print " body#{i}"; break 5 }
+  print " after#{v}[#{DEAD.value}]"
+end
+def given_always_return_call_in(k: Called) -> Int
+  k.given(k.mk("g")) { |i| print " body#{i}"; return 5 }
+end
+def given_always_return_call(k: Called) -> Void
+  v = given_always_return_call_in(k)
+  print " after#{v}[#{DEAD.value}]"
+end
+def given_first_break_copy(k: K) -> Void
+  v = k.given(k.mk("g")) { |i| print " body#{i}"; break 5 if i == 1; i }
+  print " after#{v}[#{DEAD.value}]"
+end
+def given_first_return_copy_in(k: K) -> Int
+  k.given(k.mk("g")) { |i| print " body#{i}"; return 5 if i == 1; i }
+end
+def given_first_return_copy(k: K) -> Void
+  v = given_first_return_copy_in(k)
+  print " after#{v}[#{DEAD.value}]"
+end
+def given_first_break_call(k: Called) -> Void
+  v = k.given(k.mk("g")) { |i| print " body#{i}"; break 5 if i == 1; i }
+  print " after#{v}[#{DEAD.value}]"
+end
+def given_first_return_call_in(k: Called) -> Int
+  k.given(k.mk("g")) { |i| print " body#{i}"; return 5 if i == 1; i }
+end
+def given_first_return_call(k: Called) -> Void
+  v = given_first_return_call_in(k)
+  print " after#{v}[#{DEAD.value}]"
+end
+def given_second_break_copy(k: K) -> Void
+  v = k.given(k.mk("g")) { |i| print " body#{i}"; break 5 if i == 2; i }
+  print " after#{v}[#{DEAD.value}]"
+end
+def given_second_return_copy_in(k: K) -> Int
+  k.given(k.mk("g")) { |i| print " body#{i}"; return 5 if i == 2; i }
+end
+def given_second_return_copy(k: K) -> Void
+  v = given_second_return_copy_in(k)
+  print " after#{v}[#{DEAD.value}]"
+end
+def given_second_break_call(k: Called) -> Void
+  v = k.given(k.mk("g")) { |i| print " body#{i}"; break 5 if i == 2; i }
+  print " after#{v}[#{DEAD.value}]"
+end
+def given_second_return_call_in(k: Called) -> Int
+  k.given(k.mk("g")) { |i| print " body#{i}"; return 5 if i == 2; i }
+end
+def given_second_return_call(k: Called) -> Void
+  v = given_second_return_call_in(k)
+  print " after#{v}[#{DEAD.value}]"
+end
+def given_never_break_copy(k: K) -> Void
+  v = k.given(k.mk("g")) { |i| print " body#{i}"; break 5 if i == 9; i }
+  print " after#{v}[#{DEAD.value}]"
+end
+def given_never_return_copy_in(k: K) -> Int
+  k.given(k.mk("g")) { |i| print " body#{i}"; return 5 if i == 9; i }
+end
+def given_never_return_copy(k: K) -> Void
+  v = given_never_return_copy_in(k)
+  print " after#{v}[#{DEAD.value}]"
+end
+def given_never_break_call(k: Called) -> Void
+  v = k.given(k.mk("g")) { |i| print " body#{i}"; break 5 if i == 9; i }
+  print " after#{v}[#{DEAD.value}]"
+end
+def given_never_return_call_in(k: Called) -> Int
+  k.given(k.mk("g")) { |i| print " body#{i}"; return 5 if i == 9; i }
+end
+def given_never_return_call(k: Called) -> Void
+  v = given_never_return_call_in(k)
+  print " after#{v}[#{DEAD.value}]"
+end
+def var_always_break_copy(k: K) -> Void
+  v = k.var("v") { |i| print " body#{i}"; break 5 }
+  print " after#{v}[#{DEAD.value}]"
+end
+def var_always_return_copy_in(k: K) -> Int
+  k.var("v") { |i| print " body#{i}"; return 5 }
+end
+def var_always_return_copy(k: K) -> Void
+  v = var_always_return_copy_in(k)
+  print " after#{v}[#{DEAD.value}]"
+end
+def var_always_break_call(k: Called) -> Void
+  v = k.var("v") { |i| print " body#{i}"; break 5 }
+  print " after#{v}[#{DEAD.value}]"
+end
+def var_always_return_call_in(k: Called) -> Int
+  k.var("v") { |i| print " body#{i}"; return 5 }
+end
+def var_always_return_call(k: Called) -> Void
+  v = var_always_return_call_in(k)
+  print " after#{v}[#{DEAD.value}]"
+end
+def var_first_break_copy(k: K) -> Void
+  v = k.var("v") { |i| print " body#{i}"; break 5 if i == 1; i }
+  print " after#{v}[#{DEAD.value}]"
+end
+def var_first_return_copy_in(k: K) -> Int
+  k.var("v") { |i| print " body#{i}"; return 5 if i == 1; i }
+end
+def var_first_return_copy(k: K) -> Void
+  v = var_first_return_copy_in(k)
+  print " after#{v}[#{DEAD.value}]"
+end
+def var_first_break_call(k: Called) -> Void
+  v = k.var("v") { |i| print " body#{i}"; break 5 if i == 1; i }
+  print " after#{v}[#{DEAD.value}]"
+end
+def var_first_return_call_in(k: Called) -> Int
+  k.var("v") { |i| print " body#{i}"; return 5 if i == 1; i }
+end
+def var_first_return_call(k: Called) -> Void
+  v = var_first_return_call_in(k)
+  print " after#{v}[#{DEAD.value}]"
+end
+def var_second_break_copy(k: K) -> Void
+  v = k.var("v") { |i| print " body#{i}"; break 5 if i == 2; i }
+  print " after#{v}[#{DEAD.value}]"
+end
+def var_second_return_copy_in(k: K) -> Int
+  k.var("v") { |i| print " body#{i}"; return 5 if i == 2; i }
+end
+def var_second_return_copy(k: K) -> Void
+  v = var_second_return_copy_in(k)
+  print " after#{v}[#{DEAD.value}]"
+end
+def var_second_break_call(k: Called) -> Void
+  v = k.var("v") { |i| print " body#{i}"; break 5 if i == 2; i }
+  print " after#{v}[#{DEAD.value}]"
+end
+def var_second_return_call_in(k: Called) -> Int
+  k.var("v") { |i| print " body#{i}"; return 5 if i == 2; i }
+end
+def var_second_return_call(k: Called) -> Void
+  v = var_second_return_call_in(k)
+  print " after#{v}[#{DEAD.value}]"
+end
+def var_never_break_copy(k: K) -> Void
+  v = k.var("v") { |i| print " body#{i}"; break 5 if i == 9; i }
+  print " after#{v}[#{DEAD.value}]"
+end
+def var_never_return_copy_in(k: K) -> Int
+  k.var("v") { |i| print " body#{i}"; return 5 if i == 9; i }
+end
+def var_never_return_copy(k: K) -> Void
+  v = var_never_return_copy_in(k)
+  print " after#{v}[#{DEAD.value}]"
+end
+def var_never_break_call(k: Called) -> Void
+  v = k.var("v") { |i| print " body#{i}"; break 5 if i == 9; i }
+  print " after#{v}[#{DEAD.value}]"
+end
+def var_never_return_call_in(k: Called) -> Int
+  k.var("v") { |i| print " body#{i}"; return 5 if i == 9; i }
+end
+def var_never_return_call(k: Called) -> Void
+  v = var_never_return_call_in(k)
+  print " after#{v}[#{DEAD.value}]"
+end
+def elem_always_break_copy(k: K) -> Void
+  v = k.elem("e") { |i| print " body#{i}"; break 5 }
+  print " after#{v}[#{DEAD.value}]"
+end
+def elem_always_return_copy_in(k: K) -> Int
+  k.elem("e") { |i| print " body#{i}"; return 5 }
+end
+def elem_always_return_copy(k: K) -> Void
+  v = elem_always_return_copy_in(k)
+  print " after#{v}[#{DEAD.value}]"
+end
+def elem_always_break_call(k: Called) -> Void
+  v = k.elem("e") { |i| print " body#{i}"; break 5 }
+  print " after#{v}[#{DEAD.value}]"
+end
+def elem_always_return_call_in(k: Called) -> Int
+  k.elem("e") { |i| print " body#{i}"; return 5 }
+end
+def elem_always_return_call(k: Called) -> Void
+  v = elem_always_return_call_in(k)
+  print " after#{v}[#{DEAD.value}]"
+end
+def elem_first_break_copy(k: K) -> Void
+  v = k.elem("e") { |i| print " body#{i}"; break 5 if i == 1; i }
+  print " after#{v}[#{DEAD.value}]"
+end
+def elem_first_return_copy_in(k: K) -> Int
+  k.elem("e") { |i| print " body#{i}"; return 5 if i == 1; i }
+end
+def elem_first_return_copy(k: K) -> Void
+  v = elem_first_return_copy_in(k)
+  print " after#{v}[#{DEAD.value}]"
+end
+def elem_first_break_call(k: Called) -> Void
+  v = k.elem("e") { |i| print " body#{i}"; break 5 if i == 1; i }
+  print " after#{v}[#{DEAD.value}]"
+end
+def elem_first_return_call_in(k: Called) -> Int
+  k.elem("e") { |i| print " body#{i}"; return 5 if i == 1; i }
+end
+def elem_first_return_call(k: Called) -> Void
+  v = elem_first_return_call_in(k)
+  print " after#{v}[#{DEAD.value}]"
+end
+def elem_second_break_copy(k: K) -> Void
+  v = k.elem("e") { |i| print " body#{i}"; break 5 if i == 2; i }
+  print " after#{v}[#{DEAD.value}]"
+end
+def elem_second_return_copy_in(k: K) -> Int
+  k.elem("e") { |i| print " body#{i}"; return 5 if i == 2; i }
+end
+def elem_second_return_copy(k: K) -> Void
+  v = elem_second_return_copy_in(k)
+  print " after#{v}[#{DEAD.value}]"
+end
+def elem_second_break_call(k: Called) -> Void
+  v = k.elem("e") { |i| print " body#{i}"; break 5 if i == 2; i }
+  print " after#{v}[#{DEAD.value}]"
+end
+def elem_second_return_call_in(k: Called) -> Int
+  k.elem("e") { |i| print " body#{i}"; return 5 if i == 2; i }
+end
+def elem_second_return_call(k: Called) -> Void
+  v = elem_second_return_call_in(k)
+  print " after#{v}[#{DEAD.value}]"
+end
+def elem_never_break_copy(k: K) -> Void
+  v = k.elem("e") { |i| print " body#{i}"; break 5 if i == 9; i }
+  print " after#{v}[#{DEAD.value}]"
+end
+def elem_never_return_copy_in(k: K) -> Int
+  k.elem("e") { |i| print " body#{i}"; return 5 if i == 9; i }
+end
+def elem_never_return_copy(k: K) -> Void
+  v = elem_never_return_copy_in(k)
+  print " after#{v}[#{DEAD.value}]"
+end
+def elem_never_break_call(k: Called) -> Void
+  v = k.elem("e") { |i| print " body#{i}"; break 5 if i == 9; i }
+  print " after#{v}[#{DEAD.value}]"
+end
+def elem_never_return_call_in(k: Called) -> Int
+  k.elem("e") { |i| print " body#{i}"; return 5 if i == 9; i }
+end
+def elem_never_return_call(k: Called) -> Void
+  v = elem_never_return_call_in(k)
+  print " after#{v}[#{DEAD.value}]"
+end
+def index_always_break_copy(k: K) -> Void
+  v = k.index("i") { |i| print " body#{i}"; break 5 }
+  print " after#{v}[#{DEAD.value}]"
+end
+def index_always_return_copy_in(k: K) -> Int
+  k.index("i") { |i| print " body#{i}"; return 5 }
+end
+def index_always_return_copy(k: K) -> Void
+  v = index_always_return_copy_in(k)
+  print " after#{v}[#{DEAD.value}]"
+end
+def index_always_break_call(k: Called) -> Void
+  v = k.index("i") { |i| print " body#{i}"; break 5 }
+  print " after#{v}[#{DEAD.value}]"
+end
+def index_always_return_call_in(k: Called) -> Int
+  k.index("i") { |i| print " body#{i}"; return 5 }
+end
+def index_always_return_call(k: Called) -> Void
+  v = index_always_return_call_in(k)
+  print " after#{v}[#{DEAD.value}]"
+end
+def index_first_break_copy(k: K) -> Void
+  v = k.index("i") { |i| print " body#{i}"; break 5 if i == 1; i }
+  print " after#{v}[#{DEAD.value}]"
+end
+def index_first_return_copy_in(k: K) -> Int
+  k.index("i") { |i| print " body#{i}"; return 5 if i == 1; i }
+end
+def index_first_return_copy(k: K) -> Void
+  v = index_first_return_copy_in(k)
+  print " after#{v}[#{DEAD.value}]"
+end
+def index_first_break_call(k: Called) -> Void
+  v = k.index("i") { |i| print " body#{i}"; break 5 if i == 1; i }
+  print " after#{v}[#{DEAD.value}]"
+end
+def index_first_return_call_in(k: Called) -> Int
+  k.index("i") { |i| print " body#{i}"; return 5 if i == 1; i }
+end
+def index_first_return_call(k: Called) -> Void
+  v = index_first_return_call_in(k)
+  print " after#{v}[#{DEAD.value}]"
+end
+def index_second_break_copy(k: K) -> Void
+  v = k.index("i") { |i| print " body#{i}"; break 5 if i == 2; i }
+  print " after#{v}[#{DEAD.value}]"
+end
+def index_second_return_copy_in(k: K) -> Int
+  k.index("i") { |i| print " body#{i}"; return 5 if i == 2; i }
+end
+def index_second_return_copy(k: K) -> Void
+  v = index_second_return_copy_in(k)
+  print " after#{v}[#{DEAD.value}]"
+end
+def index_second_break_call(k: Called) -> Void
+  v = k.index("i") { |i| print " body#{i}"; break 5 if i == 2; i }
+  print " after#{v}[#{DEAD.value}]"
+end
+def index_second_return_call_in(k: Called) -> Int
+  k.index("i") { |i| print " body#{i}"; return 5 if i == 2; i }
+end
+def index_second_return_call(k: Called) -> Void
+  v = index_second_return_call_in(k)
+  print " after#{v}[#{DEAD.value}]"
+end
+def index_never_break_copy(k: K) -> Void
+  v = k.index("i") { |i| print " body#{i}"; break 5 if i == 9; i }
+  print " after#{v}[#{DEAD.value}]"
+end
+def index_never_return_copy_in(k: K) -> Int
+  k.index("i") { |i| print " body#{i}"; return 5 if i == 9; i }
+end
+def index_never_return_copy(k: K) -> Void
+  v = index_never_return_copy_in(k)
+  print " after#{v}[#{DEAD.value}]"
+end
+def index_never_break_call(k: Called) -> Void
+  v = k.index("i") { |i| print " body#{i}"; break 5 if i == 9; i }
+  print " after#{v}[#{DEAD.value}]"
+end
+def index_never_return_call_in(k: Called) -> Int
+  k.index("i") { |i| print " body#{i}"; return 5 if i == 9; i }
+end
+def index_never_return_call(k: Called) -> Void
+  v = index_never_return_call_in(k)
+  print " after#{v}[#{DEAD.value}]"
+end
+def unused_always_break_copy(k: K) -> Void
+  v = k.unused("u") { |i| print " body#{i}"; break 5 }
+  print " after#{v}[#{DEAD.value}]"
+end
+def unused_always_return_copy_in(k: K) -> Int
+  k.unused("u") { |i| print " body#{i}"; return 5 }
+end
+def unused_always_return_copy(k: K) -> Void
+  v = unused_always_return_copy_in(k)
+  print " after#{v}[#{DEAD.value}]"
+end
+def unused_always_break_call(k: Called) -> Void
+  v = k.unused("u") { |i| print " body#{i}"; break 5 }
+  print " after#{v}[#{DEAD.value}]"
+end
+def unused_always_return_call_in(k: Called) -> Int
+  k.unused("u") { |i| print " body#{i}"; return 5 }
+end
+def unused_always_return_call(k: Called) -> Void
+  v = unused_always_return_call_in(k)
+  print " after#{v}[#{DEAD.value}]"
+end
+def unused_first_break_copy(k: K) -> Void
+  v = k.unused("u") { |i| print " body#{i}"; break 5 if i == 1; i }
+  print " after#{v}[#{DEAD.value}]"
+end
+def unused_first_return_copy_in(k: K) -> Int
+  k.unused("u") { |i| print " body#{i}"; return 5 if i == 1; i }
+end
+def unused_first_return_copy(k: K) -> Void
+  v = unused_first_return_copy_in(k)
+  print " after#{v}[#{DEAD.value}]"
+end
+def unused_first_break_call(k: Called) -> Void
+  v = k.unused("u") { |i| print " body#{i}"; break 5 if i == 1; i }
+  print " after#{v}[#{DEAD.value}]"
+end
+def unused_first_return_call_in(k: Called) -> Int
+  k.unused("u") { |i| print " body#{i}"; return 5 if i == 1; i }
+end
+def unused_first_return_call(k: Called) -> Void
+  v = unused_first_return_call_in(k)
+  print " after#{v}[#{DEAD.value}]"
+end
+def unused_second_break_copy(k: K) -> Void
+  v = k.unused("u") { |i| print " body#{i}"; break 5 if i == 2; i }
+  print " after#{v}[#{DEAD.value}]"
+end
+def unused_second_return_copy_in(k: K) -> Int
+  k.unused("u") { |i| print " body#{i}"; return 5 if i == 2; i }
+end
+def unused_second_return_copy(k: K) -> Void
+  v = unused_second_return_copy_in(k)
+  print " after#{v}[#{DEAD.value}]"
+end
+def unused_second_break_call(k: Called) -> Void
+  v = k.unused("u") { |i| print " body#{i}"; break 5 if i == 2; i }
+  print " after#{v}[#{DEAD.value}]"
+end
+def unused_second_return_call_in(k: Called) -> Int
+  k.unused("u") { |i| print " body#{i}"; return 5 if i == 2; i }
+end
+def unused_second_return_call(k: Called) -> Void
+  v = unused_second_return_call_in(k)
+  print " after#{v}[#{DEAD.value}]"
+end
+def unused_never_break_copy(k: K) -> Void
+  v = k.unused("u") { |i| print " body#{i}"; break 5 if i == 9; i }
+  print " after#{v}[#{DEAD.value}]"
+end
+def unused_never_return_copy_in(k: K) -> Int
+  k.unused("u") { |i| print " body#{i}"; return 5 if i == 9; i }
+end
+def unused_never_return_copy(k: K) -> Void
+  v = unused_never_return_copy_in(k)
+  print " after#{v}[#{DEAD.value}]"
+end
+def unused_never_break_call(k: Called) -> Void
+  v = k.unused("u") { |i| print " body#{i}"; break 5 if i == 9; i }
+  print " after#{v}[#{DEAD.value}]"
+end
+def unused_never_return_call_in(k: Called) -> Int
+  k.unused("u") { |i| print " body#{i}"; return 5 if i == 9; i }
+end
+def unused_never_return_call(k: Called) -> Void
+  v = unused_never_return_call_in(k)
+  print " after#{v}[#{DEAD.value}]"
+end
+def before_always_break_copy(k: K) -> Void
+  v = k.before("b") { |i| print " body#{i}"; break 5 }
+  print " after#{v}[#{DEAD.value}]"
+end
+def before_always_return_copy_in(k: K) -> Int
+  k.before("b") { |i| print " body#{i}"; return 5 }
+end
+def before_always_return_copy(k: K) -> Void
+  v = before_always_return_copy_in(k)
+  print " after#{v}[#{DEAD.value}]"
+end
+def before_always_break_call(k: Called) -> Void
+  v = k.before("b") { |i| print " body#{i}"; break 5 }
+  print " after#{v}[#{DEAD.value}]"
+end
+def before_always_return_call_in(k: Called) -> Int
+  k.before("b") { |i| print " body#{i}"; return 5 }
+end
+def before_always_return_call(k: Called) -> Void
+  v = before_always_return_call_in(k)
+  print " after#{v}[#{DEAD.value}]"
+end
+def before_first_break_copy(k: K) -> Void
+  v = k.before("b") { |i| print " body#{i}"; break 5 if i == 1; i }
+  print " after#{v}[#{DEAD.value}]"
+end
+def before_first_return_copy_in(k: K) -> Int
+  k.before("b") { |i| print " body#{i}"; return 5 if i == 1; i }
+end
+def before_first_return_copy(k: K) -> Void
+  v = before_first_return_copy_in(k)
+  print " after#{v}[#{DEAD.value}]"
+end
+def before_first_break_call(k: Called) -> Void
+  v = k.before("b") { |i| print " body#{i}"; break 5 if i == 1; i }
+  print " after#{v}[#{DEAD.value}]"
+end
+def before_first_return_call_in(k: Called) -> Int
+  k.before("b") { |i| print " body#{i}"; return 5 if i == 1; i }
+end
+def before_first_return_call(k: Called) -> Void
+  v = before_first_return_call_in(k)
+  print " after#{v}[#{DEAD.value}]"
+end
+def before_second_break_copy(k: K) -> Void
+  v = k.before("b") { |i| print " body#{i}"; break 5 if i == 2; i }
+  print " after#{v}[#{DEAD.value}]"
+end
+def before_second_return_copy_in(k: K) -> Int
+  k.before("b") { |i| print " body#{i}"; return 5 if i == 2; i }
+end
+def before_second_return_copy(k: K) -> Void
+  v = before_second_return_copy_in(k)
+  print " after#{v}[#{DEAD.value}]"
+end
+def before_second_break_call(k: Called) -> Void
+  v = k.before("b") { |i| print " body#{i}"; break 5 if i == 2; i }
+  print " after#{v}[#{DEAD.value}]"
+end
+def before_second_return_call_in(k: Called) -> Int
+  k.before("b") { |i| print " body#{i}"; return 5 if i == 2; i }
+end
+def before_second_return_call(k: Called) -> Void
+  v = before_second_return_call_in(k)
+  print " after#{v}[#{DEAD.value}]"
+end
+def before_never_break_copy(k: K) -> Void
+  v = k.before("b") { |i| print " body#{i}"; break 5 if i == 9; i }
+  print " after#{v}[#{DEAD.value}]"
+end
+def before_never_return_copy_in(k: K) -> Int
+  k.before("b") { |i| print " body#{i}"; return 5 if i == 9; i }
+end
+def before_never_return_copy(k: K) -> Void
+  v = before_never_return_copy_in(k)
+  print " after#{v}[#{DEAD.value}]"
+end
+def before_never_break_call(k: Called) -> Void
+  v = k.before("b") { |i| print " body#{i}"; break 5 if i == 9; i }
+  print " after#{v}[#{DEAD.value}]"
+end
+def before_never_return_call_in(k: Called) -> Int
+  k.before("b") { |i| print " body#{i}"; return 5 if i == 9; i }
+end
+def before_never_return_call(k: Called) -> Void
+  v = before_never_return_call_in(k)
+  print " after#{v}[#{DEAD.value}]"
+end
+def nested_always_break_copy(k: K) -> Void
+  v = k.nested("n") { |i| print " body#{i}"; break 5 }
+  print " after#{v}[#{DEAD.value}]"
+end
+def nested_always_return_copy_in(k: K) -> Int
+  k.nested("n") { |i| print " body#{i}"; return 5 }
+end
+def nested_always_return_copy(k: K) -> Void
+  v = nested_always_return_copy_in(k)
+  print " after#{v}[#{DEAD.value}]"
+end
+def nested_always_break_call(k: Called) -> Void
+  v = k.nested("n") { |i| print " body#{i}"; break 5 }
+  print " after#{v}[#{DEAD.value}]"
+end
+def nested_always_return_call_in(k: Called) -> Int
+  k.nested("n") { |i| print " body#{i}"; return 5 }
+end
+def nested_always_return_call(k: Called) -> Void
+  v = nested_always_return_call_in(k)
+  print " after#{v}[#{DEAD.value}]"
+end
+def nested_first_break_copy(k: K) -> Void
+  v = k.nested("n") { |i| print " body#{i}"; break 5 if i == 1; i }
+  print " after#{v}[#{DEAD.value}]"
+end
+def nested_first_return_copy_in(k: K) -> Int
+  k.nested("n") { |i| print " body#{i}"; return 5 if i == 1; i }
+end
+def nested_first_return_copy(k: K) -> Void
+  v = nested_first_return_copy_in(k)
+  print " after#{v}[#{DEAD.value}]"
+end
+def nested_first_break_call(k: Called) -> Void
+  v = k.nested("n") { |i| print " body#{i}"; break 5 if i == 1; i }
+  print " after#{v}[#{DEAD.value}]"
+end
+def nested_first_return_call_in(k: Called) -> Int
+  k.nested("n") { |i| print " body#{i}"; return 5 if i == 1; i }
+end
+def nested_first_return_call(k: Called) -> Void
+  v = nested_first_return_call_in(k)
+  print " after#{v}[#{DEAD.value}]"
+end
+def nested_second_break_copy(k: K) -> Void
+  v = k.nested("n") { |i| print " body#{i}"; break 5 if i == 2; i }
+  print " after#{v}[#{DEAD.value}]"
+end
+def nested_second_return_copy_in(k: K) -> Int
+  k.nested("n") { |i| print " body#{i}"; return 5 if i == 2; i }
+end
+def nested_second_return_copy(k: K) -> Void
+  v = nested_second_return_copy_in(k)
+  print " after#{v}[#{DEAD.value}]"
+end
+def nested_second_break_call(k: Called) -> Void
+  v = k.nested("n") { |i| print " body#{i}"; break 5 if i == 2; i }
+  print " after#{v}[#{DEAD.value}]"
+end
+def nested_second_return_call_in(k: Called) -> Int
+  k.nested("n") { |i| print " body#{i}"; return 5 if i == 2; i }
+end
+def nested_second_return_call(k: Called) -> Void
+  v = nested_second_return_call_in(k)
+  print " after#{v}[#{DEAD.value}]"
+end
+def nested_never_break_copy(k: K) -> Void
+  v = k.nested("n") { |i| print " body#{i}"; break 5 if i == 9; i }
+  print " after#{v}[#{DEAD.value}]"
+end
+def nested_never_return_copy_in(k: K) -> Int
+  k.nested("n") { |i| print " body#{i}"; return 5 if i == 9; i }
+end
+def nested_never_return_copy(k: K) -> Void
+  v = nested_never_return_copy_in(k)
+  print " after#{v}[#{DEAD.value}]"
+end
+def nested_never_break_call(k: Called) -> Void
+  v = k.nested("n") { |i| print " body#{i}"; break 5 if i == 9; i }
+  print " after#{v}[#{DEAD.value}]"
+end
+def nested_never_return_call_in(k: Called) -> Int
+  k.nested("n") { |i| print " body#{i}"; return 5 if i == 9; i }
+end
+def nested_never_return_call(k: Called) -> Void
+  v = nested_never_return_call_in(k)
+  print " after#{v}[#{DEAD.value}]"
+end
+k = K.new
+c: Called = Sub.new
+DEAD.set(0); print "made, always, break, copied:"; made_always_break_copy(k); puts " ;[#{DEAD.value}]"
+DEAD.set(0); print "made, always, break, called:"; made_always_break_call(c); puts " ;[#{DEAD.value}]"
+DEAD.set(0); print "made, always, return, copied:"; made_always_return_copy(k); puts " ;[#{DEAD.value}]"
+DEAD.set(0); print "made, always, return, called:"; made_always_return_call(c); puts " ;[#{DEAD.value}]"
+DEAD.set(0); print "made, first, break, copied:"; made_first_break_copy(k); puts " ;[#{DEAD.value}]"
+DEAD.set(0); print "made, first, break, called:"; made_first_break_call(c); puts " ;[#{DEAD.value}]"
+DEAD.set(0); print "made, first, return, copied:"; made_first_return_copy(k); puts " ;[#{DEAD.value}]"
+DEAD.set(0); print "made, first, return, called:"; made_first_return_call(c); puts " ;[#{DEAD.value}]"
+DEAD.set(0); print "made, second, break, copied:"; made_second_break_copy(k); puts " ;[#{DEAD.value}]"
+DEAD.set(0); print "made, second, break, called:"; made_second_break_call(c); puts " ;[#{DEAD.value}]"
+DEAD.set(0); print "made, second, return, copied:"; made_second_return_copy(k); puts " ;[#{DEAD.value}]"
+DEAD.set(0); print "made, second, return, called:"; made_second_return_call(c); puts " ;[#{DEAD.value}]"
+DEAD.set(0); print "made, never, break, copied:"; made_never_break_copy(k); puts " ;[#{DEAD.value}]"
+DEAD.set(0); print "made, never, break, called:"; made_never_break_call(c); puts " ;[#{DEAD.value}]"
+DEAD.set(0); print "made, never, return, copied:"; made_never_return_copy(k); puts " ;[#{DEAD.value}]"
+DEAD.set(0); print "made, never, return, called:"; made_never_return_call(c); puts " ;[#{DEAD.value}]"
+DEAD.set(0); print "given, always, break, copied:"; given_always_break_copy(k); puts " ;[#{DEAD.value}]"
+DEAD.set(0); print "given, always, break, called:"; given_always_break_call(c); puts " ;[#{DEAD.value}]"
+DEAD.set(0); print "given, always, return, copied:"; given_always_return_copy(k); puts " ;[#{DEAD.value}]"
+DEAD.set(0); print "given, always, return, called:"; given_always_return_call(c); puts " ;[#{DEAD.value}]"
+DEAD.set(0); print "given, first, break, copied:"; given_first_break_copy(k); puts " ;[#{DEAD.value}]"
+DEAD.set(0); print "given, first, break, called:"; given_first_break_call(c); puts " ;[#{DEAD.value}]"
+DEAD.set(0); print "given, first, return, copied:"; given_first_return_copy(k); puts " ;[#{DEAD.value}]"
+DEAD.set(0); print "given, first, return, called:"; given_first_return_call(c); puts " ;[#{DEAD.value}]"
+DEAD.set(0); print "given, second, break, copied:"; given_second_break_copy(k); puts " ;[#{DEAD.value}]"
+DEAD.set(0); print "given, second, break, called:"; given_second_break_call(c); puts " ;[#{DEAD.value}]"
+DEAD.set(0); print "given, second, return, copied:"; given_second_return_copy(k); puts " ;[#{DEAD.value}]"
+DEAD.set(0); print "given, second, return, called:"; given_second_return_call(c); puts " ;[#{DEAD.value}]"
+DEAD.set(0); print "given, never, break, copied:"; given_never_break_copy(k); puts " ;[#{DEAD.value}]"
+DEAD.set(0); print "given, never, break, called:"; given_never_break_call(c); puts " ;[#{DEAD.value}]"
+DEAD.set(0); print "given, never, return, copied:"; given_never_return_copy(k); puts " ;[#{DEAD.value}]"
+DEAD.set(0); print "given, never, return, called:"; given_never_return_call(c); puts " ;[#{DEAD.value}]"
+DEAD.set(0); print "var, always, break, copied:"; var_always_break_copy(k); puts " ;[#{DEAD.value}]"
+DEAD.set(0); print "var, always, break, called:"; var_always_break_call(c); puts " ;[#{DEAD.value}]"
+DEAD.set(0); print "var, always, return, copied:"; var_always_return_copy(k); puts " ;[#{DEAD.value}]"
+DEAD.set(0); print "var, always, return, called:"; var_always_return_call(c); puts " ;[#{DEAD.value}]"
+DEAD.set(0); print "var, first, break, copied:"; var_first_break_copy(k); puts " ;[#{DEAD.value}]"
+DEAD.set(0); print "var, first, break, called:"; var_first_break_call(c); puts " ;[#{DEAD.value}]"
+DEAD.set(0); print "var, first, return, copied:"; var_first_return_copy(k); puts " ;[#{DEAD.value}]"
+DEAD.set(0); print "var, first, return, called:"; var_first_return_call(c); puts " ;[#{DEAD.value}]"
+DEAD.set(0); print "var, second, break, copied:"; var_second_break_copy(k); puts " ;[#{DEAD.value}]"
+DEAD.set(0); print "var, second, break, called:"; var_second_break_call(c); puts " ;[#{DEAD.value}]"
+DEAD.set(0); print "var, second, return, copied:"; var_second_return_copy(k); puts " ;[#{DEAD.value}]"
+DEAD.set(0); print "var, second, return, called:"; var_second_return_call(c); puts " ;[#{DEAD.value}]"
+DEAD.set(0); print "var, never, break, copied:"; var_never_break_copy(k); puts " ;[#{DEAD.value}]"
+DEAD.set(0); print "var, never, break, called:"; var_never_break_call(c); puts " ;[#{DEAD.value}]"
+DEAD.set(0); print "var, never, return, copied:"; var_never_return_copy(k); puts " ;[#{DEAD.value}]"
+DEAD.set(0); print "var, never, return, called:"; var_never_return_call(c); puts " ;[#{DEAD.value}]"
+DEAD.set(0); print "elem, always, break, copied:"; elem_always_break_copy(k); puts " ;[#{DEAD.value}]"
+DEAD.set(0); print "elem, always, break, called:"; elem_always_break_call(c); puts " ;[#{DEAD.value}]"
+DEAD.set(0); print "elem, always, return, copied:"; elem_always_return_copy(k); puts " ;[#{DEAD.value}]"
+DEAD.set(0); print "elem, always, return, called:"; elem_always_return_call(c); puts " ;[#{DEAD.value}]"
+DEAD.set(0); print "elem, first, break, copied:"; elem_first_break_copy(k); puts " ;[#{DEAD.value}]"
+DEAD.set(0); print "elem, first, break, called:"; elem_first_break_call(c); puts " ;[#{DEAD.value}]"
+DEAD.set(0); print "elem, first, return, copied:"; elem_first_return_copy(k); puts " ;[#{DEAD.value}]"
+DEAD.set(0); print "elem, first, return, called:"; elem_first_return_call(c); puts " ;[#{DEAD.value}]"
+DEAD.set(0); print "elem, second, break, copied:"; elem_second_break_copy(k); puts " ;[#{DEAD.value}]"
+DEAD.set(0); print "elem, second, break, called:"; elem_second_break_call(c); puts " ;[#{DEAD.value}]"
+DEAD.set(0); print "elem, second, return, copied:"; elem_second_return_copy(k); puts " ;[#{DEAD.value}]"
+DEAD.set(0); print "elem, second, return, called:"; elem_second_return_call(c); puts " ;[#{DEAD.value}]"
+DEAD.set(0); print "elem, never, break, copied:"; elem_never_break_copy(k); puts " ;[#{DEAD.value}]"
+DEAD.set(0); print "elem, never, break, called:"; elem_never_break_call(c); puts " ;[#{DEAD.value}]"
+DEAD.set(0); print "elem, never, return, copied:"; elem_never_return_copy(k); puts " ;[#{DEAD.value}]"
+DEAD.set(0); print "elem, never, return, called:"; elem_never_return_call(c); puts " ;[#{DEAD.value}]"
+DEAD.set(0); print "index, always, break, copied:"; index_always_break_copy(k); puts " ;[#{DEAD.value}]"
+DEAD.set(0); print "index, always, break, called:"; index_always_break_call(c); puts " ;[#{DEAD.value}]"
+DEAD.set(0); print "index, always, return, copied:"; index_always_return_copy(k); puts " ;[#{DEAD.value}]"
+DEAD.set(0); print "index, always, return, called:"; index_always_return_call(c); puts " ;[#{DEAD.value}]"
+DEAD.set(0); print "index, first, break, copied:"; index_first_break_copy(k); puts " ;[#{DEAD.value}]"
+DEAD.set(0); print "index, first, break, called:"; index_first_break_call(c); puts " ;[#{DEAD.value}]"
+DEAD.set(0); print "index, first, return, copied:"; index_first_return_copy(k); puts " ;[#{DEAD.value}]"
+DEAD.set(0); print "index, first, return, called:"; index_first_return_call(c); puts " ;[#{DEAD.value}]"
+DEAD.set(0); print "index, second, break, copied:"; index_second_break_copy(k); puts " ;[#{DEAD.value}]"
+DEAD.set(0); print "index, second, break, called:"; index_second_break_call(c); puts " ;[#{DEAD.value}]"
+DEAD.set(0); print "index, second, return, copied:"; index_second_return_copy(k); puts " ;[#{DEAD.value}]"
+DEAD.set(0); print "index, second, return, called:"; index_second_return_call(c); puts " ;[#{DEAD.value}]"
+DEAD.set(0); print "index, never, break, copied:"; index_never_break_copy(k); puts " ;[#{DEAD.value}]"
+DEAD.set(0); print "index, never, break, called:"; index_never_break_call(c); puts " ;[#{DEAD.value}]"
+DEAD.set(0); print "index, never, return, copied:"; index_never_return_copy(k); puts " ;[#{DEAD.value}]"
+DEAD.set(0); print "index, never, return, called:"; index_never_return_call(c); puts " ;[#{DEAD.value}]"
+DEAD.set(0); print "unused, always, break, copied:"; unused_always_break_copy(k); puts " ;[#{DEAD.value}]"
+DEAD.set(0); print "unused, always, break, called:"; unused_always_break_call(c); puts " ;[#{DEAD.value}]"
+DEAD.set(0); print "unused, always, return, copied:"; unused_always_return_copy(k); puts " ;[#{DEAD.value}]"
+DEAD.set(0); print "unused, always, return, called:"; unused_always_return_call(c); puts " ;[#{DEAD.value}]"
+DEAD.set(0); print "unused, first, break, copied:"; unused_first_break_copy(k); puts " ;[#{DEAD.value}]"
+DEAD.set(0); print "unused, first, break, called:"; unused_first_break_call(c); puts " ;[#{DEAD.value}]"
+DEAD.set(0); print "unused, first, return, copied:"; unused_first_return_copy(k); puts " ;[#{DEAD.value}]"
+DEAD.set(0); print "unused, first, return, called:"; unused_first_return_call(c); puts " ;[#{DEAD.value}]"
+DEAD.set(0); print "unused, second, break, copied:"; unused_second_break_copy(k); puts " ;[#{DEAD.value}]"
+DEAD.set(0); print "unused, second, break, called:"; unused_second_break_call(c); puts " ;[#{DEAD.value}]"
+DEAD.set(0); print "unused, second, return, copied:"; unused_second_return_copy(k); puts " ;[#{DEAD.value}]"
+DEAD.set(0); print "unused, second, return, called:"; unused_second_return_call(c); puts " ;[#{DEAD.value}]"
+DEAD.set(0); print "unused, never, break, copied:"; unused_never_break_copy(k); puts " ;[#{DEAD.value}]"
+DEAD.set(0); print "unused, never, break, called:"; unused_never_break_call(c); puts " ;[#{DEAD.value}]"
+DEAD.set(0); print "unused, never, return, copied:"; unused_never_return_copy(k); puts " ;[#{DEAD.value}]"
+DEAD.set(0); print "unused, never, return, called:"; unused_never_return_call(c); puts " ;[#{DEAD.value}]"
+DEAD.set(0); print "before, always, break, copied:"; before_always_break_copy(k); puts " ;[#{DEAD.value}]"
+DEAD.set(0); print "before, always, break, called:"; before_always_break_call(c); puts " ;[#{DEAD.value}]"
+DEAD.set(0); print "before, always, return, copied:"; before_always_return_copy(k); puts " ;[#{DEAD.value}]"
+DEAD.set(0); print "before, always, return, called:"; before_always_return_call(c); puts " ;[#{DEAD.value}]"
+DEAD.set(0); print "before, first, break, copied:"; before_first_break_copy(k); puts " ;[#{DEAD.value}]"
+DEAD.set(0); print "before, first, break, called:"; before_first_break_call(c); puts " ;[#{DEAD.value}]"
+DEAD.set(0); print "before, first, return, copied:"; before_first_return_copy(k); puts " ;[#{DEAD.value}]"
+DEAD.set(0); print "before, first, return, called:"; before_first_return_call(c); puts " ;[#{DEAD.value}]"
+DEAD.set(0); print "before, second, break, copied:"; before_second_break_copy(k); puts " ;[#{DEAD.value}]"
+DEAD.set(0); print "before, second, break, called:"; before_second_break_call(c); puts " ;[#{DEAD.value}]"
+DEAD.set(0); print "before, second, return, copied:"; before_second_return_copy(k); puts " ;[#{DEAD.value}]"
+DEAD.set(0); print "before, second, return, called:"; before_second_return_call(c); puts " ;[#{DEAD.value}]"
+DEAD.set(0); print "before, never, break, copied:"; before_never_break_copy(k); puts " ;[#{DEAD.value}]"
+DEAD.set(0); print "before, never, break, called:"; before_never_break_call(c); puts " ;[#{DEAD.value}]"
+DEAD.set(0); print "before, never, return, copied:"; before_never_return_copy(k); puts " ;[#{DEAD.value}]"
+DEAD.set(0); print "before, never, return, called:"; before_never_return_call(c); puts " ;[#{DEAD.value}]"
+DEAD.set(0); print "nested, always, break, copied:"; nested_always_break_copy(k); puts " ;[#{DEAD.value}]"
+DEAD.set(0); print "nested, always, break, called:"; nested_always_break_call(c); puts " ;[#{DEAD.value}]"
+DEAD.set(0); print "nested, always, return, copied:"; nested_always_return_copy(k); puts " ;[#{DEAD.value}]"
+DEAD.set(0); print "nested, always, return, called:"; nested_always_return_call(c); puts " ;[#{DEAD.value}]"
+DEAD.set(0); print "nested, first, break, copied:"; nested_first_break_copy(k); puts " ;[#{DEAD.value}]"
+DEAD.set(0); print "nested, first, break, called:"; nested_first_break_call(c); puts " ;[#{DEAD.value}]"
+DEAD.set(0); print "nested, first, return, copied:"; nested_first_return_copy(k); puts " ;[#{DEAD.value}]"
+DEAD.set(0); print "nested, first, return, called:"; nested_first_return_call(c); puts " ;[#{DEAD.value}]"
+DEAD.set(0); print "nested, second, break, copied:"; nested_second_break_copy(k); puts " ;[#{DEAD.value}]"
+DEAD.set(0); print "nested, second, break, called:"; nested_second_break_call(c); puts " ;[#{DEAD.value}]"
+DEAD.set(0); print "nested, second, return, copied:"; nested_second_return_copy(k); puts " ;[#{DEAD.value}]"
+DEAD.set(0); print "nested, second, return, called:"; nested_second_return_call(c); puts " ;[#{DEAD.value}]"
+DEAD.set(0); print "nested, never, break, copied:"; nested_never_break_copy(k); puts " ;[#{DEAD.value}]"
+DEAD.set(0); print "nested, never, break, called:"; nested_never_break_call(c); puts " ;[#{DEAD.value}]"
+DEAD.set(0); print "nested, never, return, copied:"; nested_never_return_copy(k); puts " ;[#{DEAD.value}]"
+DEAD.set(0); print "nested, never, return, called:"; nested_never_return_call(c); puts " ;[#{DEAD.value}]"

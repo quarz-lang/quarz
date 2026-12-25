@@ -63,7 +63,8 @@
 //! observed has a `Release` or another read on every path from its
 //! write to an exit of its function, and a `ClearRegs` is not a read.
 //! So a `break v` and a `return v` release the registers the callee
-//! releases (`jump_releases`, #2102, #2117): a parameter is the callee's
+//! releases and holds at that `yield` (`jump_releases`, #2102, #2117,
+//! #2121): a parameter is the callee's
 //! variable, which copy propagation keeps in the caller's argument
 //! register, outside both ranges, and a variable inside them that
 //! nothing reads again would share its register with the block's, whose
@@ -388,13 +389,22 @@ fn forward_of(f: &Function, params: &[Reg]) -> Option<(usize, usize)> {
     found
 }
 
-/// The registers a jump out of a copy of `f` from one of its `yield`s
-/// releases (#2102): every register `f` has a `Release` of (read from the
-/// function itself: a parameter is among them when the normal path
-/// releases it), but for one that may already be released where some
-/// `yield` of `f` runs (a statement's unused value, the array of a loop
-/// lowered in place, released and not written since): the verifier reads
-/// a second `Release` as a use after the first (C9).
+/// For each `yield` of `f` (its block, its index), the registers a jump
+/// out of a copy of `f` from that `yield` releases (#2102): every
+/// register `f` has a `Release` of (read from the function itself: a
+/// parameter is among them when the normal path releases it), but for
+/// one that may already be released where that `yield` runs (a
+/// statement's unused value, the array of a loop lowered in place,
+/// released and not written since): the verifier reads a second
+/// `Release` as a use after the first (C9).
+///
+/// One list per `yield` (#2121): the array of a loop lowered in place,
+/// released after the loop, holds a value at a `yield` in the loop and
+/// none at a `yield` after it, so a jump from the first releases it and
+/// one from the second does not. A jump's path has no other read of
+/// such a register (a clear is none: the invariant in `regshare`'s
+/// module doc, #2117), and `verify::released_at_exits` reports a copy
+/// that leaves one held.
 ///
 /// The flow is C9's before the moves are marked: a `Release` sets, a
 /// write clears, joined by "on some path"; a handler sees the state
@@ -402,50 +412,66 @@ fn forward_of(f: &Function, params: &[Reg]) -> Option<(usize, usize)> {
 /// (`verify::may_raise`: a `Release` is none, so the releases before a
 /// `Return` under a `rescue` do not reach the handler) and at a
 /// terminator that leaves with a flow. An approximation that leaves out
-/// more than needed (one list for every `yield` of `f`; a `break` or
-/// `return` out counted for any handler): never a second release, and a
-/// register left out is cleared with the callee's range. That is enough
-/// only while no parameter is left out, whose value copy propagation
-/// keeps in the caller's register: the lowering releases a parameter at
-/// a reassignment, where a write follows at once, and at an exit
-/// (`releasing_exits`: a `Return`, a `Resume` no handler covers), from
-/// which nothing reaches a `yield`. (A register left out that holds a
-/// value on another path to the `yield` would have no read on the
-/// jump's path: a clear is none, `regshare`'s module doc. None is known
-/// among the callees copied today: a variable of the callee is released
-/// at a reassignment, where a write follows at once, at its pass's end
-/// or a jump out of the pass, where a clear follows and the pass starts
-/// with one, and at an exit. A temporary with a `Release` of its own (a
-/// statement's unused value; the array of a loop lowered in place,
-/// released after the loop) can be left out while it holds a value at
-/// an earlier `yield`: a callee with a `yield` in such a loop and one
-/// after it was not copied in the shapes tried for #2117; #2121. The
-/// loop's element, released at each pass's end, is another such
-/// temporary. A copy that left such an array held where its release is
-/// observed is what `verify::released_at_exits` reports; an element the
-/// rewrite's clear covers it accepts.)
-fn jump_releases(f: &Function) -> Vec<Reg> {
-    let mut at_yield = vec![false; f.nregs as usize];
-    released_before(f, |_, _, inst, state| {
+/// more than needed (a register released on one path to a `yield` and
+/// holding a value on another; a `break` or `return` out counted for
+/// any handler): never a second release, and a register left out is
+/// cleared with the callee's range, which the exits rule reports where
+/// its release is observed. The lowering makes no register that is
+/// released on one path to a `yield` and holds a value on another: a
+/// variable's reassignment emits the `Release` and the write back to
+/// back (`FnBuilder::store_var`), its pass's end or a jump out of the
+/// pass is followed by a clear, with a clear at the pass's start, and
+/// its other releases are at an exit (`releasing_exits`: a `Return`, a
+/// `Resume` no handler covers), from which nothing reaches a `yield`;
+/// the array of a loop lowered in place is written at the loop's entry,
+/// which every path into the body passes, and released on every road
+/// out of the loop; a statement's unused value is released right after
+/// its own expression. So where a `yield` runs, such a register is
+/// released, or was not written on that path.
+///
+/// Every `yield` of `f` has an entry; one that no path reaches releases
+/// nothing.
+fn jump_releases(f: &Function) -> HashMap<(usize, usize), Vec<Reg>> {
+    let mut at_yield: HashMap<(usize, usize), Vec<bool>> = HashMap::default();
+    released_before(f, |b, i, inst, state| {
         if let Inst::Call {
             kind: CallKind::Yield,
             ..
         } = inst
         {
-            for (y, s) in at_yield.iter_mut().zip(state) {
+            let at = (at_yield.entry((b, i))).or_insert_with(|| vec![false; f.nregs as usize]);
+            for (y, s) in at.iter_mut().zip(state) {
                 *y |= *s;
             }
         }
     });
-    let mut out: Vec<Reg> = (f.blocks.iter())
+    let mut released: Vec<Reg> = (f.blocks.iter())
         .flat_map(|b| &b.insts)
         .filter_map(|i| match i {
-            Inst::Release { src } if !at_yield[*src as usize] => Some(*src),
+            Inst::Release { src } => Some(*src),
             _ => None,
         })
         .collect();
-    out.sort_unstable();
-    out.dedup();
+    released.sort_unstable();
+    released.dedup();
+    let mut out = HashMap::default();
+    for (b, blk) in f.blocks.iter().enumerate() {
+        for (i, inst) in blk.insts.iter().enumerate() {
+            if let Inst::Call {
+                kind: CallKind::Yield,
+                ..
+            } = inst
+            {
+                let list = match at_yield.get(&(b, i)) {
+                    Some(state) => (released.iter().copied())
+                        .filter(|r| !state[*r as usize])
+                        .collect(),
+                    None => Vec::new(),
+                };
+                out.insert((b, i), list);
+            }
+        }
+    }
     out
 }
 
@@ -1158,6 +1184,8 @@ fn inline_into(
             // block are the caller's), and only on that path: at most once
             // per run, `forward_of` being in no loop.
             let fwd = literal.and(forward_of(f, &block_param_regs(f)));
+            // (Read only where a block is copied with `f`.)
+            let jumps = literal.map(|_| jump_releases(f)).unwrap_or_default();
             for (cbi, cb) in f.blocks.iter().enumerate() {
                 // A line of the callee becomes an origin entry here; a line
                 // the callee itself inlined (flagged) becomes a chain of them.
@@ -1287,7 +1315,7 @@ fn inline_into(
                                     // move each to the caller's
                                     // register with the parameter, as
                                     // it does the callee's own, #2102.)
-                                    for v in jump_releases(f) {
+                                    for &v in &jumps[&(cbi, k)] {
                                         nb2.insts.push(Inst::Release { src: base_reg + v });
                                         nb2.lines.push(bterm_line);
                                     }
@@ -1352,7 +1380,7 @@ fn inline_into(
                                     // reaches, and a clear is no read
                                     // (the invariant in `regshare`'s
                                     // module doc, #2117).
-                                    for v in jump_releases(f) {
+                                    for &v in &jumps[&(cbi, k)] {
                                         nb2.insts.push(Inst::Release { src: base_reg + v });
                                         nb2.lines.push(bterm_line);
                                     }
