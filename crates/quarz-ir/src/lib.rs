@@ -154,6 +154,15 @@ pub struct Scope {
     /// on a normal end (no order is specified, #2060). A register out of
     /// the range may hold one: a copy propagated, a frame's slot demoted.
     pub vars: Vec<Reg>,
+    /// Those of `vars` that are another owner's registers (for the
+    /// verifier alone, `quarz-lower`'s `verify::watched`; nothing a
+    /// program compiles to reads it): the register a propagated copy's
+    /// value stays in, where every `Release` of the copy went with the
+    /// copy because the source still held the value after it
+    /// (`quarz-lower`'s `scope::after_copies`). Empty where the QIR
+    /// verifier is off (a release build).
+    #[serde(default)]
+    pub lent: Vec<Reg>,
 }
 
 /// `Function::unused`: what of its creator a block's body never reads.

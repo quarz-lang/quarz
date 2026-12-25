@@ -96,7 +96,7 @@ pub fn ensure_entries(f: &Function, heap: &[bool]) -> Vec<Violation> {
     if !watched.iter().any(|w| *w) {
         return Vec::new();
     }
-    let at_start = may_hold(f, &|_| true);
+    let at_start = may_hold(f, &|_| true, Ends::Cleared, &|_, _| true, false);
     let mut out = Vec::new();
     for e in &f.ensure_entries {
         let Some(start) = at_start.get(e.block as usize) else {
@@ -119,16 +119,52 @@ pub fn ensure_entries(f: &Function, heap: &[bool]) -> Vec<Violation> {
     out
 }
 
+/// What ends a value for `may_hold`: a clear as well as a release or a
+/// move out (what a register holds), or only the last two (what was
+/// released: `released_at_exits`, for which a clear is no release). With
+/// the second come the registers a clear does end, a loop's elements,
+/// and two facts about the roads: a constant that is not counted holds
+/// nothing, and neither does a register on the false edge of a branch on
+/// it (a value that tests false is nil or false, neither counted), nor a
+/// copy of it made in the branch's block, nor the result of a
+/// `FieldGetByName` on the edge that says the field was not found.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Ends<'a> {
+    Cleared,
+    Released(&'a [bool]),
+}
+
+/// A constant that is not counted holds nothing to release.
+fn uncounted_const(f: &Function, inst: &Inst, at: &mut [bool]) {
+    if let Inst::LoadConst { dst, idx } = inst {
+        if matches!(
+            f.consts[*idx as usize],
+            quarz_ir::Constant::Nil
+                | quarz_ir::Constant::Bool(_)
+                | quarz_ir::Constant::Int(_)
+                | quarz_ir::Constant::Float(_)
+        ) {
+            at[*dst as usize] = false;
+        }
+    }
+}
+
 /// What an instruction leaves in the registers: nil in those it clears,
 /// releases or moves out of, a value in those it writes. With `inside`
 /// false the question is of values written elsewhere: a register written
 /// here holds none of them, a copy or a move of one included (the code
 /// that copies it has it from then on, as a value of its own).
-fn holds_after(inst: &Inst, at: &mut [bool], inside: bool) {
+fn holds_after(inst: &Inst, at: &mut [bool], inside: bool, ends: Ends) {
     match inst {
         Inst::ClearRegs { from, to } => {
             for r in *from..*to {
-                at[r as usize] = false;
+                let ended = match ends {
+                    Ends::Cleared => true,
+                    Ends::Released(elements) => elements[r as usize],
+                };
+                if ended {
+                    at[r as usize] = false;
+                }
             }
         }
         Inst::Release { src } => at[*src as usize] = false,
@@ -158,19 +194,63 @@ fn holds_after(inst: &Inst, at: &mut [bool], inside: bool) {
 /// return: nothing is held after it. `Unreachable` is given no edge: it
 /// is an internal error (which compiled code does send to the block's
 /// handler), not a flow the rule speaks of.
-fn may_hold(f: &Function, inside: &dyn Fn(usize) -> bool) -> Vec<Vec<bool>> {
+///
+/// `unwound_into(handler, r)`: whether a flow that unwinds activations
+/// on its way (an exception, a jump passing through from a block called
+/// here) still finds `r` held when it enters the handler; the function's
+/// own `BreakOut` and `ReturnOut` bring everything they hold.
+///
+/// With `roads` the flow is over two states of each block, and the
+/// result has the second's after the first's (`blocks.len() + b`):
+/// whether the block runs on the road of a jump of the function's own
+/// (a `BreakOut` or a `ReturnOut` that entered an `ensure` of this
+/// function, whose `Resume` passes that jump on). The jump enters the
+/// handler in the second state from either; the code there keeps it,
+/// through an exception that a `rescue` handler takes (the clause goes
+/// on in the `ensure` body the jump runs: an approximation, which also
+/// keeps the state where the `rescue` is around that `ensure` and the
+/// jump is over; nothing is asked of that state that is not asked of
+/// the first, but at a `Resume`). An exception that an `ensure` handler
+/// takes, and a jump passing through from a block called here, enter in
+/// the first state: what such a handler resumes is that flow. A
+/// `Resume` of the second state passes the jump on (to the next
+/// `ensure`, in the second state) when it resumes what a `CatchAny`
+/// caught, and an exception on (as in the first state) otherwise.
+fn may_hold(
+    f: &Function,
+    inside: &dyn Fn(usize) -> bool,
+    ends: Ends,
+    unwound_into: &dyn Fn(BlockId, Reg) -> bool,
+    roads: bool,
+) -> Vec<Vec<bool>> {
     let n = f.nregs as usize;
     let nblocks = f.blocks.len();
-    let mut at_start: Vec<Vec<bool>> = vec![vec![false; n]; nblocks];
+    let nodes = if roads { 2 * nblocks } else { nblocks };
+    let mut at_start: Vec<Vec<bool>> = vec![vec![false; n]; nodes];
+    // (Every block in the first state; one in the second once a jump's
+    // road reaches it.)
     let mut work: Vec<usize> = (0..nblocks).rev().collect();
-    let mut queued = vec![true; nblocks];
-    while let Some(bi) = work.pop() {
-        queued[bi] = false;
+    let mut queued = vec![false; nodes];
+    let mut reached = vec![false; nodes];
+    queued[..nblocks].fill(true);
+    reached[..nblocks].fill(true);
+    // What a `CatchAny` caught: a flow that may be a jump.
+    let mut flows = vec![false; n];
+    for i in f.blocks.iter().flat_map(|b| &b.insts) {
+        if let Inst::CatchAny { dst } = i {
+            flows[*dst as usize] = true;
+        }
+    }
+    while let Some(node) = work.pop() {
+        queued[node] = false;
+        let (bi, road) = (node % nblocks, node >= nblocks);
         let blk = &f.blocks[bi];
         let within = inside(bi);
-        let mut at = at_start[bi].clone();
+        let mut at = at_start[node].clone();
         let mut raising = vec![false; n];
         let mut passing = vec![false; n];
+        // (The function's own jump out, not one unwinding through it.)
+        let mut jumping = vec![false; n];
         let join = |to: &mut [bool], at: &[bool]| {
             for (a, now) in to.iter_mut().zip(at) {
                 *a |= *now;
@@ -184,7 +264,10 @@ fn may_hold(f: &Function, inside: &dyn Fn(usize) -> bool) -> Vec<Vec<bool>> {
                 join(&mut raising, &at);
                 join(&mut passing, &at);
             }
-            holds_after(inst, &mut at, within);
+            holds_after(inst, &mut at, within, ends);
+            if matches!(ends, Ends::Released(_)) {
+                uncounted_const(f, inst, &mut at);
+            }
             if let Inst::Call {
                 kind: CallKind::Raise,
                 ..
@@ -195,16 +278,25 @@ fn may_hold(f: &Function, inside: &dyn Fn(usize) -> bool) -> Vec<Vec<bool>> {
         }
         match blk.term {
             Term::Raise(_) => join(&mut raising, &at),
+            // (On a jump's road, what a handler found by the jump goes
+            // on as that jump; an exception a clause did not take goes
+            // on as one.)
+            Term::Resume(v) if road && flows[v as usize] => join(&mut jumping, &at),
+            Term::Resume(_) if road => join(&mut raising, &at),
             // (What a handler caught and passes on: either.)
             Term::Resume(_) => {
                 join(&mut raising, &at);
                 join(&mut passing, &at);
             }
-            Term::BreakOut(_) | Term::ReturnOut(_) => join(&mut passing, &at),
+            Term::BreakOut(_) | Term::ReturnOut(_) => join(&mut jumping, &at),
             _ => {}
         }
-        let mut flow = |to: usize, from: &[bool], work: &mut Vec<usize>| {
-            let mut grew = false;
+        // (The state `to` is entered in: `on_road`, where the flow has
+        // two.)
+        let mut flow = |to: usize, on_road: bool, from: &[bool], work: &mut Vec<usize>| {
+            let to = if roads && on_road { nblocks + to } else { to };
+            let mut grew = !reached[to];
+            reached[to] = true;
             for (t, s) in at_start[to].iter_mut().zip(from) {
                 if *s && !*t {
                     *t = true;
@@ -223,14 +315,79 @@ fn may_hold(f: &Function, inside: &dyn Fn(usize) -> bool) -> Vec<Vec<bool>> {
             Term::Branch { then, els, .. } => vec![*then, *els],
             _ => vec![],
         };
-        for s in next {
-            flow(s as usize, &at, &mut work);
+        // Where a `Release` is what ends a hold, the branch's own fact
+        // counts: on its false edge the condition is nil or false,
+        // neither of which is counted, and so is what was copied from
+        // it or to it in this block; a `FieldGetByName` that did not
+        // find its field left nil.
+        let falsy: Vec<Reg> = match (&blk.term, ends) {
+            (Term::Branch { cond, .. }, Ends::Released(_)) => {
+                let mut same = vec![*cond];
+                let mut unfound: Option<Reg> = None;
+                for inst in &blk.insts {
+                    let defs = inst.defs();
+                    if defs.contains(cond) {
+                        same = vec![*cond];
+                        unfound = None;
+                    }
+                    same.retain(|r| r == cond || !defs.contains(r));
+                    if unfound.is_some_and(|d| defs.contains(&d)) {
+                        unfound = None;
+                    }
+                    match inst {
+                        Inst::Move { dst, src } if dst == cond => same.push(*src),
+                        Inst::Move { dst, src } if same.contains(src) => same.push(*dst),
+                        Inst::FieldGetByName { dst, found, .. } if found == cond => {
+                            unfound = Some(*dst);
+                        }
+                        _ => {}
+                    }
+                }
+                same.extend(unfound);
+                same
+            }
+            _ => Vec::new(),
+        };
+        for (i, s) in next.into_iter().enumerate() {
+            if i == 1 && !falsy.is_empty() {
+                let mut on_false = at.clone();
+                for r in &falsy {
+                    on_false[*r as usize] = false;
+                }
+                flow(s as usize, road, &on_false, &mut work);
+            } else {
+                flow(s as usize, road, &at, &mut work);
+            }
         }
         if let Some(h) = blk.handler {
-            flow(h.block as usize, &raising, &mut work);
+            for (r, held) in raising.iter_mut().enumerate() {
+                *held = *held && unwound_into(h.block, r as Reg);
+            }
+            // (A `rescue` clause on a jump's road goes on along it.)
+            let stays = road && h.kind == quarz_ir::HandlerKind::Rescue;
+            flow(h.block as usize, stays, &raising, &mut work);
         }
         if let Some(h) = quarz_ir::flow_handler(&f.blocks, blk) {
-            flow(h as usize, &passing, &mut work);
+            for (r, held) in passing.iter_mut().enumerate() {
+                *held = *held && unwound_into(h, r as Reg);
+            }
+            if roads {
+                flow(h as usize, false, &passing, &mut work);
+                // (The function's own jump, or one a handler passes on:
+                // entered even with nothing held, for what the handler's
+                // code writes.)
+                let jumps = match blk.term {
+                    Term::BreakOut(_) | Term::ReturnOut(_) => true,
+                    Term::Resume(v) => road && flows[v as usize],
+                    _ => false,
+                };
+                if jumps {
+                    flow(h as usize, true, &jumping, &mut work);
+                }
+            } else {
+                join(&mut passing, &jumping);
+                flow(h as usize, false, &passing, &mut work);
+            }
         }
     }
     at_start
@@ -278,6 +435,364 @@ pub fn handler_entries(f: &Function, world: &RtWorld, observable: &[bool]) -> Ve
     handler_entries_in(f, &tables)
 }
 
+/// The registers `released_at_exits` asks a `Release` for: of those whose
+/// release may be observed (`scope::releasable`),
+///
+/// - the variables of the function's scopes (`Function::scopes`, the
+///   copies' among them, with the names copy propagation gave them);
+/// - a register some `Release` names (a statement's unused value, the
+///   array of a loop lowered in place), unless no observable value can
+///   be in it (`inline::observable_regs`) or a loop reads its elements
+///   `plain`.
+///
+/// A temporary with no `Release` of its own is not watched: its point is
+/// not specified (a receiver made for a call, #2104; a literal
+/// argument's elements, #2106).
+///
+/// The `plain` clause: the lowering sets `plain` on a loop's
+/// `ArrayGetReg` when the checker found the release of the element not
+/// observable (`FnBuilder::elem_plain`, from `Output::lexical_slots`),
+/// and an array's release is its elements' (`World::release_observable`).
+/// One such read is enough: a read of the same register that is not
+/// `plain` says nothing of the value (`elem_plain` is false both for an
+/// observable element and where it has no parameter to ask about, as
+/// with `&:name`). It takes out a register watched through a `Release`
+/// alone, never a scope's variable: what the rule then does not see is
+/// where a temporary is released, which docs/03 section 4 leaves open
+/// between its last use and its scope's end on a normal end (on a jump
+/// or an exception, the unwinding and the handlers' clears release it
+/// before the catcher goes on, `handler_entries`). The register it is
+/// for: a variable the checker releases unobservably, made the loop's
+/// array by copy propagation, which `observable_regs`, reading
+/// instructions, has observable by a default's `MakeArray`. Such a
+/// register holds no value of another type on another road unless it is
+/// a scope's variable (a narrowed union, which stays watched): where
+/// copy propagation takes a variable's copy away, the copy's other
+/// reads, type tests among them, go to the source, and the source is
+/// then a scope's variable (`scope::after_copies`). Assumed beyond
+/// that, not checked: no temporary that is not a variable is both
+/// tested for its type and looped over.
+///
+/// A scope's variable is not watched through a scope that has it `lent`
+/// (`quarz_ir::Scope::lent`, which copy propagation ships for this rule
+/// alone): the register a propagated copy of the scope's variable
+/// stays in (a copied callee's parameter in the caller's register, a
+/// `y = x`), where every `Release` of the copy went with it because the
+/// source still held the value after it (`scope::after_copies`,
+/// `scope::released_with_copy`). The value is its other owner's: the
+/// caller's variable, which is watched through its own scope, or a
+/// register of the caller with no scope (a top-level variable, a class
+/// object, a temporary read again). Each such drop is checked where it
+/// is made (`copyprop_round`: the source is live after the `Release`
+/// and has the definitions it had at the copy), and a parameter with no
+/// `Release` at all records nothing (a callee that never ends
+/// normally: #2117's rows). Not checked, then: an exit inside the
+/// copy's scope that should have had a `Release` of the parameter and
+/// has none, while the copy's other releases were all dropped. The
+/// lowering and the inliner release a scope's variables at every exit
+/// they make inside it, and such a `Release` at an exit is not dropped
+/// where it is the source's last read there (nothing is live after
+/// it): the inliner's copied `return` releases the caller's variables
+/// before the callee's, so the callee's parameter is not followed by a
+/// read of the caller's own variable it was copied from. A build that
+/// has that `Release` keeps the register watched; one that lost it is
+/// not seen here, and is a fault only where the source has no scope
+/// and no `Release` of its own (the copy gone, the parameter holds no
+/// count: what could go early is the source's value).
+pub(crate) fn watched(f: &Function, t: &crate::inline::Tables) -> Vec<bool> {
+    use crate::scope::releasable;
+    let n = f.nregs as usize;
+    let mut watched = vec![false; n];
+    for s in &f.scopes {
+        for r in s.vars.iter().filter(|r| !s.lent.contains(r)) {
+            watched[*r as usize] = true;
+        }
+    }
+    let typed = crate::inline::observable_regs(f, t, false, true);
+    let mut plain = vec![false; n];
+    for i in f.blocks.iter().flat_map(|b| &b.insts) {
+        if let Inst::ArrayGetReg {
+            arr, plain: true, ..
+        } = i
+        {
+            plain[*arr as usize] = true;
+        }
+    }
+    for i in f.blocks.iter().flat_map(|b| &b.insts) {
+        if let Inst::Release { src } = i {
+            if typed[*src as usize] && !plain[*src as usize] {
+                watched[*src as usize] = true;
+            }
+        }
+    }
+    let releasable = releasable(f, t);
+    for (w, r) in watched.iter_mut().zip(&releasable) {
+        *w = *w && *r;
+    }
+    watched
+}
+
+/// What register sharing relies on (its module doc; docs/03 section 4: a
+/// variable whose release can be observed lives to the end of its
+/// scope): a watched register (`watched`) is released on every path from
+/// its write to an exit of its function by a `return`, a `break` or its
+/// end. A read alone does not keep it, and a `ClearRegs` is no release:
+/// a register nothing reads again is free for another's number, whose
+/// next write or clear releases its value, before the scope ends (#2102,
+/// #2114, #2117).
+///
+/// Run after copy propagation and before `release::drop_unobserved`,
+/// which moves the releases nothing can tell from an earlier one up to a
+/// last use: after it a missing `Release` is no longer a fault.
+///
+/// A forward flow of "holds a value not yet released", joined by "on
+/// some path" (`may_hold`): set by a write, ended by a `Release`, by a
+/// move out (`Take`, the exit's own operand), and by what `Ends::Released`
+/// says. An element (a register written only by `ArrayGetReg` from one
+/// array register: a loop's, a find pattern's) is ended by a clear when
+/// that array is watched: the array's release is the one asked for.
+/// Assumed, not checked: the array still holds the element at the clear
+/// (the lowering clears an element before it releases its array).
+///
+/// Into a handler an exception carries the variables that live on in it
+/// (`scope::open_in`: register sharing keeps them, `scope::held`) and the
+/// registers the code under it does not write; a temporary written under
+/// it is the handler's clear's (`handler_entries`). The function's own
+/// jump out carries everything it holds (`may_hold`'s `unwound_into`).
+/// The flow has two states of each block (`may_hold`'s `roads`): the
+/// second is the road of a jump of the function's own that entered an
+/// `ensure` here, exceptions taken by a `rescue` clause of that body
+/// included.
+///
+/// Reported, with a watched register held: a `Return`; a `ReturnOut` or a
+/// `BreakOut` under no `ensure` of this function; and, for what a jump
+/// brought into an `ensure`, the `Resume` that passes it on out of the
+/// function (the copied `return` under a block's own `ensure`).
+///
+/// But at such a `Resume` under a `rescue` handler of this function (the
+/// `ensure` is inside a `begin` with a `rescue`), a register that
+/// register sharing has live there is not asked for: one that is live
+/// (`quarz_ir::live`, where a block's handler is a successor from every
+/// instruction: usually through the handler, whose clause's cleanup
+/// releases the function's variables), or one that lives on in a
+/// handler and is kept to the end of that block (`regshare::held_on`,
+/// the table register sharing reads as "live there, as if read",
+/// computed here on this stage's code: of the passes between, only
+/// `handler_clear` adds what ends an entry, a clear at a handler's
+/// start of what is not live there, past which the register holds
+/// nothing:
+/// a `rescue` clause's exception that a `retry` carried round, written
+/// before any read in the clause). The lowering gives that `Resume` no
+/// release (`func::releasing_exits` takes the ones under no handler:
+/// this one also hands an exception to the `rescue`, where the
+/// variables live on), and none is needed for what register sharing
+/// relies on:
+/// - live at the `Resume` in that sense, the register is live in it at
+///   every point of the road back to where it was last written or
+///   cleared (a step that does not write a register keeps it live
+///   before the step), the `ensure` body included, and register sharing
+///   gives a register written at a point the number of none that is
+///   live after it;
+/// - past that `Resume` the jump runs nothing more of this function: it
+///   goes by the `rescue` handlers, there is no `ensure` left
+///   (`flow_handler`), and the activation ends, its registers released
+///   and finalized before the caller goes on (the interpreter's
+///   `unwind`, `Step::Done`; compiled code's exit block, `gen.rs`).
+///
+/// A register held there that is neither is reported. (Assumed with the
+/// first point: no `ClearRegs` over a watched register that holds a
+/// value on that road, which this rule does not take for an end; see
+/// "Not checked".)
+///
+/// Not checked:
+/// - an exit by an exception (a `raise`, after which nothing is held
+///   here; a `Resume` for what an exception brought): the unwinding
+///   releases the activation's registers, and `handler_entries` is the
+///   rule for what a handler finds;
+/// - a `Resume` that passes on a jump from a block called here (not this
+///   function's own `ReturnOut` or `BreakOut`);
+/// - a jump's road through an `ensure` body on which an exception passes
+///   an `ensure` handler inside that body before a `rescue` clause of
+///   the body takes it: that handler is entered in the first state and
+///   what it resumes stays there, so what is held where the outer
+///   `ensure` passes the jump on is asked for only on the roads that
+///   reach that `Resume` without such an exception (none, when the inner
+///   `begin` never ends normally; #2139);
+/// - (reported though right, #2140: an argument made for a call that a
+///   `return` cuts short, where the callee is copied; the temporary is
+///   listed as the copy's variable, `scope::after_copies`, on roads
+///   that never reach the copy's code, where it goes as a temporary
+///   does: when its number is written again, or with the activation;)
+/// - a write or a `ClearRegs` over a watched register that still holds
+///   a value: the `Release` before a reassignment (#2129: in QIR a declaration that a
+///   `retry` reaches again is the same write);
+/// - a register no `Release` names and no scope has, whatever it holds:
+///   the partial result of a `select` or a `map` lowered in place, kept
+///   to the method's end after a `break` in a function with a handler
+///   (#2126).
+pub(crate) fn released_at_exits(f: &Function, t: &crate::inline::Tables) -> Vec<Violation> {
+    released_of(f, &watched(f, t), &crate::regshare::held_on(f, t))
+}
+
+/// `released_at_exits` for the registers `watched`.
+pub(crate) fn released_of(
+    f: &Function,
+    watched: &[bool],
+    held: &crate::scope::Held,
+) -> Vec<Violation> {
+    use crate::scope::{covered_by, open_in};
+    let n = f.nregs as usize;
+    if !watched.iter().any(|w| *w) {
+        return Vec::new();
+    }
+    // What an exception carries into a handler: the variables that live
+    // on in it (`scope::open_in`), and the registers the code it covers
+    // does not write.
+    let mut outer: HashMap<BlockId, Vec<bool>> = HashMap::default();
+    for h in f.blocks.iter().filter_map(|b| b.handler.map(|h| h.block)) {
+        outer.entry(h).or_insert_with(|| {
+            let covered = covered_by(f, h);
+            let mut outer = vec![true; n];
+            for (_, b) in f.blocks.iter().enumerate().filter(|(i, _)| covered[*i]) {
+                for r in b.insts.iter().flat_map(|i| i.defs()) {
+                    outer[r as usize] = false;
+                }
+            }
+            for r in open_in(f, h) {
+                outer[r as usize] = true;
+            }
+            outer
+        });
+    }
+    // A loop's element: a register written only by `ArrayGetReg` from one
+    // array (and by clears). The array holds its value, so a `ClearRegs`
+    // ends it, as long as that array's own release is what this rule
+    // checks (the array is watched).
+    let mut source: Vec<Option<Option<Reg>>> = vec![None; n];
+    for i in f.blocks.iter().flat_map(|b| &b.insts) {
+        match i {
+            Inst::ArrayGetReg { dst, arr, .. } => {
+                let s = &mut source[*dst as usize];
+                *s = match *s {
+                    None => Some(Some(*arr)),
+                    Some(Some(a)) if a == *arr => Some(Some(a)),
+                    _ => Some(None),
+                };
+            }
+            Inst::ClearRegs { .. } | Inst::Release { .. } => {}
+            _ => {
+                for r in i.defs() {
+                    source[r as usize] = Some(None);
+                }
+            }
+        }
+    }
+    let elements: Vec<bool> = source
+        .iter()
+        .map(|s| matches!(s, Some(Some(a)) if watched[*a as usize]))
+        .collect();
+    let into = |h: BlockId, r: Reg| outer.get(&h).is_some_and(|o| o[r as usize]);
+    let at_start = may_hold(f, &|_| true, Ends::Released(&elements), &into, true);
+    let nblocks = f.blocks.len();
+    let mut flows = vec![false; n];
+    for i in f.blocks.iter().flat_map(|b| &b.insts) {
+        if let Inst::CatchAny { dst } = i {
+            flows[*dst as usize] = true;
+        }
+    }
+    let mut out: Vec<Violation> = Vec::new();
+    let mut seen: HashSet<(usize, usize)> = HashSet::default();
+    let mut live = quarz_ir::live::RegLive::new(f);
+    for (node, start) in at_start.iter().enumerate() {
+        let (bi, road) = (node % nblocks, node >= nblocks);
+        let blk = &f.blocks[bi];
+        // (A jump out under an `ensure` goes on there, and a `Resume`
+        // under a handler to it: not exits yet. A `Resume` is an exit
+        // for the jump it passes on: on a jump's road, of what a
+        // `CatchAny` caught.)
+        let carried = match blk.term {
+            Term::Return(v) => Some(v),
+            Term::ReturnOut(v) | Term::BreakOut(v)
+                if quarz_ir::flow_handler(&f.blocks, blk).is_none() =>
+            {
+                Some(v)
+            }
+            Term::Resume(v)
+                if road
+                    && flows[v as usize]
+                    && quarz_ir::flow_handler(&f.blocks, blk).is_none() =>
+            {
+                Some(v)
+            }
+            _ => continue,
+        };
+        let mut at = start.clone();
+        for inst in &blk.insts {
+            holds_after(inst, &mut at, true, Ends::Released(&elements));
+            uncounted_const(f, inst, &mut at);
+            if let Inst::Call {
+                kind: CallKind::Raise,
+                ..
+            } = inst
+            {
+                at.fill(false);
+            }
+        }
+        // A `Resume` under a `rescue` handler of this function passes the
+        // jump out with no release of its own (the same `Resume` hands
+        // an exception to that handler, where the variables live on).
+        // What is held there is not asked for where register sharing
+        // has it live at that `Resume`: see the doc.
+        let kept = matches!(blk.term, Term::Resume(_)) && blk.handler.is_some();
+        let mut shared_live = |r: Reg| {
+            live.live_before(bi, blk.insts.len(), r) || held[bi].contains(&(r, blk.insts.len()))
+        };
+        for r in 0..n {
+            if at[r]
+                && watched[r]
+                && carried != Some(r as Reg)
+                && !(kept && shared_live(r as Reg))
+                && seen.insert((bi, r))
+            {
+                let scope = (f.scopes.iter())
+                    .find(|s| s.vars.contains(&(r as Reg)))
+                    .map_or(
+                        String::from("a register with a `Release` of its own"),
+                        |s| format!("a variable of the scope r{}..r{}", s.from, s.to),
+                    );
+                out.push(Violation {
+                    block: bi as BlockId,
+                    inst: None,
+                    line: blk.term_line,
+                    what: format!(
+                        "r{r} ({scope}) may still hold a value at this exit: no `Release` on some path from its write"
+                    ),
+                });
+            }
+        }
+    }
+    out
+}
+
+/// `released_at_exits` for every function, after copy propagation;
+/// panic as `check` does.
+pub(crate) fn check_released_at_exits(functions: &[Function], tables: &crate::inline::Tables) {
+    if !enabled() {
+        return;
+    }
+    for (id, f) in functions.iter().enumerate() {
+        let found = released_at_exits(f, tables);
+        if let Some(v) = found.first() {
+            let mut dump = String::new();
+            quarz_ir::dump::dump_function(&mut dump, id as u32, f);
+            panic!(
+                "QIR verifier: {} after copy propagation: block {} (line {}): {}\n{dump}",
+                f.name, v.block, v.line, v.what
+            );
+        }
+    }
+}
+
 /// `scope::covered_by`, for the tests: the pass and the check both read
 /// it, so a row checks it by itself.
 pub fn covered_by(f: &Function, h: BlockId) -> Vec<bool> {
@@ -321,7 +836,7 @@ fn handler_entries_in(f: &Function, t: &crate::inline::Tables) -> Vec<Violation>
             continue;
         };
         let covered = covered_by(f, h as BlockId);
-        let at_start = may_hold(f, &|b| covered[b]);
+        let at_start = may_hold(f, &|b| covered[b], Ends::Cleared, &|_, _| true, false);
         let blk = &f.blocks[h];
         let mut held = at_start[h].clone();
         let mut point = 0;
@@ -329,7 +844,7 @@ fn handler_entries_in(f: &Function, t: &crate::inline::Tables) -> Vec<Violation>
             if i > at && !matches!(inst, Inst::ClearRegs { .. }) {
                 break;
             }
-            holds_after(inst, &mut held, covered[h]);
+            holds_after(inst, &mut held, covered[h], Ends::Cleared);
             point = i + 1;
         }
         let open = open_in(f, h as BlockId);
@@ -2212,7 +2727,13 @@ fn round_with(
             _ => None,
         })
         .collect();
-    if new.scopes != crate::scope::after_copies(scopes, &copies) {
+    // (As the pass: `lent` is recorded only where the verifier runs.)
+    let gone = if enabled() {
+        crate::scope::released_with_copy(old, deleted)
+    } else {
+        Vec::new()
+    };
+    if new.scopes != crate::scope::after_copies(scopes, &copies, &gone) {
         report(
             0,
             None,

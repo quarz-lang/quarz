@@ -407,7 +407,11 @@ fn forward_of(f: &Function, params: &[Reg]) -> Option<(usize, usize)> {
 /// statement's unused value; the array of a loop lowered in place,
 /// released after the loop) can be left out while it holds a value at
 /// an earlier `yield`: a callee with a `yield` in such a loop and one
-/// after it was not copied in the shapes tried for #2117.)
+/// after it was not copied in the shapes tried for #2117; #2121. The
+/// loop's element, released at each pass's end, is another such
+/// temporary. A copy that left such an array held where its release is
+/// observed is what `verify::released_at_exits` reports; an element the
+/// rewrite's clear covers it accepts.)
 fn jump_releases(f: &Function) -> Vec<Reg> {
     let mut at_yield = vec![false; f.nregs as usize];
     released_before(f, |_, _, inst, state| {

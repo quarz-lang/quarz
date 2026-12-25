@@ -1635,6 +1635,7 @@ fn a_value_left_where_a_handler_starts_is_found() {
         from: 0,
         to: 12,
         vars: vec![1],
+        lent: Vec::new(),
     }];
     assert!(found(&var).is_empty(), "{:?}", found(&var));
     // A register of a scope around the handler's: a statement there is
@@ -1645,11 +1646,13 @@ fn a_value_left_where_a_handler_starts_is_found() {
             from: 2,
             to: 12,
             vars: vec![],
+            lent: Vec::new(),
         },
         quarz_ir::Scope {
             from: 0,
             to: 2,
             vars: vec![],
+            lent: Vec::new(),
         },
     ];
     assert!(found(&around).is_empty(), "{:?}", found(&around));
@@ -1680,6 +1683,7 @@ fn a_scope_out_of_step_with_the_registers_is_found() {
         from,
         to,
         vars: vars.to_vec(),
+        lent: Vec::new(),
     };
     assert!(!found(scope(0, 12, &[1]), Stage::Release));
     assert!(found(scope(0, 13, &[1]), Stage::Release));
@@ -1699,6 +1703,7 @@ fn a_round_that_loses_a_scopes_variable_is_found() {
         from: 0,
         to: 12,
         vars: vec![2],
+        lent: Vec::new(),
     }];
     let (rounds, new) = quarz_lower::copyprop_rounds(&old);
     assert_eq!(rounds.len(), 1);
