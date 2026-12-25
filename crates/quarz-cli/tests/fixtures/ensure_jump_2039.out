@@ -12,5 +12,11 @@ assigned receiver return: ens e
 destructured return: ens v
 read by the ensure: ens:x ; x
 returned variable: ens ; v
+written later return: t ens
+written later raise: t ens rescued
+written later nested return: t ens
+written later retried return: t ens
+written later retried break: t ens
+written later, not taken: x eop t after ens
 two passes return: tb b1 ta a1 ens
 two passes between return: tb b1 ens ta a1
