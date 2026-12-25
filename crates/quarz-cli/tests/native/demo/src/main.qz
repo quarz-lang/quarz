@@ -204,8 +204,8 @@ def hand_over -> Int
 end
 
 # #1247: a small callee that raises releases a native class's object
-# before its caller's handler runs, as a call does (docs/03 §4), the
-# inliner keeping it a call: each row's handler reads one drop. The
+# before its caller's handler runs, as a call does (docs/03 §4),
+# copied into its caller or not: each row's handler reads one drop. The
 # object is held in a data field, an enum variant's payload returned as
 # the enum, a closure, an `Array`, a result typed `Object`
 # (tests/fixtures/inline_cleanup_observable_1247.qz has the same rows
