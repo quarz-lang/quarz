@@ -48,16 +48,17 @@ jobs:
       - name: Decide whether the change needs the Lean stage
         id: changes
         run: tools/ci-docs-only.sh
-      # rust-toolchain.toml pins `stable` and takes precedence over the
-      # default toolchain an action sets: 1.96 is used only where
-      # RUSTUP_TOOLCHAIN names it.
+      # rust-toolchain.toml pins the version every other step runs with
+      # (the same as the step below installs, #2130) and takes precedence
+      # over the default toolchain an action sets: 1.96 is used only
+      # where RUSTUP_TOOLCHAIN names it.
       - uses: dtolnay/rust-toolchain@1.96
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@1.101.0
         with:
           components: rustfmt, clippy
       # Caches are saved from main only: the repository's caches are over
       # GitHub's limit, and a pull request's would evict main's. The cache
-      # holds `target/` (the stable toolchain's: lint and the one build);
+      # holds `target/` (the pinned toolchain's: lint and the one build);
       # the MSRV check writes to a directory of its own outside it, so
       # that its artifacts do not grow the cache.
       - uses: Swatinem/rust-cache@v2
@@ -188,7 +189,7 @@ jobs:
       - name: Decide whether the change needs the tests
         id: changes
         run: tools/ci-docs-only.sh
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@1.101.0
         if: steps.changes.outputs.run == 'true'
       - uses: Swatinem/rust-cache@v2
         if: steps.changes.outputs.run == 'true'
@@ -321,7 +322,7 @@ jobs:
       - name: Decide whether the change needs the job
         id: changes
         run: tools/ci-docs-only.sh
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@1.101.0
         if: steps.changes.outputs.run == 'true'
         with:
           targets: wasm32-wasip1

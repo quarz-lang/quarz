@@ -1,0 +1,192 @@
+# `handle_jumps_2128.qz` with an unrelated class that has a
+# `deinitialize`: the rows and the output are the same (#2128), since a
+# handle's releases at a copied `return` or `break` and before a handler
+# do not depend on the program having such a class (docs/03 §4).
+
+class K
+  def holding(l: IO, &blk: () -> Int) -> Int
+    yield
+  end
+  def run(&blk: () -> Int) -> Int
+    yield
+  end
+  # (Reads the file itself, as `rescued` does.)
+  def guard(path: String, &blk: () -> Int) -> Int
+    begin
+      yield
+    rescue ZeroDivisionError
+      puts "raise, in the callee's rescue around its yield: #{File.read(path) == "hello" ? "released" : "open"}"
+      -1
+    end
+  end
+end
+
+class W
+  def with(path: String, &blk: () -> Int) -> Int
+    f = File.open(path, "w")
+    f.write("hello")
+    yield
+  end
+end
+
+class Log
+  def save(path: String, n: Int) -> Int
+    f = File.open(path, "w")
+    f.write("hello")
+    10 / n
+  end
+end
+
+def busy(n: Int) -> Int
+  a = "x#{n}"
+  b = [a, a]
+  c = [b, b]
+  [c, c].size
+end
+
+# What `path` shows of a handle that wrote "hello" to it and flushes
+# only when it is released.
+def state(path: String) -> String
+  File.read(path) == "hello" ? "released" : "open"
+end
+
+def tmp(row: String) -> String
+  File.join(Dir.tmpdir, "quarz-2128-base-#{row}-#{Process.pid}")
+end
+
+# A copied block's `return`: the method's variable is in scope in the
+# block. (`busy` and `state` are calls on purpose, here and in the other
+# rows that expect "open": a copy of theirs takes the registers a
+# release made too early left free, which is what shows it in compiled
+# code.)
+def returned(k: K, path: String, n: Int) -> Int
+  f = File.open(path, "w")
+  f.write("hello")
+  k.holding(f) do
+    busy(n)
+    puts "return, in the block: #{state(path)}"
+    return 7
+  end
+  0
+end
+
+# A copied block's `break`: the variable is in scope after the call.
+def broken(k: K, path: String, n: Int) -> Int
+  f = File.open(path, "w")
+  f.write("hello")
+  v = k.holding(f) do
+    busy(n)
+    break 7
+  end
+  busy(n)
+  puts "break, after the call: #{state(path)}"
+  v
+end
+
+# The callee's own variable is in scope while its block runs, and gone
+# when the block's `break` has left the call.
+def broken_callee(w: W, path: String, n: Int) -> Int
+  v = w.with(path) do
+    busy(n)
+    puts "break, the callee's variable, in the block: #{state(path)}"
+    break 7
+  end
+  busy(v)
+  puts "break, the callee's variable, after the call: #{state(path)}"
+  v
+end
+
+# What a callee held when it raised is released before the caller's
+# `rescue` runs. (The `rescue` reads the file itself, first: a call
+# there, `state`'s, could take the register a handle left behind had,
+# and release it by that, which would hide the fault.)
+def rescued(l: Log, path: String, n: Int) -> Int
+  begin
+    l.save(path, n)
+  rescue ZeroDivisionError
+    puts "raise, in the caller's rescue: #{File.read(path) == "hello" ? "released" : "open"}"
+    -1
+  end
+end
+
+# The same where the handler is the callee's own, around its `yield`,
+# and what raised is a copy inside the block.
+def guarded(k: K, l: Log, path: String, n: Int) -> Int
+  k.guard(path) do
+    l.save(path, n)
+  end
+end
+
+# The method's variable lives on in its own `rescue`.
+def held(path: String, n: Int) -> Int
+  f = File.open(path, "w")
+  f.write("hello")
+  begin
+    busy(n)
+    10 / (n - 1)
+  rescue ZeroDivisionError
+    busy(n)
+    puts "raise, the variable in scope in the rescue: #{state(path)}"
+    -1
+  end
+end
+
+# A pass's variable is gone when the method's `rescue` runs.
+def passed(path: String, n: Int) -> Int
+  begin
+    [1].each do |i|
+      g = File.open(path, "w")
+      g.write("hello")
+      10 / (n - i)
+    end
+    0
+  rescue ZeroDivisionError
+    puts "raise, a pass's variable in the method's rescue: #{state(path)}"
+    -1
+  end
+end
+
+def pick(path: String, c: Bool) -> IO | String
+  if c
+    f = File.open(path, "w")
+    f.write("hello")
+    f
+  else
+    "none"
+  end
+end
+
+# The handle held through a union and an `Object`, at a copied block's
+# `return`.
+def through(k: K, path: String, n: Int) -> Int
+  u = pick(path, n == 1)
+  o: Object = u
+  k.run do
+    busy(n)
+    puts "return, held as a union and an Object: #{state(path)}"
+    return 7
+  end
+  o.hash
+end
+
+rows = ["return", "break", "rescue", "held", "pass", "union", "callee", "guard"]
+paths = rows.map { |r| tmp(r) }
+p returned(K.new, paths[0], 1)
+puts "return, after the method: #{state(paths[0])}"
+p broken(K.new, paths[1], 1)
+puts "break, after the method: #{state(paths[1])}"
+p broken_callee(W.new, paths[6], 1)
+p rescued(Log.new, paths[2], 0)
+p guarded(K.new, Log.new, paths[7], 0)
+p held(paths[3], 1)
+puts "held, after the method: #{state(paths[3])}"
+p passed(paths[4], 1)
+p through(K.new, paths[5], 1)
+puts "union, after the method: #{state(paths[5])}"
+paths.each { |x| File.delete(x) if File.exist?(x) }
+
+class Unrelated
+  def deinitialize
+    puts "bye"
+  end
+end

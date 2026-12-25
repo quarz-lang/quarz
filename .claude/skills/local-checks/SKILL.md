@@ -43,9 +43,10 @@ add to its list from memory.
 
 CI must be green before the pull request leaves draft, and its test
 steps must take what main's take on a runner of the same speed (compare
-the `Build` step's duration). CI runs clippy and rustfmt with the latest
-stable, whose lints can be newer than a local stable: check with that
-release (`cargo +<version>`) when the local one is older.
+the `Build` step's duration). CI runs clippy and rustfmt with the
+version `rust-toolchain.toml` pins (#2130), which rustup selects in
+every checkout too, installing it when it is missing: the lints are the
+same here and there.
 
 Long commands and waits (tests, builds, CI): the `long-jobs` skill.
 

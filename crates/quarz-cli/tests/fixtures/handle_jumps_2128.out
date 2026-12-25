@@ -1,0 +1,21 @@
+return, in the block: open
+7
+return, after the method: released
+break, after the call: open
+7
+break, after the method: released
+break, the callee's variable, in the block: open
+break, the callee's variable, after the call: released
+7
+raise, in the caller's rescue: released
+-1
+raise, in the callee's rescue around its yield: released
+-1
+raise, the variable in scope in the rescue: open
+-1
+held, after the method: released
+raise, a pass's variable in the method's rescue: released
+-1
+return, held as a union and an Object: open
+7
+union, after the method: released
