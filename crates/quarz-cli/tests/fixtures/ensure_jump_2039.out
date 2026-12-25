@@ -18,5 +18,7 @@ written later nested return: t ens
 written later retried return: t ens
 written later retried break: t ens
 written later, not taken: x eop t after ens
+written later in an ensure return: t ens
+written later in an ensure, no handler: in t
 two passes return: tb b1 ta a1 ens
 two passes between return: tb b1 ens ta a1

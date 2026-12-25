@@ -30,7 +30,10 @@
 #       `return` (in the pass or in a block inside the loop), a `break`
 #       and an exception (#2096). Where the `return` is not taken the
 #       variable lives to the pass's end (after ` eop`, before ` after`),
-#       whatever the `ensure` body holds.
+#       whatever the `ensure` body holds. The variable may be one an
+#       `ensure` body inside the pass first writes (#2137): before
+#       ` ens` too, and, in the row with no handler around the pass,
+#       after ` in`, which the `return` follows.
 #   read by the ensure, returned variable    the value returned is the
 #       caller's, read by the body or not: it goes at the caller's end,
 #       after ` ;`.
@@ -38,7 +41,7 @@
 # Skipped: a block that is a function of its own (its `return` leaves as
 # a flow, through the handlers), a jump by `retry` (the "retried" rows
 # jump by `return` and `break` out of a `begin` that is retried), and a
-# copy of a callee inlined under the `ensure`.
+# copy of a callee that holds the jump, inlined under the `ensure`.
 class Res
   @name: String
   def initialize(@name: String); end
@@ -47,7 +50,8 @@ class Res
     print " #{@name}"
   end
 end
-# (Each has a `rescue` of its own, so that none is inlined.)
+# (Each has a `rescue` of its own, so that none is inlined; `box`, further
+# down, is the one that is.)
 def mk(n: String) -> Res
   begin
     Res.new(n)
@@ -317,6 +321,58 @@ def later_not_taken(n: Int) -> Void
   end
 end
 
+# The variable is first written in an `ensure` body inside the pass,
+# after a `return` there that a later round takes (#2137). Under the
+# outer `ensure` the row was right before the fix too: the pass's own
+# handler kept the variable's register.
+def later_in_ensure(n: Int) -> Void
+  begin
+    [1].each do |i|
+      k = 0
+      while k < 2
+        begin
+          k += 1
+        ensure
+          return if k == 2 && n > 0
+          t = mk("t")
+        end
+      end
+    end
+  ensure
+    print " ens"
+  end
+end
+
+# The same with no handler around the pass, and a callee copied on the
+# way to the `return` (`box`, the one helper here that is inlined): the
+# variable lives to the `return`, after ` in` (#2137: the copy's register
+# took the variable's number, and the copy's clear of its registers
+# released the value). The row shows the fault only while the copy is
+# given that number: the missing `Release` itself is what the verifier's
+# rule on releases at exits reports (#2060).
+class Box
+  @v: Int
+  def initialize(@v: Int); end
+end
+def box(n: Int) -> Box = Box.new(n)
+def later_in_ensure_bare(n: Int) -> Void
+  [1].each do |i|
+    k = 0
+    while k < 2
+      begin
+        k += 1
+      ensure
+        if k == 2 && n > 0
+          u = box(k)
+          print " in"
+          return
+        end
+        t = mk("t")
+      end
+    end
+  end
+end
+
 # #2039's two shapes as filed, with two passes' values (the order on each
 # side of ` ens` is what is implemented).
 def outer_ens(n: Int) -> Void
@@ -368,5 +424,7 @@ row("written later nested return", ->(n: Int) { later_nested(n) })
 row("written later retried return", ->(n: Int) { later_retried(n) })
 row("written later retried break", ->(n: Int) { later_break(n) })
 row("written later, not taken", ->(n: Int) { later_not_taken(n) })
+row("written later in an ensure return", ->(n: Int) { later_in_ensure(n) })
+row("written later in an ensure, no handler", ->(n: Int) { later_in_ensure_bare(n) })
 row("two passes return", ->(n: Int) { outer_ens(n) })
 row("two passes between return", ->(n: Int) { between_ens(n) })
