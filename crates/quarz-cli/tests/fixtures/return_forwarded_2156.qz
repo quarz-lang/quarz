@@ -1,0 +1,990 @@
+# #2156, #2060 (decided 2026-12-26): a callee that holds a variable and
+# forwards its block on some path, given a block that jumps out, called
+# from a block under a handler of that block.
+#
+# The forwarding callee is copied into the block first, its closure made
+# at the forward; a later pass copies the forwarded callee with that
+# block. The rewrite of a copied `return` releases none of a block
+# caller's variables under a handler of it: the handler's paths release
+# the variables the lowering made, but have no `Release` of the copy's
+# variable. So the call stays a call there where a register the QIR
+# verifier's exits rule watches is held (`held_at_returns`).
+#
+# Before, a debug build stopped on `plain`, `param`, `elems` and `bare`
+# with a report of that rule, and a release build finalized `bare`'s
+# argument (a callee that holds only its parameter) before the block's
+# body where the block returns under the block caller's `ensure`; with
+# callees under handlers copied (#2060 item D) `made` would release the
+# callee's variable there too.
+#
+# Each row runs a function with a `K` (copied where the inliner copies)
+# beside the same with a `Called`, which `Sub` overrides (always a
+# call), and the two print the same. Expected, from docs/03 section 4:
+# the callee's variable lives to the callee's end, so its `~` comes
+# after the block's body (` body2`); what a `return`, a `break` or an
+# exception releases is finalized before what catches it goes on, so
+# before ` ensure`, ` rescued` and ` =`. A value with no `deinitialize`
+# (`plain`) prints nothing. The caller's own variable `w` goes after the
+# `ensure` body that may read it, before ` =`.
+class Res
+  @name: String
+  def initialize(@name: String); end
+  def name -> String = @name
+  def deinitialize -> Void
+    print " ~#{@name}"
+  end
+end
+class Plain
+  @n: Int
+  def initialize(@n: Int); end
+  def n -> Int = @n
+end
+class Outer
+  def cl(&blk: (Int) -> Int) -> Int
+    yield 1
+  end
+end
+class OuterSub < Outer
+  override def cl(&blk: (Int) -> Int) -> Int
+    yield 1
+  end
+end
+def risky(c: Bool) -> Int
+  raise ArgumentError, "risky" if c
+  1
+end
+class K
+  def h3(&blk: (Int) -> Int) -> Int
+    yield 2
+  end
+  def made(n: Int, &blk: (Int) -> Int) -> Int
+    a = Res.new("a")
+    if n == 9
+      yield 1
+    else
+      h3(&blk)
+    end
+  end
+  def plain(n: Int, &blk: (Int) -> Int) -> Int
+    a = Plain.new(n)
+    if n == 9
+      yield 1
+    else
+      h3(&blk)
+    end
+  end
+  def param(r: Res, n: Int, &blk: (Int) -> Int) -> Int
+    a = r
+    if n == 9
+      yield 1
+    else
+      h3(&blk)
+    end
+  end
+  def bare(r: Res, n: Int, &blk: (Int) -> Int) -> Int
+    if n == 9
+      yield 1
+    else
+      h3(&blk)
+    end
+  end
+  def elems(rs: Array[Res], n: Int, &blk: (Int) -> Int) -> Int
+    a = rs
+    if n == 9
+      yield 1
+    else
+      h3(&blk)
+    end
+  end
+end
+class Called
+  def h3(&blk: (Int) -> Int) -> Int
+    yield 2
+  end
+  def made(n: Int, &blk: (Int) -> Int) -> Int
+    a = Res.new("a")
+    if n == 9
+      yield 1
+    else
+      h3(&blk)
+    end
+  end
+  def plain(n: Int, &blk: (Int) -> Int) -> Int
+    a = Plain.new(n)
+    if n == 9
+      yield 1
+    else
+      h3(&blk)
+    end
+  end
+  def param(r: Res, n: Int, &blk: (Int) -> Int) -> Int
+    a = r
+    if n == 9
+      yield 1
+    else
+      h3(&blk)
+    end
+  end
+  def bare(r: Res, n: Int, &blk: (Int) -> Int) -> Int
+    if n == 9
+      yield 1
+    else
+      h3(&blk)
+    end
+  end
+  def elems(rs: Array[Res], n: Int, &blk: (Int) -> Int) -> Int
+    a = rs
+    if n == 9
+      yield 1
+    else
+      h3(&blk)
+    end
+  end
+end
+class Sub < Called
+  override def h3(&blk: (Int) -> Int) -> Int
+    yield 2
+  end
+  override def made(n: Int, &blk: (Int) -> Int) -> Int
+    a = Res.new("a")
+    if n == 9
+      yield 1
+    else
+      h3(&blk)
+    end
+  end
+  override def plain(n: Int, &blk: (Int) -> Int) -> Int
+    a = Plain.new(n)
+    if n == 9
+      yield 1
+    else
+      h3(&blk)
+    end
+  end
+  override def param(r: Res, n: Int, &blk: (Int) -> Int) -> Int
+    a = r
+    if n == 9
+      yield 1
+    else
+      h3(&blk)
+    end
+  end
+  override def bare(r: Res, n: Int, &blk: (Int) -> Int) -> Int
+    if n == 9
+      yield 1
+    else
+      h3(&blk)
+    end
+  end
+  override def elems(rs: Array[Res], n: Int, &blk: (Int) -> Int) -> Int
+    a = rs
+    if n == 9
+      yield 1
+    else
+      h3(&blk)
+    end
+  end
+end
+def made_return_ensure_copy(k: K, h: Outer, n: Int) -> Int
+  h.cl do |z|
+    w = Res.new("w")
+    begin
+      k.made(n) { |i| print " body#{i}"; return 5 }
+    ensure
+      print " ensure#{w.name.size}"
+    end
+  end
+  0
+end
+def made_return_ensure_call(k: Called, h: Outer, n: Int) -> Int
+  h.cl do |z|
+    w = Res.new("w")
+    begin
+      k.made(n) { |i| print " body#{i}"; return 5 }
+    ensure
+      print " ensure#{w.name.size}"
+    end
+  end
+  0
+end
+def made_return_rescue_copy(k: K, h: Outer, n: Int) -> Int
+  h.cl do |z|
+    w = Res.new("w")
+    begin
+      k.made(n) { |i| print " body#{i}"; return 5 }
+    rescue ArgumentError
+      print " rescued#{w.name.size}"
+      3
+    end
+  end
+  0
+end
+def made_return_rescue_call(k: Called, h: Outer, n: Int) -> Int
+  h.cl do |z|
+    w = Res.new("w")
+    begin
+      k.made(n) { |i| print " body#{i}"; return 5 }
+    rescue ArgumentError
+      print " rescued#{w.name.size}"
+      3
+    end
+  end
+  0
+end
+def made_return_both_copy(k: K, h: Outer, n: Int) -> Int
+  h.cl do |z|
+    w = Res.new("w")
+    begin
+      k.made(n) { |i| print " body#{i}"; return 5 }
+    rescue ArgumentError
+      print " rescued"
+      3
+    ensure
+      print " ensure#{w.name.size}"
+    end
+  end
+  0
+end
+def made_return_both_call(k: Called, h: Outer, n: Int) -> Int
+  h.cl do |z|
+    w = Res.new("w")
+    begin
+      k.made(n) { |i| print " body#{i}"; return 5 }
+    rescue ArgumentError
+      print " rescued"
+      3
+    ensure
+      print " ensure#{w.name.size}"
+    end
+  end
+  0
+end
+def made_returnif_ensure_copy(k: K, h: Outer, n: Int) -> Int
+  h.cl do |z|
+    w = Res.new("w")
+    begin
+      k.made(n) { |i| print " body#{i}"; return 5 if n == 1; 6 }
+    ensure
+      print " ensure#{w.name.size}"
+    end
+  end
+  0
+end
+def made_returnif_ensure_call(k: Called, h: Outer, n: Int) -> Int
+  h.cl do |z|
+    w = Res.new("w")
+    begin
+      k.made(n) { |i| print " body#{i}"; return 5 if n == 1; 6 }
+    ensure
+      print " ensure#{w.name.size}"
+    end
+  end
+  0
+end
+def made_returnif_rescue_copy(k: K, h: Outer, n: Int) -> Int
+  h.cl do |z|
+    w = Res.new("w")
+    begin
+      k.made(n) { |i| print " body#{i}"; return 5 if n == 1; 6 }
+    rescue ArgumentError
+      print " rescued#{w.name.size}"
+      3
+    end
+  end
+  0
+end
+def made_returnif_rescue_call(k: Called, h: Outer, n: Int) -> Int
+  h.cl do |z|
+    w = Res.new("w")
+    begin
+      k.made(n) { |i| print " body#{i}"; return 5 if n == 1; 6 }
+    rescue ArgumentError
+      print " rescued#{w.name.size}"
+      3
+    end
+  end
+  0
+end
+def made_returnif_both_copy(k: K, h: Outer, n: Int) -> Int
+  h.cl do |z|
+    w = Res.new("w")
+    begin
+      k.made(n) { |i| print " body#{i}"; return 5 if n == 1; 6 }
+    rescue ArgumentError
+      print " rescued"
+      3
+    ensure
+      print " ensure#{w.name.size}"
+    end
+  end
+  0
+end
+def made_returnif_both_call(k: Called, h: Outer, n: Int) -> Int
+  h.cl do |z|
+    w = Res.new("w")
+    begin
+      k.made(n) { |i| print " body#{i}"; return 5 if n == 1; 6 }
+    rescue ArgumentError
+      print " rescued"
+      3
+    ensure
+      print " ensure#{w.name.size}"
+    end
+  end
+  0
+end
+def made_break_ensure_copy(k: K, h: Outer, n: Int) -> Int
+  h.cl do |z|
+    w = Res.new("w")
+    begin
+      k.made(n) { |i| print " body#{i}"; break 5 }
+    ensure
+      print " ensure#{w.name.size}"
+    end
+  end
+  0
+end
+def made_break_ensure_call(k: Called, h: Outer, n: Int) -> Int
+  h.cl do |z|
+    w = Res.new("w")
+    begin
+      k.made(n) { |i| print " body#{i}"; break 5 }
+    ensure
+      print " ensure#{w.name.size}"
+    end
+  end
+  0
+end
+def made_break_rescue_copy(k: K, h: Outer, n: Int) -> Int
+  h.cl do |z|
+    w = Res.new("w")
+    begin
+      k.made(n) { |i| print " body#{i}"; break 5 }
+    rescue ArgumentError
+      print " rescued#{w.name.size}"
+      3
+    end
+  end
+  0
+end
+def made_break_rescue_call(k: Called, h: Outer, n: Int) -> Int
+  h.cl do |z|
+    w = Res.new("w")
+    begin
+      k.made(n) { |i| print " body#{i}"; break 5 }
+    rescue ArgumentError
+      print " rescued#{w.name.size}"
+      3
+    end
+  end
+  0
+end
+def made_break_both_copy(k: K, h: Outer, n: Int) -> Int
+  h.cl do |z|
+    w = Res.new("w")
+    begin
+      k.made(n) { |i| print " body#{i}"; break 5 }
+    rescue ArgumentError
+      print " rescued"
+      3
+    ensure
+      print " ensure#{w.name.size}"
+    end
+  end
+  0
+end
+def made_break_both_call(k: Called, h: Outer, n: Int) -> Int
+  h.cl do |z|
+    w = Res.new("w")
+    begin
+      k.made(n) { |i| print " body#{i}"; break 5 }
+    rescue ArgumentError
+      print " rescued"
+      3
+    ensure
+      print " ensure#{w.name.size}"
+    end
+  end
+  0
+end
+def made_raise_rescue_copy(k: K, h: Outer, n: Int) -> Int
+  h.cl do |z|
+    w = Res.new("w")
+    begin
+      k.made(n) { |i| print " body#{i}"; risky(n == 1) }
+    rescue ArgumentError
+      print " rescued#{w.name.size}"
+      3
+    end
+  end
+  0
+end
+def made_raise_rescue_call(k: Called, h: Outer, n: Int) -> Int
+  h.cl do |z|
+    w = Res.new("w")
+    begin
+      k.made(n) { |i| print " body#{i}"; risky(n == 1) }
+    rescue ArgumentError
+      print " rescued#{w.name.size}"
+      3
+    end
+  end
+  0
+end
+def made_raise_both_copy(k: K, h: Outer, n: Int) -> Int
+  h.cl do |z|
+    w = Res.new("w")
+    begin
+      k.made(n) { |i| print " body#{i}"; risky(n == 1) }
+    rescue ArgumentError
+      print " rescued"
+      3
+    ensure
+      print " ensure#{w.name.size}"
+    end
+  end
+  0
+end
+def made_raise_both_call(k: Called, h: Outer, n: Int) -> Int
+  h.cl do |z|
+    w = Res.new("w")
+    begin
+      k.made(n) { |i| print " body#{i}"; risky(n == 1) }
+    rescue ArgumentError
+      print " rescued"
+      3
+    ensure
+      print " ensure#{w.name.size}"
+    end
+  end
+  0
+end
+def plain_return_ensure_copy(k: K, h: Outer, n: Int) -> Int
+  h.cl do |z|
+    w = Res.new("w")
+    begin
+      k.plain(n) { |i| print " body#{i}"; return 5 }
+    ensure
+      print " ensure#{w.name.size}"
+    end
+  end
+  0
+end
+def plain_return_ensure_call(k: Called, h: Outer, n: Int) -> Int
+  h.cl do |z|
+    w = Res.new("w")
+    begin
+      k.plain(n) { |i| print " body#{i}"; return 5 }
+    ensure
+      print " ensure#{w.name.size}"
+    end
+  end
+  0
+end
+def plain_return_rescue_copy(k: K, h: Outer, n: Int) -> Int
+  h.cl do |z|
+    w = Res.new("w")
+    begin
+      k.plain(n) { |i| print " body#{i}"; return 5 }
+    rescue ArgumentError
+      print " rescued#{w.name.size}"
+      3
+    end
+  end
+  0
+end
+def plain_return_rescue_call(k: Called, h: Outer, n: Int) -> Int
+  h.cl do |z|
+    w = Res.new("w")
+    begin
+      k.plain(n) { |i| print " body#{i}"; return 5 }
+    rescue ArgumentError
+      print " rescued#{w.name.size}"
+      3
+    end
+  end
+  0
+end
+def plain_break_ensure_copy(k: K, h: Outer, n: Int) -> Int
+  h.cl do |z|
+    w = Res.new("w")
+    begin
+      k.plain(n) { |i| print " body#{i}"; break 5 }
+    ensure
+      print " ensure#{w.name.size}"
+    end
+  end
+  0
+end
+def plain_break_ensure_call(k: Called, h: Outer, n: Int) -> Int
+  h.cl do |z|
+    w = Res.new("w")
+    begin
+      k.plain(n) { |i| print " body#{i}"; break 5 }
+    ensure
+      print " ensure#{w.name.size}"
+    end
+  end
+  0
+end
+def plain_break_rescue_copy(k: K, h: Outer, n: Int) -> Int
+  h.cl do |z|
+    w = Res.new("w")
+    begin
+      k.plain(n) { |i| print " body#{i}"; break 5 }
+    rescue ArgumentError
+      print " rescued#{w.name.size}"
+      3
+    end
+  end
+  0
+end
+def plain_break_rescue_call(k: Called, h: Outer, n: Int) -> Int
+  h.cl do |z|
+    w = Res.new("w")
+    begin
+      k.plain(n) { |i| print " body#{i}"; break 5 }
+    rescue ArgumentError
+      print " rescued#{w.name.size}"
+      3
+    end
+  end
+  0
+end
+def plain_raise_rescue_copy(k: K, h: Outer, n: Int) -> Int
+  h.cl do |z|
+    w = Res.new("w")
+    begin
+      k.plain(n) { |i| print " body#{i}"; risky(n == 1) }
+    rescue ArgumentError
+      print " rescued#{w.name.size}"
+      3
+    end
+  end
+  0
+end
+def plain_raise_rescue_call(k: Called, h: Outer, n: Int) -> Int
+  h.cl do |z|
+    w = Res.new("w")
+    begin
+      k.plain(n) { |i| print " body#{i}"; risky(n == 1) }
+    rescue ArgumentError
+      print " rescued#{w.name.size}"
+      3
+    end
+  end
+  0
+end
+def param_return_ensure_copy(k: K, h: Outer, n: Int) -> Int
+  h.cl do |z|
+    w = Res.new("w")
+    begin
+      k.param(Res.new("a"), n) { |i| print " body#{i}"; return 5 }
+    ensure
+      print " ensure#{w.name.size}"
+    end
+  end
+  0
+end
+def param_return_ensure_call(k: Called, h: Outer, n: Int) -> Int
+  h.cl do |z|
+    w = Res.new("w")
+    begin
+      k.param(Res.new("a"), n) { |i| print " body#{i}"; return 5 }
+    ensure
+      print " ensure#{w.name.size}"
+    end
+  end
+  0
+end
+def param_return_rescue_copy(k: K, h: Outer, n: Int) -> Int
+  h.cl do |z|
+    w = Res.new("w")
+    begin
+      k.param(Res.new("a"), n) { |i| print " body#{i}"; return 5 }
+    rescue ArgumentError
+      print " rescued#{w.name.size}"
+      3
+    end
+  end
+  0
+end
+def param_return_rescue_call(k: Called, h: Outer, n: Int) -> Int
+  h.cl do |z|
+    w = Res.new("w")
+    begin
+      k.param(Res.new("a"), n) { |i| print " body#{i}"; return 5 }
+    rescue ArgumentError
+      print " rescued#{w.name.size}"
+      3
+    end
+  end
+  0
+end
+def param_break_ensure_copy(k: K, h: Outer, n: Int) -> Int
+  h.cl do |z|
+    w = Res.new("w")
+    begin
+      k.param(Res.new("a"), n) { |i| print " body#{i}"; break 5 }
+    ensure
+      print " ensure#{w.name.size}"
+    end
+  end
+  0
+end
+def param_break_ensure_call(k: Called, h: Outer, n: Int) -> Int
+  h.cl do |z|
+    w = Res.new("w")
+    begin
+      k.param(Res.new("a"), n) { |i| print " body#{i}"; break 5 }
+    ensure
+      print " ensure#{w.name.size}"
+    end
+  end
+  0
+end
+def param_break_rescue_copy(k: K, h: Outer, n: Int) -> Int
+  h.cl do |z|
+    w = Res.new("w")
+    begin
+      k.param(Res.new("a"), n) { |i| print " body#{i}"; break 5 }
+    rescue ArgumentError
+      print " rescued#{w.name.size}"
+      3
+    end
+  end
+  0
+end
+def param_break_rescue_call(k: Called, h: Outer, n: Int) -> Int
+  h.cl do |z|
+    w = Res.new("w")
+    begin
+      k.param(Res.new("a"), n) { |i| print " body#{i}"; break 5 }
+    rescue ArgumentError
+      print " rescued#{w.name.size}"
+      3
+    end
+  end
+  0
+end
+def param_raise_rescue_copy(k: K, h: Outer, n: Int) -> Int
+  h.cl do |z|
+    w = Res.new("w")
+    begin
+      k.param(Res.new("a"), n) { |i| print " body#{i}"; risky(n == 1) }
+    rescue ArgumentError
+      print " rescued#{w.name.size}"
+      3
+    end
+  end
+  0
+end
+def param_raise_rescue_call(k: Called, h: Outer, n: Int) -> Int
+  h.cl do |z|
+    w = Res.new("w")
+    begin
+      k.param(Res.new("a"), n) { |i| print " body#{i}"; risky(n == 1) }
+    rescue ArgumentError
+      print " rescued#{w.name.size}"
+      3
+    end
+  end
+  0
+end
+def bare_return_ensure_copy(k: K, h: Outer, n: Int) -> Int
+  h.cl do |z|
+    w = Res.new("w")
+    begin
+      k.bare(Res.new("a"), n) { |i| print " body#{i}"; return 5 }
+    ensure
+      print " ensure#{w.name.size}"
+    end
+  end
+  0
+end
+def bare_return_ensure_call(k: Called, h: Outer, n: Int) -> Int
+  h.cl do |z|
+    w = Res.new("w")
+    begin
+      k.bare(Res.new("a"), n) { |i| print " body#{i}"; return 5 }
+    ensure
+      print " ensure#{w.name.size}"
+    end
+  end
+  0
+end
+def bare_return_rescue_copy(k: K, h: Outer, n: Int) -> Int
+  h.cl do |z|
+    w = Res.new("w")
+    begin
+      k.bare(Res.new("a"), n) { |i| print " body#{i}"; return 5 }
+    rescue ArgumentError
+      print " rescued#{w.name.size}"
+      3
+    end
+  end
+  0
+end
+def bare_return_rescue_call(k: Called, h: Outer, n: Int) -> Int
+  h.cl do |z|
+    w = Res.new("w")
+    begin
+      k.bare(Res.new("a"), n) { |i| print " body#{i}"; return 5 }
+    rescue ArgumentError
+      print " rescued#{w.name.size}"
+      3
+    end
+  end
+  0
+end
+def bare_break_ensure_copy(k: K, h: Outer, n: Int) -> Int
+  h.cl do |z|
+    w = Res.new("w")
+    begin
+      k.bare(Res.new("a"), n) { |i| print " body#{i}"; break 5 }
+    ensure
+      print " ensure#{w.name.size}"
+    end
+  end
+  0
+end
+def bare_break_ensure_call(k: Called, h: Outer, n: Int) -> Int
+  h.cl do |z|
+    w = Res.new("w")
+    begin
+      k.bare(Res.new("a"), n) { |i| print " body#{i}"; break 5 }
+    ensure
+      print " ensure#{w.name.size}"
+    end
+  end
+  0
+end
+def bare_break_rescue_copy(k: K, h: Outer, n: Int) -> Int
+  h.cl do |z|
+    w = Res.new("w")
+    begin
+      k.bare(Res.new("a"), n) { |i| print " body#{i}"; break 5 }
+    rescue ArgumentError
+      print " rescued#{w.name.size}"
+      3
+    end
+  end
+  0
+end
+def bare_break_rescue_call(k: Called, h: Outer, n: Int) -> Int
+  h.cl do |z|
+    w = Res.new("w")
+    begin
+      k.bare(Res.new("a"), n) { |i| print " body#{i}"; break 5 }
+    rescue ArgumentError
+      print " rescued#{w.name.size}"
+      3
+    end
+  end
+  0
+end
+def bare_raise_rescue_copy(k: K, h: Outer, n: Int) -> Int
+  h.cl do |z|
+    w = Res.new("w")
+    begin
+      k.bare(Res.new("a"), n) { |i| print " body#{i}"; risky(n == 1) }
+    rescue ArgumentError
+      print " rescued#{w.name.size}"
+      3
+    end
+  end
+  0
+end
+def bare_raise_rescue_call(k: Called, h: Outer, n: Int) -> Int
+  h.cl do |z|
+    w = Res.new("w")
+    begin
+      k.bare(Res.new("a"), n) { |i| print " body#{i}"; risky(n == 1) }
+    rescue ArgumentError
+      print " rescued#{w.name.size}"
+      3
+    end
+  end
+  0
+end
+def elems_return_ensure_copy(k: K, h: Outer, n: Int) -> Int
+  h.cl do |z|
+    w = Res.new("w")
+    begin
+      k.elems([Res.new("a")], n) { |i| print " body#{i}"; return 5 }
+    ensure
+      print " ensure#{w.name.size}"
+    end
+  end
+  0
+end
+def elems_return_ensure_call(k: Called, h: Outer, n: Int) -> Int
+  h.cl do |z|
+    w = Res.new("w")
+    begin
+      k.elems([Res.new("a")], n) { |i| print " body#{i}"; return 5 }
+    ensure
+      print " ensure#{w.name.size}"
+    end
+  end
+  0
+end
+def elems_return_rescue_copy(k: K, h: Outer, n: Int) -> Int
+  h.cl do |z|
+    w = Res.new("w")
+    begin
+      k.elems([Res.new("a")], n) { |i| print " body#{i}"; return 5 }
+    rescue ArgumentError
+      print " rescued#{w.name.size}"
+      3
+    end
+  end
+  0
+end
+def elems_return_rescue_call(k: Called, h: Outer, n: Int) -> Int
+  h.cl do |z|
+    w = Res.new("w")
+    begin
+      k.elems([Res.new("a")], n) { |i| print " body#{i}"; return 5 }
+    rescue ArgumentError
+      print " rescued#{w.name.size}"
+      3
+    end
+  end
+  0
+end
+def elems_break_ensure_copy(k: K, h: Outer, n: Int) -> Int
+  h.cl do |z|
+    w = Res.new("w")
+    begin
+      k.elems([Res.new("a")], n) { |i| print " body#{i}"; break 5 }
+    ensure
+      print " ensure#{w.name.size}"
+    end
+  end
+  0
+end
+def elems_break_ensure_call(k: Called, h: Outer, n: Int) -> Int
+  h.cl do |z|
+    w = Res.new("w")
+    begin
+      k.elems([Res.new("a")], n) { |i| print " body#{i}"; break 5 }
+    ensure
+      print " ensure#{w.name.size}"
+    end
+  end
+  0
+end
+def elems_break_rescue_copy(k: K, h: Outer, n: Int) -> Int
+  h.cl do |z|
+    w = Res.new("w")
+    begin
+      k.elems([Res.new("a")], n) { |i| print " body#{i}"; break 5 }
+    rescue ArgumentError
+      print " rescued#{w.name.size}"
+      3
+    end
+  end
+  0
+end
+def elems_break_rescue_call(k: Called, h: Outer, n: Int) -> Int
+  h.cl do |z|
+    w = Res.new("w")
+    begin
+      k.elems([Res.new("a")], n) { |i| print " body#{i}"; break 5 }
+    rescue ArgumentError
+      print " rescued#{w.name.size}"
+      3
+    end
+  end
+  0
+end
+def elems_raise_rescue_copy(k: K, h: Outer, n: Int) -> Int
+  h.cl do |z|
+    w = Res.new("w")
+    begin
+      k.elems([Res.new("a")], n) { |i| print " body#{i}"; risky(n == 1) }
+    rescue ArgumentError
+      print " rescued#{w.name.size}"
+      3
+    end
+  end
+  0
+end
+def elems_raise_rescue_call(k: Called, h: Outer, n: Int) -> Int
+  h.cl do |z|
+    w = Res.new("w")
+    begin
+      k.elems([Res.new("a")], n) { |i| print " body#{i}"; risky(n == 1) }
+    rescue ArgumentError
+      print " rescued#{w.name.size}"
+      3
+    end
+  end
+  0
+end
+k = K.new
+c: Called = Sub.new
+h: Outer = OuterSub.new
+print "made return ensure, copied:"; v = made_return_ensure_copy(k, h, 1); puts " =#{v}"
+print "made return ensure, called:"; v = made_return_ensure_call(c, h, 1); puts " =#{v}"
+print "made return rescue, copied:"; v = made_return_rescue_copy(k, h, 1); puts " =#{v}"
+print "made return rescue, called:"; v = made_return_rescue_call(c, h, 1); puts " =#{v}"
+print "made return both, copied:"; v = made_return_both_copy(k, h, 1); puts " =#{v}"
+print "made return both, called:"; v = made_return_both_call(c, h, 1); puts " =#{v}"
+print "made returnif ensure, copied:"; v = made_returnif_ensure_copy(k, h, 1); puts " =#{v}"
+print "made returnif ensure, called:"; v = made_returnif_ensure_call(c, h, 1); puts " =#{v}"
+print "made returnif rescue, copied:"; v = made_returnif_rescue_copy(k, h, 1); puts " =#{v}"
+print "made returnif rescue, called:"; v = made_returnif_rescue_call(c, h, 1); puts " =#{v}"
+print "made returnif both, copied:"; v = made_returnif_both_copy(k, h, 1); puts " =#{v}"
+print "made returnif both, called:"; v = made_returnif_both_call(c, h, 1); puts " =#{v}"
+print "made break ensure, copied:"; v = made_break_ensure_copy(k, h, 1); puts " =#{v}"
+print "made break ensure, called:"; v = made_break_ensure_call(c, h, 1); puts " =#{v}"
+print "made break rescue, copied:"; v = made_break_rescue_copy(k, h, 1); puts " =#{v}"
+print "made break rescue, called:"; v = made_break_rescue_call(c, h, 1); puts " =#{v}"
+print "made break both, copied:"; v = made_break_both_copy(k, h, 1); puts " =#{v}"
+print "made break both, called:"; v = made_break_both_call(c, h, 1); puts " =#{v}"
+print "made raise rescue, copied:"; v = made_raise_rescue_copy(k, h, 1); puts " =#{v}"
+print "made raise rescue, called:"; v = made_raise_rescue_call(c, h, 1); puts " =#{v}"
+print "made raise both, copied:"; v = made_raise_both_copy(k, h, 1); puts " =#{v}"
+print "made raise both, called:"; v = made_raise_both_call(c, h, 1); puts " =#{v}"
+print "plain return ensure, copied:"; v = plain_return_ensure_copy(k, h, 1); puts " =#{v}"
+print "plain return ensure, called:"; v = plain_return_ensure_call(c, h, 1); puts " =#{v}"
+print "plain return rescue, copied:"; v = plain_return_rescue_copy(k, h, 1); puts " =#{v}"
+print "plain return rescue, called:"; v = plain_return_rescue_call(c, h, 1); puts " =#{v}"
+print "plain break ensure, copied:"; v = plain_break_ensure_copy(k, h, 1); puts " =#{v}"
+print "plain break ensure, called:"; v = plain_break_ensure_call(c, h, 1); puts " =#{v}"
+print "plain break rescue, copied:"; v = plain_break_rescue_copy(k, h, 1); puts " =#{v}"
+print "plain break rescue, called:"; v = plain_break_rescue_call(c, h, 1); puts " =#{v}"
+print "plain raise rescue, copied:"; v = plain_raise_rescue_copy(k, h, 1); puts " =#{v}"
+print "plain raise rescue, called:"; v = plain_raise_rescue_call(c, h, 1); puts " =#{v}"
+print "param return ensure, copied:"; v = param_return_ensure_copy(k, h, 1); puts " =#{v}"
+print "param return ensure, called:"; v = param_return_ensure_call(c, h, 1); puts " =#{v}"
+print "param return rescue, copied:"; v = param_return_rescue_copy(k, h, 1); puts " =#{v}"
+print "param return rescue, called:"; v = param_return_rescue_call(c, h, 1); puts " =#{v}"
+print "param break ensure, copied:"; v = param_break_ensure_copy(k, h, 1); puts " =#{v}"
+print "param break ensure, called:"; v = param_break_ensure_call(c, h, 1); puts " =#{v}"
+print "param break rescue, copied:"; v = param_break_rescue_copy(k, h, 1); puts " =#{v}"
+print "param break rescue, called:"; v = param_break_rescue_call(c, h, 1); puts " =#{v}"
+print "param raise rescue, copied:"; v = param_raise_rescue_copy(k, h, 1); puts " =#{v}"
+print "param raise rescue, called:"; v = param_raise_rescue_call(c, h, 1); puts " =#{v}"
+print "bare return ensure, copied:"; v = bare_return_ensure_copy(k, h, 1); puts " =#{v}"
+print "bare return ensure, called:"; v = bare_return_ensure_call(c, h, 1); puts " =#{v}"
+print "bare return rescue, copied:"; v = bare_return_rescue_copy(k, h, 1); puts " =#{v}"
+print "bare return rescue, called:"; v = bare_return_rescue_call(c, h, 1); puts " =#{v}"
+print "bare break ensure, copied:"; v = bare_break_ensure_copy(k, h, 1); puts " =#{v}"
+print "bare break ensure, called:"; v = bare_break_ensure_call(c, h, 1); puts " =#{v}"
+print "bare break rescue, copied:"; v = bare_break_rescue_copy(k, h, 1); puts " =#{v}"
+print "bare break rescue, called:"; v = bare_break_rescue_call(c, h, 1); puts " =#{v}"
+print "bare raise rescue, copied:"; v = bare_raise_rescue_copy(k, h, 1); puts " =#{v}"
+print "bare raise rescue, called:"; v = bare_raise_rescue_call(c, h, 1); puts " =#{v}"
+print "elems return ensure, copied:"; v = elems_return_ensure_copy(k, h, 1); puts " =#{v}"
+print "elems return ensure, called:"; v = elems_return_ensure_call(c, h, 1); puts " =#{v}"
+print "elems return rescue, copied:"; v = elems_return_rescue_copy(k, h, 1); puts " =#{v}"
+print "elems return rescue, called:"; v = elems_return_rescue_call(c, h, 1); puts " =#{v}"
+print "elems break ensure, copied:"; v = elems_break_ensure_copy(k, h, 1); puts " =#{v}"
+print "elems break ensure, called:"; v = elems_break_ensure_call(c, h, 1); puts " =#{v}"
+print "elems break rescue, copied:"; v = elems_break_rescue_copy(k, h, 1); puts " =#{v}"
+print "elems break rescue, called:"; v = elems_break_rescue_call(c, h, 1); puts " =#{v}"
+print "elems raise rescue, copied:"; v = elems_raise_rescue_copy(k, h, 1); puts " =#{v}"
+print "elems raise rescue, called:"; v = elems_raise_rescue_call(c, h, 1); puts " =#{v}"

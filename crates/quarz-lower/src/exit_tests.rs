@@ -45,6 +45,34 @@ def return_under_rescue(k: K, n: Int) -> Int
   end
   0
 end
+def return_under_ensure(k: K, n: Int) -> Int
+  [1].map do |x|
+    w = Res.new("w")
+    begin
+      k.run { return 7 + x } if n == 1
+    ensure
+      print w.name
+    end
+    x
+  end
+  0
+end
+def return_in_clause(k: K, n: Int) -> Int
+  [1].map do |x|
+    w = Res.new("w")
+    begin
+      begin
+        risky(n == 1)
+      rescue => e
+        k.run { return 7 + x }
+      end
+    ensure
+      print " ensure"
+    end
+    x
+  end
+  0
+end
 def return_beside_variable(k: K, n: Int) -> Int
   w = Res.new("w")
   k.run { return 5 } if n == 1
@@ -85,19 +113,19 @@ def copied_break(k: K, n: Int) -> Int
 end
 def copied_return_under_ensure(k: K, n: Int) -> Int
   [1].map do |x|
-    w = Res.new("blockvar")
     begin
       k.holding(Res.new("arg")) { print " in#{n + 1}"; return 7 + x }
     ensure
-      print " ensure:#{w.name}"
+      print " ensure"
     end
   end
   0
 end
 def jump_past_inner_ensure(k: K, n: Int) -> Int
   [1].map do |x|
+    k.run { x }
     begin
-      k.holding(Res.new("arg")) { return 7 + x }
+      return 7 + x
     ensure
       begin
         begin
@@ -226,9 +254,10 @@ def written_in_ensure(n: Int) -> Int
 end
 def jump_past_inner_rescue(k: K, n: Int) -> Int
   [1].map do |x|
+    k.run { x }
     v = Res.new("v")
     begin
-      k.holding(Res.new("arg")) { return 7 + x }
+      return 7 + x
     ensure
       begin
         w = Res.new("w")
@@ -278,12 +307,14 @@ def reassigned_under_begin(c: Bool) -> Int
 end
 def jump_from_rescue(k: K, n: Int) -> Int
   [1].map do |x|
+    k.run { x }
     w = Res.new("blockvar")
     begin
       begin
         risky(n == 1)
       rescue => e
-        k.holding(Res.new("arg")) { print " in#{n + 1}"; return 7 + x }
+        print " in#{n + 1}"
+        return 7 + x
       end
     ensure
       print " ensure"
@@ -341,6 +372,7 @@ p copied_return(k, 1), copied_break(k, 1), copied_return_under_ensure(k, 1)
 p jump_past_inner_rescue(k, 0), written_in_ensure(3), lends(1), jump_past_inner_ensure(k, 0), jump_under_rescue(1)
 p retried_under_rescue(1), pending_argument(1)
 p loop_array(k, 1), loop_variable(k, 1), return_under_rescue(k, 1), return_beside_variable(k, 1)
+p return_under_ensure(k, 1), return_in_clause(k, 1)
 p elements([Res.new("e")], 1), strings(["abc"]), strings, narrowed(true), falsy(true)
 "#;
 
@@ -538,7 +570,8 @@ fn a_copied_return_under_the_blocks_ensure_is_checked_after_it() {
     let s = staged();
     // The copied `return` is a `ReturnOut` that the block's `ensure`
     // takes: what it left held is reported where the handler passes the
-    // jump on.
+    // jump on. (The block holds nothing the rule watches at the call,
+    // or the call would stay one: `held_at_returns`.)
     let f = s.f("block in main#copied_return_under_ensure");
     let d = dropped(&s, f);
     let resumes = exits(f, |t| matches!(t, Term::Resume(_)));
@@ -771,16 +804,15 @@ fn a_call_stays_where_a_copied_return_would_leave_a_watched_register_held() {
     // the loop reads its array into one.
     assert!(makes_a_block(s.f("main#loop_array")));
     assert!(makes_a_block(s.f("main#loop_variable")));
-    // A block caller under its `rescue` alone: the rewrite releases
-    // none of its variables there and the jump leaves at once. Under
-    // its `ensure` the handler's cleanup has them, and the copy stays;
-    // as it does in a `rescue` clause, whose exception is the clause's
-    // variable's.
+    // A block caller under a handler of its own: the rewrite releases
+    // none of its variables there. Under its `rescue` alone the jump
+    // leaves at once; under its `ensure`, or in a `rescue` clause under
+    // one, the handler's paths release the variables the lowering made,
+    // not those of a callee copied into the block before (#2060's
+    // decision of 2026-12-26: nothing counts as released there).
     assert!(makes_a_block(s.f("block in main#return_under_rescue")));
-    assert!(!makes_a_block(
-        s.f("block in main#copied_return_under_ensure")
-    ));
-    assert!(!makes_a_block(s.f("block in main#jump_from_rescue")));
+    assert!(makes_a_block(s.f("block in main#return_under_ensure")));
+    assert!(makes_a_block(s.f("block in main#return_in_clause")));
     // A variable the rewrite releases, and a pending receiver that is a
     // temporary where the jump leaves it (#2140): copied.
     assert!(!makes_a_block(s.f("main#return_beside_variable")));
@@ -790,6 +822,8 @@ fn a_call_stays_where_a_copied_return_would_leave_a_watched_register_held() {
         "main#loop_array",
         "main#loop_variable",
         "block in main#return_under_rescue",
+        "block in main#return_under_ensure",
+        "block in main#return_in_clause",
         "main#return_beside_variable",
     ] {
         assert!(
@@ -877,14 +911,15 @@ fn the_places_decide_the_pending_arguments() {
     // removed copy alone: accepted (`what_the_lowering_makes_is_accepted`
     // has them), and reported once the places are taken away. A
     // receiver of a class with no observable release, an argument with
-    // one, a string, a chain of two copied callees, and the shape where
-    // the jump's road and an exception's share the `ensure` body.
+    // one, a string and a chain of two copied callees. (Under a block's
+    // `ensure`, `pending_under_ensure`, the call stays a call since
+    // #2060's decision of 2026-12-26: accepted, with no place to take
+    // away.)
     for name in [
         "main#pending_receiver",
         "main#pending_res",
         "main#pending_string",
         "main#pending_chain",
-        "block in main#pending_under_ensure",
     ] {
         let f = s.f(name);
         assert!(verify::released_at_exits(f, &t).is_empty(), "{name}");

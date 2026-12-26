@@ -9,12 +9,15 @@
 #   release of its own after the loop, also where the loop is over a
 #   variable (`literal`, `variable`, `result`): the call stays a call
 #   where the array's release can be observed (its elements' here);
-# - a variable of a caller that is a block, where the call is under
-#   `rescue` clauses alone of that block (`rescue`). Under the block's
-#   `ensure` the handler's cleanup has them and the callee is copied
-#   (`ensure`), as it is in a `rescue` clause's body (`clause`). (The
-#   inner block reads the outer block's parameter, so that the outer
-#   one is a block and not a loop lowered in place.)
+# - a variable of a caller that is a block, where the call is under a
+#   handler of that block: its `rescue` clauses alone (`rescue`), its
+#   `ensure` (`ensure`), a `rescue` clause's body under one (`clause`).
+#   Under an `ensure` the handler's paths release the block's own
+#   variables, but not those of a callee copied into it before
+#   (`return_forwarded_2156`), which the scopes do not tell apart: the
+#   call stays a call under any handler of the block (#2060, decided
+#   2026-12-26). (The inner block reads the outer block's parameter, so
+#   that the outer one is a block and not a loop lowered in place.)
 # A receiver whose method returns `self` into a variable (`chained`) is
 # a temporary where the `return` leaves it, and the callee is copied
 # (#2140).

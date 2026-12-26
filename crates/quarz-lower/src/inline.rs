@@ -76,12 +76,17 @@
 //! a block) the block's own exits are skipped in the same way (#2117),
 //! but for a call under a handler of that block, whose `ensure` runs on
 //! the way out and may read them: there the handler's own paths reach
-//! their `Release`s, so they are live through its region (`scope::held`
-//! guards that), and the handlers clear what the code they cover left
-//! (`handler_clear`). A `return` that
+//! the `Release`s of the variables the lowering made, so they are live
+//! through its region (`scope::held` guards that), and the handlers
+//! clear what the code they cover left (`handler_clear`). Those paths
+//! have no `Release` of a variable a copy brought into the block, so a
+//! call there stays a call where a watched register is held
+//! (`held_at_returns`). A `return` that
 //! leaves through the call a callee forwards its block to (#1278) is the
 //! forwarded closure's, not this rewrite's: it unwinds through the copy,
-//! whose registers the exit then releases with the caller's. A block
+//! whose registers the exit then releases with the caller's (once the
+//! forwarded callee is copied too, in a later pass, the `return` is
+//! this rewrite's, and the copy's variables are among `returns`). A block
 //! with a `return`
 //! is not inlined anywhere else:
 //! - under a handler (`rescue`, `ensure`) in the method: the lowering
@@ -95,10 +100,11 @@
 //! caller can hold at the jump that the exits rule
 //! (`verify::released_at_exits`) asks a `Release` for: a temporary with
 //! a `Release` of its own (the array of a loop lowered in place that
-//! the call is in, released after the loop), and, in a block under its
-//! own `rescue` clauses alone, the block's variables. Where the rule's
-//! flow finds such a register held at the call (`held_at_returns`,
-//! #2142) the call stays a call; #2144 is to release it instead.
+//! the call is in, released after the loop), and, in a block under a
+//! handler of its own, the block's variables and those of the callees
+//! copied into it. Where the rule's flow finds such a register held at
+//! the call (`held_at_returns`, #2142, #2156) the call stays a call;
+//! #2144 is to release it instead.
 //!
 //! **Handlers (#1223 S1b).** The callee's blocks keep their own
 //! handlers, renumbered with them (`base_blk + h`); a callee block with
@@ -619,15 +625,16 @@ fn return_releases(g: &Function, orig: &[Function]) -> HashMap<(usize, usize), V
 /// that holds a value there (the array of a loop lowered in place that
 /// the call is in, released after the loop). And it releases nothing of
 /// `g` where `g` is a block and the call is under a handler of it (the
-/// module doc): under an `ensure` the jump goes on in the handler,
-/// and the rule asks where that handler passes the jump on, not here
-/// (the handler's own cleanup releases the variables; where it is the
-/// cleanup of a loop's pass under the block's `rescue`, it releases
-/// the pass's and resumes under that `rescue`, where the rule does not
-/// ask for what register sharing keeps live); under `rescue` clauses
-/// alone the jump leaves `g` at once (`quarz_ir::flow_handler` finds no
-/// handler for it), the rule asks at this exit, and every variable held
-/// counts as not released.
+/// module doc), and nothing counts as released there (#2060, decided
+/// 2026-12-26): under `rescue` clauses alone the jump leaves `g` at
+/// once (`quarz_ir::flow_handler` finds no handler for it) and the rule
+/// asks at this exit; under an `ensure` the jump goes on in the
+/// handler, whose paths release the variables the lowering made, but
+/// not those of a callee copied into `g` by an earlier pass (a callee
+/// that holds a variable and forwards its block: its scope is spliced
+/// into `g`'s, and no path of the handler has its `Release`, #2156).
+/// The scopes do not say which are a copy's, so every watched register
+/// held there keeps the call.
 ///
 /// The question is the rule's own, asked before the copy is made: its
 /// flow (`verify::Unreleased`) at the call. An approximation that keeps
@@ -648,12 +655,10 @@ pub(crate) fn held_at_returns(
     (returns.iter())
         .map(|(&(b, i), released)| {
             let blk = &g.blocks[b];
-            let at_once = is_block
-                && blk.handler.is_some()
-                && quarz_ir::flow_handler(&g.blocks, blk).is_none();
+            let none = is_block && blk.handler.is_some();
             let at = flow.before(b, i);
             let held = (0..at.len())
-                .any(|r| at[r] && watched[r] && (at_once || !released.contains(&(r as Reg))));
+                .any(|r| at[r] && watched[r] && (none || !released.contains(&(r as Reg))));
             ((b, i), held)
         })
         .collect()
@@ -1411,8 +1416,11 @@ fn inline_into(
                                     // the way out and may read them (a
                                     // `rescue` alone is passed):
                                     // there the handler's own paths
-                                    // reach their `Release`s (the
-                                    // module doc).
+                                    // reach the `Release`s of what
+                                    // the lowering made, and
+                                    // `held_at_returns` kept the call
+                                    // where anything watched is held
+                                    // (the module doc).
                                     if caller_is_method || (caller_is_block && handler.is_none()) {
                                         for &src in &returns[&(bi, i)] {
                                             nb2.insts.push(Inst::Release { src });
