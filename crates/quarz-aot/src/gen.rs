@@ -332,10 +332,10 @@ pub(crate) fn gen_function<B: Builder>(
     // release at exit.
     let nwords = nregs_usize.div_ceil(64);
     let valid_vars: Vec<B::Var> = (0..nwords).map(|_| b.declare_var(Ty::I64)).collect();
-    // The argument area for direct calls: the widest callee's
-    // parameters plus its block.
-    // The argument area: the parameters of direct calls, or the
-    // fields of a data construction, are laid out there.
+    // The argument area: the parameters of direct calls (the widest
+    // callee's, plus its block; a call through a typed entry puts its
+    // boxed arguments there too, and is counted here as any other), or
+    // the fields of a data construction, are laid out there.
     let max_direct_args = f
         .blocks
         .iter()
@@ -1271,8 +1271,9 @@ fn emit_typed_activation<B: Builder>(
     b.store(own_act, own_act, L::ACT_SP as i32);
     let native = b.iconst(Ty::I8, 0);
     b.store(native, own_act, L::ACT_NATIVE as i32);
-    // Its parameter area is its own, unless it holds values lent by the
-    // caller (copied by whoever reads them).
+    // Its parameter area is its own, unless the function has boxed
+    // parameters: their slots hold nil (the function's registers took
+    // the values, `materialize`), which whoever reads them copies.
     let owned = b.iconst(Ty::I8, i64::from(owned));
     b.store(owned, own_act, L::ACT_ARGS_OWNED as i32);
     let provided: u64 = if nparams >= 64 {
@@ -2601,23 +2602,19 @@ impl<B: Builder> Gen<'_, B> {
         }
     }
 
-    /// After a typed call: a boxed argument the call reads for the last
-    /// time, lent rather than moved, is released now (and what that frees
-    /// finalized, as when the callee releases what it took).
-    fn drop_lent(&mut self, inst: &Inst, args: &[Reg], sig: &unbox::TypedSig) {
-        let Inst::Call { moved, .. } = inst else {
-            return;
-        };
-        let mut dropped = false;
-        for (i, (r, n)) in args.iter().zip(&sig.params).enumerate() {
-            if *n == unbox::Mach::Boxed && i < 15 && moved & (1 << i) != 0 {
-                self.drop_moved(*r);
-                self.states[*r as usize] = State::NonHeap;
-                dropped = true;
+    /// After a typed call: the slots of the argument area that held its
+    /// boxed arguments are released, as a call through the boxed entry
+    /// releases its area. The callee's `Arg` took each and left nil; one
+    /// it did not take (it ran out of stack before its first
+    /// instruction) is the caller's to release.
+    fn release_typed_args(&mut self, sig: &unbox::TypedSig) {
+        for (k, n) in sig.params.iter().enumerate() {
+            if *n == unbox::Mach::Boxed {
+                let p = self
+                    .b
+                    .iadd_imm(self.args_buf, (k as i64) * i64::from(VALUE_SIZE));
+                self.release_ptr(p);
             }
-        }
-        if dropped {
-            self.finalize();
         }
     }
 
@@ -3472,7 +3469,7 @@ impl<B: Builder> Gen<'_, B> {
         for (r, n) in args.iter().zip(&sig.params) {
             let st = self.states[*r as usize];
             let fine = match st {
-                // Any value: the callee gets its address.
+                // Any value: the callee gets its slot's address.
                 _ if *n == unbox::Mach::Boxed => continue,
                 _ if n.held(st) => continue,
                 State::Int | State::Float | State::Bool => self.b.iconst(Ty::I8, 0),
@@ -3504,7 +3501,11 @@ impl<B: Builder> Gen<'_, B> {
             (None, None) => self.b.iadd_imm(self.act, L::ACT_SELF as i64),
         };
         let mut call_args = vec![self.rt, self.act, self_ptr];
-        for (r, n) in args.iter().zip(&sig.params) {
+        assert!(
+            args.len() <= self.args_cap,
+            "a typed call lays out more parameters than the argument area holds"
+        );
+        for (k, (r, n)) in args.iter().zip(&sig.params).enumerate() {
             let v = match (self.states[*r as usize], n) {
                 (State::Int, unbox::Mach::Int) => self.b.use_var(self.ivar(*r)),
                 (State::Float, unbox::Mach::Float) => self.b.use_var(self.fvar(*r)),
@@ -3517,11 +3518,26 @@ impl<B: Builder> Gen<'_, B> {
                     self.ensure_home(*r);
                     self.b.load(Ty::I8, self.regs, reg_off(*r) + BOOL_OFF)
                 }
-                // The value stays the caller's: its address is lent.
+                // The value becomes the callee's, as in a call through
+                // the boxed entry (`direct_call`): given in a slot of
+                // the argument area, moved there when this is the
+                // register's last read (once: a register passed twice,
+                // or lent as the receiver, is copied), a counted copy
+                // otherwise. The callee's `Arg` takes it out of the
+                // slot; what it left is released after the call
+                // (`release_typed_args`), #2004.
                 (_, unbox::Mach::Boxed) => {
-                    self.flush(*r);
-                    self.ensure_home(*r);
-                    self.b.iadd_imm(self.regs, i64::from(reg_off(*r)))
+                    let p = self
+                        .b
+                        .iadd_imm(self.args_buf, (k as i64) * i64::from(VALUE_SIZE));
+                    let once = args.iter().filter(|a| *a == r).count() == 1 && recv != Some(*r);
+                    if once && self.movable(inst, *r, block, index) {
+                        self.move_reg_to_ptr(p, *r);
+                        self.states[*r as usize] = State::NonHeap;
+                    } else {
+                        self.clone_reg_to_ptr(p, *r);
+                    }
+                    p
                 }
                 _ => self.payload(*r),
             };
@@ -3562,7 +3578,7 @@ impl<B: Builder> Gen<'_, B> {
             }
             unbox::Mach::Boxed => unreachable!("a typed entry's result is a machine value"),
         }
-        self.drop_lent(inst, args, sig);
+        self.release_typed_args(sig);
         self.b.jump(cont, &[]);
         // A boxed result: the value goes to the register's home and is
         // checked there.
@@ -3570,7 +3586,18 @@ impl<B: Builder> Gen<'_, B> {
         let zero32 = self.b.iconst(Ty::I32, 0);
         self.b.store(zero32, self.rt, L::HOT_TYPED_STATUS as i32);
         let is_boxed = self.b.icmp_imm(IntCC::Equal, status, STATUS_BOXED);
-        self.b.brif(is_boxed, boxed_b, &[], unwind, &[status]);
+        if sig.params.contains(&unbox::Mach::Boxed) {
+            // (An exception: what the callee did not take, having
+            // raised before its `Arg`s, goes before the handler.)
+            let raised_b = self.b.create_block();
+            self.b.set_cold(raised_b);
+            self.b.brif(is_boxed, boxed_b, &[], raised_b, &[]);
+            self.b.switch_to_block(raised_b);
+            self.release_typed_args(sig);
+            self.b.jump(unwind, &[status]);
+        } else {
+            self.b.brif(is_boxed, boxed_b, &[], unwind, &[status]);
+        }
         self.b.switch_to_block(boxed_b);
         self.states.clone_from(&saved);
         self.clear_home(dst);
@@ -3582,7 +3609,7 @@ impl<B: Builder> Gen<'_, B> {
         self.b.store(zero, self.out_buf, 0);
         self.states[dst as usize] = State::Unknown;
         self.get_mach(dst, sig.ret, block, index + 1);
-        self.drop_lent(inst, args, sig);
+        self.release_typed_args(sig);
         self.b.jump(cont, &[]);
         // The boxed protocol (through the runtime: this path is rare and
         // the inline one is long), then the result checked into the
@@ -3790,13 +3817,12 @@ impl<B: Builder> Gen<'_, B> {
                 .b
                 .iadd_imm(params_buf, (k as i64) * i64::from(VALUE_SIZE));
             if n == unbox::Mach::Boxed {
-                // The caller's value, not counted: the activation does
-                // not own its parameters then (see
-                // `emit_typed_activation`).
-                for k in [0, 8] {
-                    let w = self.b.load(Ty::I64, v, k);
-                    self.b.store(w, p, k);
-                }
+                // The function's `Arg` took the value into its
+                // register, which may have released it since: nothing
+                // reads a typed activation's parameters, and nil is
+                // put where one would look.
+                let nil = self.b.iconst(Ty::I64, TAG_NIL);
+                self.b.store(nil, p, 0);
                 continue;
             }
             let tag = self.b.iconst(Ty::I64, mach_tag(n));
@@ -5557,8 +5583,23 @@ impl<B: Builder> Gen<'_, B> {
                 match self.typed.as_ref().map(|t| t.params[*arg as usize]) {
                     Some(unbox::Mach::Float) => self.store_float(*dst, v),
                     Some(unbox::Mach::Bool) => self.store_bool(*dst, v),
-                    // The caller's value, counted again here.
-                    Some(unbox::Mach::Boxed) => self.clone_from(*dst, v),
+                    // The call's value, taken out of its slot of the
+                    // caller's argument area (the callee holds its
+                    // only reference then, and releases it where it
+                    // reassigns the parameter, #2004). Once: a typed
+                    // function's `Arg`s are in its first block, and an
+                    // entry (`entry_of`) has no boxed `Arg` in its
+                    // region (`unbox::pure_inst`).
+                    Some(unbox::Mach::Boxed) => {
+                        self.release(*dst);
+                        for k in [0, 8] {
+                            let w = self.b.load(Ty::I64, v, k);
+                            self.b.store(w, self.regs, reg_off(*dst) + k);
+                        }
+                        let nil = self.b.iconst(Ty::I64, TAG_NIL);
+                        self.b.store(nil, v, 0);
+                        self.stale[*dst as usize] = false;
+                    }
                     _ => self.store_int(*dst, v),
                 }
             }

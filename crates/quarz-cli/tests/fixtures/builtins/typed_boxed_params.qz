@@ -1,8 +1,9 @@
 # Typed entries with parameters other than numbers and Bools: compiled
-# code lends the caller's value (its address) instead of boxing an
-# argument list. The same results as the interpreter's when the callee
-# keeps the value, when it is the argument's last use, when the callee
-# goes to the interpreter (an overflow), and with deinitialize.
+# code gives the value in a slot of the caller's argument area (the
+# slot's address is passed; the callee takes the value, #2004). The
+# same results as the interpreter's when the callee keeps the value,
+# when it is the argument's last use, when an `Int` overflows in the
+# callee, and with deinitialize.
 data Point = (x: Float, y: Float)
 
 def dist2(a: Point, b: Point) -> Float

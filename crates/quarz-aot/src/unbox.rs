@@ -186,7 +186,8 @@ use quarz_ir::live::successors;
 /// A typed entry's parameter or result type, passed as a machine value:
 /// an `Int` or a `Float` as a word, a `Bool` as a byte, `Nil` (a result
 /// only) as nothing, and any other parameter (`Boxed`) as the address
-/// of the caller's value, which the caller keeps.
+/// of a slot of the caller's argument area that holds the value, which
+/// the callee's `Arg` takes (`Gen::typed_call`, #2004).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mach {
     Int,
@@ -238,10 +239,12 @@ pub struct TypedSig {
 }
 
 /// The functions that get a typed entry, by id: a method whose
-/// positional, non-defaulted parameters (at most six) are all declared
-/// `Int`, `Float` or `Bool`, and its result one of those or `Nil`, with
-/// no block, no frame of its own and nothing in the body that reads the
-/// argument list.
+/// positional, non-defaulted parameters (at most six) are passed as
+/// machine values (`Mach`: an `Int`, a `Float`, a `Bool`, or any other
+/// type as the address of the slot that holds the value), and its
+/// result is an `Int`, a `Float`, a `Bool` or `Nil`, with no block, no
+/// frame of its own and nothing in the body that reads the argument
+/// list.
 pub fn typed_sigs(functions: &[Function], methods: &[RtMethod]) -> Vec<Option<TypedSig>> {
     functions
         .iter()
@@ -857,8 +860,9 @@ fn pure_inst(
                     && free(*dst))
         }
         // A parameter received as a machine value (a boxed one is
-        // counted into its register, which the frame set up later would
-        // overwrite).
+        // taken out of its slot into its register, once: the body an
+        // entry hands over to reads the parameters again from the
+        // start, and would find nil).
         Inst::Arg { dst, index } => {
             free(*dst)
                 && (param_num(f, methods, *index).is_some() || param_bool(f, methods, *index))
