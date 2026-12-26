@@ -349,8 +349,14 @@ pub struct Output {
     /// `self` and the method's block. The copy that runs elsewhere
     /// (`spawn`'s, `__copy_captures`') keeps each only when it is used,
     /// so a `self` of a non-Shareable class that the body never touches
-    /// is not held (docs/03 §5, #706). Only ever set, never cleared: a
-    /// block checked again only adds uses, an error towards keeping.
+    /// is not held (docs/03 §5, #706). The uses of every kept check of
+    /// the body as a task's block or a shareable procedure, joined: a
+    /// block checked again and kept (once for each member of a union
+    /// receiver) only adds uses, and a check that is thrown away takes
+    /// its own back (`TableUndo::ProcUse`, #2147), as a use that only a
+    /// losing overload's reading of the block has is not the program's.
+    /// A kept check that reads the block as a plain procedure notes
+    /// nothing here, though the block is lowered once (#2149).
     pub proc_uses: FxHashMap<NodeId, ProcUses>,
     /// `new` called on the receiver in a class method: it builds an
     /// instance of the class the method is called on.
@@ -1190,6 +1196,11 @@ enum TableUndo {
     /// A procedure marked in `Output::shareable_procs`: a losing
     /// overload's would copy what the procedure captures.
     ShareableProc(NodeId),
+    /// A task block's or shareable procedure's `Output::proc_uses` entry
+    /// before a check added a use to it (`None`: it had none): a losing
+    /// overload's use of `self` would make the copy that runs elsewhere
+    /// take its creator along (#2147).
+    ProcUse(NodeId, Option<ProcUses>),
     /// A call marked in `Output::bang_assign`: a losing overload's would
     /// assign where the kept check calls a method `foo!`.
     BangAssign(NodeId),
@@ -4268,6 +4279,12 @@ impl Checker {
                 }
                 TableUndo::ShareableProc(id) => {
                     self.out.shareable_procs.remove(&id);
+                }
+                TableUndo::ProcUse(id, before) => {
+                    match before {
+                        Some(u) => self.out.proc_uses.insert(id, u),
+                        None => self.out.proc_uses.remove(&id),
+                    };
                 }
                 TableUndo::BangAssign(id) => {
                     self.out.bang_assign.remove(&id);
@@ -18201,7 +18218,7 @@ impl Checker {
             .map(|(_, id)| *id)
             .collect();
         for id in ids {
-            self.out.proc_uses.entry(id).or_default().uses_self = true;
+            self.note_proc_use(id, true, false);
         }
         if k == 0 && self.in_function() {
             let name = match &expr.kind {
@@ -25161,7 +25178,24 @@ impl Checker {
     /// whose frame is the innermost one (`Output::proc_uses`).
     fn enter_task_proc(&mut self, id: NodeId) {
         self.env.task_procs.push((self.env.frames.len() - 1, id));
-        self.out.proc_uses.entry(id).or_default();
+        self.note_proc_use(id, false, false);
+    }
+
+    /// Add to what a task block or shareable procedure uses of its
+    /// creator (`Output::proc_uses`), making its entry if it has none.
+    /// The one place the table is written: the entry as it was goes to
+    /// the journal, so that a check thrown away takes its uses back.
+    fn note_proc_use(&mut self, id: NodeId, uses_self: bool, uses_block: bool) {
+        let before = self.out.proc_uses.get(&id).copied();
+        let was = before.unwrap_or_default();
+        let now = ProcUses {
+            uses_self: was.uses_self || uses_self,
+            uses_block: was.uses_block || uses_block,
+        };
+        if before != Some(now) {
+            self.out.proc_uses.insert(id, now);
+            self.table_journal.push(TableUndo::ProcUse(id, before));
+        }
     }
 
     /// Record a use of `self` here by each task block or shareable
@@ -25172,7 +25206,7 @@ impl Checker {
             .map(|(_, id)| *id)
             .collect();
         for id in ids {
-            self.out.proc_uses.entry(id).or_default().uses_self = true;
+            self.note_proc_use(id, true, false);
         }
     }
 
@@ -25672,9 +25706,7 @@ impl Checker {
     /// procedure around.
     fn note_method_use(&mut self, uses_self: bool, uses_block: bool) {
         for (_, id) in self.env.task_procs.clone() {
-            let u = self.out.proc_uses.entry(id).or_default();
-            u.uses_self |= uses_self;
-            u.uses_block |= uses_block;
+            self.note_proc_use(id, uses_self, uses_block);
         }
     }
 

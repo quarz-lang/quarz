@@ -1,0 +1,121 @@
+# #2147: a check that is thrown away takes back what it noted a shareable
+# procedure to use of its creator (`Output::proc_uses`); the uses of the
+# kept checks stay, joined.
+#
+# In each row the block `{ v }` has two readings: as a `shareable () ->
+# ...`, where `v` is the creator's and the copy keeps the creator's
+# `self`, and as a `shareable Recv.() -> Int`, where `v` is the
+# receiver's and `self` is not used.
+#
+# `Creator` is not Shareable, and each of its rows keeps the second
+# reading alone: the procedure answers `shareable?` true and the creator
+# is released where its last reference goes, before the procedure.
+#   first, second: the other reading is a refused overload candidate,
+#     declared before and after the kept one;
+#   lit: the same under an argument whose type is not decided yet, where
+#     the whole choice is made twice more (`resolve_pretyped`'s passes);
+#   union C, union D: the same in a member of a union receiver;
+#   super: the same in a `super` call's candidates.
+# `Sharing` is Shareable, so both readings are accepted:
+#   fits C, fits D: the first reading is a losing candidate that a
+#     Shareable creator does not refuse (it takes the integer literal as
+#     a `Float`, and the one taking it as it is wins): not held;
+#   both C, both D: the two members of a union receiver read the block
+#     one each way, and both checks are kept: the procedure holds its
+#     creator until it goes itself (C's row; D's gives no procedure).
+#
+# Not here: a row for the union receiver's own second pass. It differs
+# from the first only in integer literals kept `Int`, and no shape was
+# found where that changes which reading of a block a member keeps.
+class Recv
+  def v -> Int = 1
+end
+
+class Runner
+  def first(&blk: shareable () -> String) -> (shareable Recv.() -> Int)? = nil
+  def first(&blk: shareable Recv.() -> Int) -> (shareable Recv.() -> Int)? = blk
+  def second(&blk: shareable Recv.() -> Int) -> (shareable Recv.() -> Int)? = blk
+  def second(&blk: shareable () -> String) -> (shareable Recv.() -> Int)? = nil
+  def lit(xs: Array[String], &blk: shareable () -> String) -> (shareable Recv.() -> Int)? = nil
+  def lit(xs: Array[Int], &blk: shareable Recv.() -> Int) -> (shareable Recv.() -> Int)? = blk
+end
+
+class Base
+  def take(&blk: shareable () -> String) -> (shareable Recv.() -> Int)? = nil
+  def take(&blk: shareable Recv.() -> Int) -> (shareable Recv.() -> Int)? = blk
+end
+
+class Creator < Base
+  @name: String
+  var @n: Int = 0
+  def initialize(@name: String); end
+  def v -> Int = 2
+  def deinitialize
+    puts "  #{@name}: the creator is released"
+  end
+  def first(r: Runner) -> (shareable Recv.() -> Int)? = r.first { v }
+  def second(r: Runner) -> (shareable Recv.() -> Int)? = r.second { v }
+  def lit(r: Runner) -> (shareable Recv.() -> Int)?
+    xs = []
+    g = r.lit(xs) { v }
+    xs = xs.push(1)
+    g
+  end
+  def union(u: C | D) -> (shareable Recv.() -> Int)? = u.m(1) { v }
+  override def take(&blk: shareable Recv.() -> Int) -> (shareable Recv.() -> Int)? = super() { v }
+end
+
+class C
+  def m(x: Float, &blk: shareable () -> Int) -> (shareable Recv.() -> Int)? = nil
+  def m(x: Object, &blk: shareable Recv.() -> Int) -> (shareable Recv.() -> Int)? = blk
+  def both(&blk: shareable Recv.() -> Int) -> (shareable Recv.() -> Int)? = blk
+end
+class D
+  def m(x: Int, &blk: shareable Recv.() -> Int) -> (shareable Recv.() -> Int)? = blk
+  def both(&blk: shareable () -> Int) -> (shareable Recv.() -> Int)? = nil
+end
+
+class Sharing
+  include Shareable
+  @name: String
+  def initialize(@name: String); end
+  def v -> Int = 2
+  def deinitialize
+    puts "  #{@name}: the creator is released"
+  end
+  def pass(u: C | D) -> (shareable Recv.() -> Int)? = u.m(1) { v }
+  def both(u: C | D) -> (shareable Recv.() -> Int)? = u.both { v }
+end
+
+def srow(name: String, &make: (Sharing) -> (shareable Recv.() -> Int)?)
+  c: Sharing? = Sharing.new(name)
+  g = c ? make.call(c) : nil
+  c = nil
+  puts "  #{name}: the creator's last reference is gone"
+  if g
+    puts "  #{name}: shareable? #{g.shareable?}, answers #{Recv.new.instance_exec(&g)}"
+  end
+  g = nil
+  puts "  #{name}: the procedure is gone"
+end
+
+def row(name: String, &make: (Creator) -> (shareable Recv.() -> Int)?)
+  c: Creator? = Creator.new(name)
+  g = c ? make.call(c) : nil
+  c = nil
+  puts "  #{name}: the creator's last reference is gone"
+  if g
+    puts "  #{name}: shareable? #{g.shareable?}, answers #{Recv.new.instance_exec(&g)}"
+  end
+end
+
+row("first") { |c| c.first(Runner.new) }
+row("second") { |c| c.second(Runner.new) }
+row("lit") { |c| c.lit(Runner.new) }
+row("union C") { |c| c.union(C.new) }
+row("union D") { |c| c.union(D.new) }
+row("super") { |c| c.take { 0 } }
+srow("fits C") { |c| c.pass(C.new) }
+srow("fits D") { |c| c.pass(D.new) }
+srow("both C") { |c| c.both(C.new) }
+srow("both D") { |c| c.both(D.new) }

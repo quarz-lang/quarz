@@ -1,0 +1,60 @@
+# #2147: what a shareable procedure uses of its creator is what the kept
+# check of its body uses. `overloaded`'s block is read twice: as a
+# `shareable () -> String`, where `v` is the creator's (the candidate is
+# refused), and as a `shareable Recv.() -> Int`, where `v` is the
+# receiver's and `self` is not used. The refused reading's use of `self`
+# is taken back with it, so the procedure holds its captures alone: it
+# answers `shareable?` true, and the creator (not Shareable) is released
+# where its last reference goes, in the task that made it, not by the
+# task the procedure went to. With one candidate (`single`) the same.
+class Recv
+  def v -> Int = 1
+end
+
+class Runner
+  def run(&blk: shareable () -> String) -> (shareable Recv.() -> Int)? = nil
+  def run(&blk: shareable Recv.() -> Int) -> (shareable Recv.() -> Int)? = blk
+  def one(&blk: shareable Recv.() -> Int) -> (shareable Recv.() -> Int)? = blk
+end
+
+class Creator
+  var @log: Array[String]
+  def initialize
+    @log = []
+  end
+  def v -> Int = 2
+  def note(s: String)
+    @log = @log.push(s)
+  end
+  def deinitialize
+    puts "deinitialize of the creator, log #{@log.inspect}"
+  end
+  def overloaded(r: Runner) -> (shareable Recv.() -> Int)? = r.run { v }
+  def single(r: Runner) -> (shareable Recv.() -> Int)? = r.one { v }
+end
+
+def try(overloaded: Bool)
+  c: Creator? = Creator.new
+  g = c ? (overloaded ? c.overloaded(Runner.new) : c.single(Runner.new)) : nil
+  return unless g
+  puts "the procedure is shareable: #{g.shareable?}"
+  go = Channel[Int].new(1)
+  t = Task.spawn do
+    go.receive
+    r = Recv.new.instance_exec(&g)
+    puts "the task ends"
+    r
+  end
+  g = nil
+  c.note("written after the spawn") if c
+  c = nil
+  puts "the creator's last reference here is gone"
+  go.send(1)
+  t.await
+  puts "awaited"
+end
+
+puts "one candidate:"
+try(false)
+puts "two candidates:"
+try(true)
