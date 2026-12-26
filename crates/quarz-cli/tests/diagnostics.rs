@@ -8335,6 +8335,127 @@ fn a_procedure_bound_calls_the_procedure_1669() {
     }
 }
 
+/// #2149, #2151 (decided 2026-12-26): a call on a union receiver gives
+/// one block to every member, lowered once, so the members' readings of
+/// the call's own block must agree: as a procedure that copies what it
+/// captures (a `shareable` procedure, with a receiver or none, or a
+/// task's block) or a plain one, and as returning `Void` or a value. The
+/// matrix: the members' readings (plain `P`, plain with a receiver `PR`,
+/// shareable `S`, shareable with a receiver `SR`, `Void` `V`, shareable
+/// and `Void` `SV`, a task's `Task::Scope#spawn`), in both orders and
+/// three together, by what is given (a literal block that names nothing
+/// of `self`, one that calls a method of it, one that names `self`, a
+/// lambda, `&:name`). The refusal does not ask whether the block uses
+/// `self`: a copy also takes its captured variables by value. Readings
+/// of one kind are accepted as before (the fixture
+/// `union_block_readings_2149` runs them); `&:name` read as `Void` by
+/// one member has its own message (#706). Skipped: a member that is a
+/// type parameter or a class object (the readings are the methods'), and
+/// a lambda given as an ordinary argument (not the call's block).
+#[test]
+fn the_members_of_a_union_read_the_calls_block_alike_2149() {
+    let pre = "class Recv\n  def initialize; end\n  def v -> Int = 1\nend\n\
+class P\n  def initialize; end\n  def m(&blk: () -> Int) -> Int = blk.call\nend\n\
+class P2\n  def initialize; end\n  def m(&blk: () -> Int) -> Int = blk.call + 10\nend\n\
+class PR\n  def initialize; end\n  def m(&blk: Recv.() -> Int) -> Int = Recv.new.instance_exec(&blk)\nend\n\
+class S\n  def initialize; end\n  def m(&blk: shareable () -> Int) -> Int = blk.call\nend\n\
+class S2\n  def initialize; end\n  def m(&blk: shareable () -> Int) -> Int = blk.call + 10\nend\n\
+class SR\n  def initialize; end\n  def m(&blk: shareable Recv.() -> Int) -> Int = Recv.new.instance_exec(&blk)\nend\n\
+class V\n  def initialize; end\n  def m(&blk: () -> Void) -> Int\n    yield\n    0\n  end\nend\n\
+class V2\n  def initialize; end\n  def m(&blk: () -> Void) -> Int\n    yield\n    1\n  end\nend\n\
+class SV\n  def initialize; end\n  def m(&blk: shareable () -> Void) -> Int\n    blk.call\n    0\n  end\nend\n\
+class Plain\n  def initialize; end\n  def v -> Int = 2\n  def size -> Int = 3\n";
+    let copies = |c: &str, p: &str| {
+        format!("error: the block is a procedure that copies what it captures for {c} (a `shareable` procedure or a task's block) and a plain one for {p}: a call on a union gives one block to every member, so the members must read it alike; narrow the receiver with `case` and give the block to each member apart")
+    };
+    let voids = |v: &str, u: &str| {
+        format!("error: the block returns `Void` for {v} and a value for {u}: a call on a union gives one block to every member, so the members must read it alike; narrow the receiver with `case` and give the block to each member apart")
+    };
+    // (members, the refusal: none where the readings agree.)
+    let rows: Vec<(&str, Option<String>)> = vec![
+        ("P | P2", None),
+        ("P | PR", None),
+        ("S | S2", None),
+        ("S | SR", None),
+        ("V | V2", None),
+        ("P | S", Some(copies("S", "P"))),
+        ("S | P", Some(copies("S", "P"))),
+        ("P | SR", Some(copies("SR", "P"))),
+        ("PR | S", Some(copies("S", "PR"))),
+        ("PR | SR", Some(copies("SR", "PR"))),
+        ("SV | P", Some(copies("SV", "P"))),
+        ("S | V", Some(copies("S", "V"))),
+        ("P | S | V", Some(copies("S", "P"))),
+        ("P | V", Some(voids("V", "P"))),
+        ("V | P", Some(voids("V", "P"))),
+        ("S | SV", Some(voids("SV", "S"))),
+        ("P | P2 | V", Some(voids("V", "P"))),
+    ];
+    // (What is given, and whether it names `self` or a method of it.)
+    let blocks = [
+        ("u.m { 5 }", false),
+        ("u.m { v }", true),
+        ("u.m { self.size }", true),
+        ("u.m(&-> { 5 })", false),
+    ];
+    for (members, want) in &rows {
+        for (call, uses_self) in blocks {
+            let src = format!("{pre}  def go(u: {members}) -> Int = {call}\nend\n");
+            let out = common::diagnostics(&src);
+            let errors: Vec<&String> = out.iter().filter(|d| d.contains("error:")).collect();
+            match want {
+                Some(want) => assert!(
+                    errors.iter().any(|d| d.contains(want.as_str())),
+                    "{members}, {call}\n{want}\n{out:?}"
+                ),
+                // (A shareable reading of a block that uses `self`, or
+                // `size` on the receiver `Recv`, has its own error.)
+                None if uses_self && (members.contains('S') || members.contains("PR")) => {
+                    assert!(
+                        !errors
+                            .iter()
+                            .any(|d| d.contains("a call on a union gives one block")),
+                        "{members}, {call}\n{out:?}"
+                    )
+                }
+                None => assert!(errors.is_empty(), "{members}, {call}\n{out:?}"),
+            }
+        }
+    }
+    // `&:name`, and a task's block beside a plain one.
+    let sym = "class P\n  def initialize; end\n  def m(&blk: (String) -> Int) -> Int = blk.call(\"ab\")\nend\n\
+class P2\n  def initialize; end\n  def m(&blk: (String) -> Int) -> Int = blk.call(\"a\")\nend\n\
+class S\n  def initialize; end\n  def m(&blk: shareable (String) -> Int) -> Int = blk.call(\"abc\")\nend\n";
+    for members in ["P | S", "S | P"] {
+        let out = common::diagnostics(&format!("{sym}def a(u: {members}) -> Int = u.m(&:size)\n"));
+        assert!(out.iter().any(|d| d.contains(&copies("S", "P"))), "{out:?}");
+    }
+    let out = common::diagnostics(&format!("{sym}def a(u: P | P2) -> Int = u.m(&:size)\n"));
+    assert!(out.is_empty(), "{out:?}");
+    for members in ["Task::Scope | Mine", "Mine | Task::Scope"] {
+        let task = format!("class Mine\n  def initialize; end\n  def spawn(&blk: () -> Int) -> Int = blk.call\nend\ndef go(s: {members}) -> Int\n  s.spawn {{ 5 }}\n  1\nend\n");
+        let out = common::diagnostics(&task);
+        assert!(
+            out.iter()
+                .any(|d| d.contains(&copies("Task::Scope", "Mine"))),
+            "{members}: {out:?}"
+        );
+    }
+    // A member refused before its block is read (its method takes no
+    // block) has no reading: its own error is the call's.
+    let none = "class NB\n  def initialize; end\n  def m -> Int = 1\nend\nclass S\n  def initialize; end\n  def m(&blk: shareable () -> Int) -> Int = blk.call\nend\ndef go(u: NB | S) -> Int = u.m { 5 }\n";
+    let out = common::diagnostics(none);
+    assert!(
+        out.iter().any(|d| d.contains("does not take a block")),
+        "{out:?}"
+    );
+    assert!(
+        !out.iter()
+            .any(|d| d.contains("a call on a union gives one block")),
+        "{out:?}"
+    );
+}
+
 /// #1728, (ii): `&:name` on a union whose undecided member has no method
 /// of the name but a bounded extension's keeps it, deciding the member's
 /// type as the call does: a later decision to another type is refused

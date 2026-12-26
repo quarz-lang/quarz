@@ -1,0 +1,83 @@
+# #2149, #2151: a call on a union receiver whose members read its block
+# alike is accepted and runs each member's method with the one block:
+# plain readings (`P`, `P2`, and `PR` with a receiver, where the block's
+# implicit calls go to that receiver), shareable ones (`S`, `S2`, `SR`),
+# `Void` ones (`V`, `V2`). Members that read it differently (a
+# procedure that copies what it captures beside a plain one, `Void`
+# beside a value) are refused: the test
+# `the_members_of_a_union_read_the_calls_block_alike_2149`.
+# Expected: `P` gives the block's value, `P2` and `S2` that plus 10;
+# `PR` and `SR` run it on a `Recv`, whose `v` is 1 where the block's
+# creator's is 2; `V` and `V2` run it for its effect (`!`) and give 0
+# and 1.
+class Recv
+  def initialize; end
+  def v -> Int = 1
+end
+class P
+  def initialize; end
+  def m(&blk: () -> Int) -> Int = blk.call
+end
+class P2
+  def initialize; end
+  def m(&blk: () -> Int) -> Int = blk.call + 10
+end
+class PR
+  def initialize; end
+  def m(&blk: Recv.() -> Int) -> Int = Recv.new.instance_exec(&blk)
+end
+class S
+  def initialize; end
+  def m(&blk: shareable () -> Int) -> Int = blk.call
+end
+class S2
+  def initialize; end
+  def m(&blk: shareable () -> Int) -> Int = blk.call + 10
+end
+class SR
+  def initialize; end
+  def m(&blk: shareable Recv.() -> Int) -> Int = Recv.new.instance_exec(&blk)
+end
+class V
+  def initialize; end
+  def m(&blk: () -> Void) -> Int
+    yield
+    0
+  end
+end
+class V2
+  def initialize; end
+  def m(&blk: () -> Void) -> Int
+    yield
+    1
+  end
+end
+class Creator
+  var @n: Int = 0
+  def initialize; end
+  def v -> Int = 2
+  def plain(u: P | P2) -> Int = u.m { 5 }
+  def plain_self(u: P | P2) -> Int = u.m { v }
+  def plain_field(u: P | P2) -> Int
+    @n += 1
+    u.m { @n }
+  end
+  def plain_recv(u: P | PR) -> Int = u.m { v }
+  def plain_lambda(u: P | P2) -> Int = u.m(&-> { 6 })
+  def shared(u: S | S2, k: Int) -> Int = u.m { k }
+  def shared_recv(u: S | SR, k: Int) -> Int = u.m { k }
+  def shared_lambda(u: S | S2) -> Int = u.m(&-> { 6 })
+  def void(u: V | V2) -> Int = u.m { print "!" }
+  def void_self(u: V | V2) -> Int = u.m { print v }
+end
+c = Creator.new
+puts "plain: #{c.plain(P.new)} #{c.plain(P2.new)}"
+puts "plain, self: #{c.plain_self(P.new)} #{c.plain_self(P2.new)}"
+puts "plain, field: #{c.plain_field(P.new)} #{c.plain_field(P2.new)}"
+puts "plain, receiver: #{c.plain_recv(P.new)} #{c.plain_recv(PR.new)}"
+puts "plain, lambda: #{c.plain_lambda(P.new)} #{c.plain_lambda(P2.new)}"
+puts "shareable: #{c.shared(S.new, 7)} #{c.shared(S2.new, 7)}"
+puts "shareable, receiver: #{c.shared_recv(S.new, 7)} #{c.shared_recv(SR.new, 7)}"
+puts "shareable, lambda: #{c.shared_lambda(S.new)} #{c.shared_lambda(S2.new)}"
+print "void: "; a = c.void(V.new); b = c.void(V2.new); puts " #{a} #{b}"
+print "void, self: "; a = c.void_self(V.new); b = c.void_self(V2.new); puts " #{a} #{b}"

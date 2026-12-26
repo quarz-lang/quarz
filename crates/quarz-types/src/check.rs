@@ -1209,6 +1209,12 @@ enum TableUndo {
     /// overload's reading of an initializing block would call the object
     /// usable before the kept one does (#2148).
     UsableAfter(NodeId),
+    /// An entry a check added to `block_readings`, by where it stands: a
+    /// losing overload's reading of a block is not one the members are
+    /// compared by. (Cut back to there, not popped: a lazily checked
+    /// body's entries stay when its part of the journal is kept,
+    /// `keep_lazy_body`, and are above this one then.)
+    BlockReading(usize),
     /// A call marked in `Output::bang_assign`: a losing overload's would
     /// assign where the kept check calls a method `foo!`.
     BangAssign(NodeId),
@@ -1936,6 +1942,17 @@ pub struct Checker {
     self_uses: Vec<SelfUse>,
     /// How many such calls are being checked.
     union_block_calls: usize,
+    /// While checking a call on a union receiver of two members or more
+    /// (`union_readings` of them are being checked), once per member: how
+    /// each check read a block, a lambda or a `&:name` it was given
+    /// (`note_block_reading`: the node, whether as a procedure that
+    /// copies what it captures, a task's or a `shareable` one, and
+    /// whether as returning `Void`). The block is lowered once, so the
+    /// members' readings of the call's own block must agree (#2149,
+    /// #2151). A check thrown away takes its entries back
+    /// (`TableUndo::BlockReading`).
+    block_readings: Vec<(NodeId, bool, bool)>,
+    union_readings: usize,
     /// Classes whose field defaults have been checked.
     defaults_checked: HashSet<ClassId>,
     /// The errors of a class's field defaults that use the object or
@@ -2197,6 +2214,8 @@ impl Checker {
             outer_recheck: None,
             self_uses: Vec::new(),
             union_block_calls: 0,
+            block_readings: Vec::new(),
+            union_readings: 0,
             defaults_checked: HashSet::default(),
             default_uses: HashMap::default(),
             init_checked: HashSet::default(),
@@ -4297,6 +4316,9 @@ impl Checker {
                 }
                 TableUndo::UsableAfter(id) => {
                     self.out.usable_after.remove(&id);
+                }
+                TableUndo::BlockReading(at) => {
+                    self.block_readings.truncate(at);
                 }
                 TableUndo::ProcUse(id, before) => {
                     match before {
@@ -10427,6 +10449,77 @@ impl Checker {
         }
     }
 
+    /// Whether two members of a union receiver read the call's own block
+    /// (its literal block, by the call's node, or a lambda or a `&:name`
+    /// written as its block argument) differently, with the message and
+    /// where: one as a procedure that copies what it captures (a
+    /// `shareable` procedure, a task's block) and another as a plain one
+    /// (#2149), or one as returning `Void` and another a value (#2151).
+    /// The block is lowered once, as one of the two. `readings`: each
+    /// member's part of `block_readings`, whose last entry for the node
+    /// is its kept check's (a check thrown away took its own back).
+    fn block_reading_disagreement(
+        &self,
+        call: &Call,
+        expr: &Expr,
+        members: &[Type],
+        readings: &[(usize, usize)],
+    ) -> Option<(String, Span)> {
+        let own = (call.block.as_ref().map(|b| (expr.id, b.span)).into_iter()).chain(
+            call.args.iter().filter_map(|a| match a {
+                Arg::BlockPass(e) => Some((e.id, e.span)),
+                _ => None,
+            }),
+        );
+        for (id, span) in own {
+            let read: Vec<(usize, bool, bool)> = (readings.iter().enumerate())
+                .filter_map(|(i, &(from, to))| {
+                    let r = self.block_readings.get(from..to)?;
+                    let (_, copied, void) = r.iter().rev().find(|r| r.0 == id)?;
+                    Some((i, *copied, *void))
+                })
+                .collect();
+            let Some(&(a, copied, void)) = read.first() else {
+                continue;
+            };
+            let name = |i: usize| self.world.type_name(&members[i]);
+            if let Some(&(b, ..)) = read.iter().find(|r| r.1 != copied) {
+                let (c, p) = if copied { (a, b) } else { (b, a) };
+                return Some((
+                    format!(
+                        "the block is a procedure that copies what it captures for {} (a `shareable` procedure or a task's block) and a plain one for {}: a call on a union gives one block to every member, so the members must read it alike; narrow the receiver with `case` and give the block to each member apart",
+                        name(c),
+                        name(p)
+                    ),
+                    span,
+                ));
+            }
+            if let Some(&(b, ..)) = read.iter().find(|r| r.2 != void) {
+                let (v, u) = if void { (a, b) } else { (b, a) };
+                return Some((
+                    format!(
+                        "the block returns `Void` for {} and a value for {}: a call on a union gives one block to every member, so the members must read it alike; narrow the receiver with `case` and give the block to each member apart",
+                        name(v),
+                        name(u)
+                    ),
+                    span,
+                ));
+            }
+        }
+        None
+    }
+
+    /// Note how this check reads the block, the lambda or the `&:name`
+    /// at `id` (`block_readings`), while a call on a union receiver is
+    /// checked once per member.
+    fn note_block_reading(&mut self, id: NodeId, copied: bool, void: bool) {
+        if self.union_readings > 0 {
+            self.table_journal
+                .push(TableUndo::BlockReading(self.block_readings.len()));
+            self.block_readings.push((id, copied, void));
+        }
+    }
+
     /// Record the points after which an `initialize` or an initializing
     /// block leaves the object usable (`Output::usable_after`); a check
     /// thrown away takes its own back.
@@ -16203,6 +16296,10 @@ impl Checker {
                 // (The block's frame, once entered.)
                 let block_frame = self.env.frames.len();
                 let mut uses = Vec::new();
+                // (How each member's check read the call's block,
+                // `block_readings`.)
+                let mut readings = Vec::new();
+                self.union_readings += (members.len() >= 2) as usize;
                 // (An implicit call on a `self` that is a union, in a block
                 // whose receiver type is one, `T.()` with `T = P | Q`:
                 // whether each member's check fell through to an
@@ -16268,6 +16365,7 @@ impl Checker {
                             self.narrow_subject(k, saved.clone());
                         }
                         let start = self.self_uses.len();
+                        let read_from = self.block_readings.len();
                         if on_union_self {
                             self.out.outer_self_calls.remove(&expr.id);
                             self.out.outer_self_depths.remove(&expr.id);
@@ -16290,6 +16388,7 @@ impl Checker {
                             falls.push(self.fell_through(expr));
                         }
                         uses.push((start, self.self_uses.len()));
+                        readings.push((read_from, self.block_readings.len()));
                         targets.push(match self.out.calls.get(&expr.id) {
                             Some(CallTarget::Method { method }) => Some(*method),
                             _ => None,
@@ -16355,6 +16454,7 @@ impl Checker {
                     result = Type::Nothing;
                     targets.clear();
                     uses.clear();
+                    readings.clear();
                     falls.clear();
                     member_symbols.clear();
                     self.out.symbol_variants.clear();
@@ -16382,6 +16482,12 @@ impl Checker {
                     self.env.assigned_fields = a;
                 }
                 self.keep_unreachable_of_every(ndiag, expr.span, &unreachable);
+                self.union_readings -= (members.len() >= 2) as usize;
+                if let Some((text, at)) =
+                    self.block_reading_disagreement(call, expr, &members, &readings)
+                {
+                    self.refuse_table(expr.id, text, at);
+                }
                 self.out.symbol_variants = saved_symbols;
                 self.out.symbol_variants.extend(lazy_symbols);
                 if let Some((text, at)) = self.symbol_disagreement(&members, &member_symbols) {
@@ -21040,6 +21146,9 @@ impl Checker {
                     required: p.default.is_none(),
                 })
                 .collect();
+            // (No reading of a method's, `block_readings`: the call is
+            // refused, and the block only checked for its own errors.)
+            let noting = std::mem::take(&mut self.union_readings);
             self.check_block(
                 expr.id,
                 b,
@@ -21051,6 +21160,7 @@ impl Checker {
                     ProcKw::sorted(kws),
                 ),
             );
+            self.union_readings = noting;
         }
         Type::Nothing
     }
@@ -23803,6 +23913,7 @@ impl Checker {
                         if sym_shareable && !Self::runs_block_in_task(&self.world, m) {
                             self.note_shareable_proc(e.id);
                         }
+                        self.note_block_reading(e.id, sym_shareable, discard);
                         self.note_static_call(e, mid);
                         for k in union_methods {
                             if k != mid {
@@ -24852,6 +24963,7 @@ impl Checker {
         });
         let bt = self.check_body(&block.body, if void { None } else { Some(&ret) });
         self.mark_discarded(block.body.last(), void);
+        self.note_block_reading(call_id, copied, void);
         let init_new = init_saved.map(|(scope, st)| {
             let mut new = std::mem::replace(&mut self.env.init, scope).unwrap();
             let end = std::mem::replace(&mut self.env.init_st, st);
@@ -25954,6 +26066,7 @@ impl Checker {
         // Span.new }` does, #1627.)
         let bt = self.check_body(&block.body, if void { None } else { Some(&ret_var) });
         self.mark_discarded(block.body.last(), void);
+        self.note_block_reading(id, shareable, void);
         if !void && !bt.is_nothing() && !self.coerce_noting(&bt, &ret_var) {
             let message = match self.bare_refusal_text() {
                 Some(rule) => format!("lambda returns {}: {rule}", self.name(&bt)),
