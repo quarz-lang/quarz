@@ -1,0 +1,193 @@
+# #2140: an argument made for a call that a `return` in a later
+# argument's block cuts short, where the callee is copied into the
+# caller (`K`'s methods; `Called`'s, overridden in `Sub`, are called).
+# The copied callee's parameter is the argument's own register, and the
+# QIR verifier asks for its release at an exit only on a road that
+# passed the copy's code: the `return` leaves before it, and the
+# argument goes as a temporary does (docs/03 section 4: what the `return`
+# releases is finalized before the `ensure` body runs, and the pass's
+# variable `w` after it). A debug build runs this with the verifier on;
+# the copied and the called twin print the same.
+class Res
+  @kind: String
+  def initialize(@kind: String); end
+  def name -> String = @kind
+  def me -> Res = self
+  def with(n: Int) -> Res = self
+  def deinitialize -> Void
+    print " ~#{@kind}"
+  end
+end
+def risky(c: Bool) -> Int
+  raise ArgumentError, "risky" if c
+  1
+end
+class K
+  def run(&blk: () -> Int) -> Int
+    yield
+  end
+  def two(a: Object, b: Int) -> Int
+    b + 1
+  end
+  def pickr(a: Res, b: Int) -> Res = a
+end
+class Called
+  def run(&blk: () -> Int) -> Int
+    yield
+  end
+  def two(a: Object, b: Int) -> Int
+    b + 1
+  end
+  def pickr(a: Res, b: Int) -> Res = a
+end
+class Sub < Called
+  override def run(&blk: () -> Int) -> Int
+    yield
+  end
+  override def two(a: Object, b: Int) -> Int
+    b + 1
+  end
+  override def pickr(a: Res, b: Int) -> Res = a
+end
+def fk(k: K, n: Int) -> Int
+  [1, 2].map do |i|
+    w = Res.new("w")
+    begin; k.two(Res.new("t"), k.run { print " in#{i}"; return 5 if i == n; 6 }); ensure; print " ens"; end
+    i
+  end
+  print " after"
+  0
+end
+def fc(k: Called, n: Int) -> Int
+  [1, 2].map do |i|
+    w = Res.new("w")
+    begin; k.two(Res.new("t"), k.run { print " in#{i}"; return 5 if i == n; 6 }); ensure; print " ens"; end
+    i
+  end
+  print " after"
+  0
+end
+k = K.new
+c: Called = Sub.new
+[1, 2, 3].each do |n|
+  print "#{n}:"; print " =#{fk(k, n)}"; puts " ;"
+  print "#{n}:"; print " =#{fc(c, n)}"; puts " ;"
+end
+# The same with `self` as the pending argument, and with a receiver made
+# for the call.
+class Own
+  @r: Res
+  def initialize(@r: Res); end
+  def two(a: Own, b: Int) -> Int = b + 1
+  def f(k: K, n: Int) -> Int
+    two(self, k.run { print " in"; return 5 if n == 1; 6 })
+  end
+  def g(k: K, n: Int) -> Int
+    v = Res.new("r").with(k.run { print " in"; return 5 if n == 1; 6 })
+    print " #{v.name}"
+    3
+  end
+end
+[1, 2].each do |n|
+  print "f#{n}:"; print " =#{Own.new(Res.new("s")).f(k, n)}"; puts " ;"
+  print "g#{n}:"; print " =#{Own.new(Res.new("s")).g(k, n)}"; puts " ;"
+end
+# The callee's side: the pending argument is made by the copied callee
+# itself from its block (`three(yield, yield, 1)`), or is the callee's
+# parameter while its block runs (`res2`), which a `return` or a `break`
+# in the block leaves.
+# And a pending number and symbol, which hold nothing to release.
+class K2
+  def run(&blk: () -> Int) -> Int
+    yield
+  end
+  def two(a: Object, b: Int) -> Int = b + 1
+  def pickr(a: Res, b: Int) -> Res = a
+  def three(a: Res, b: Res, c: Int) -> Int = c
+  def obj2(&blk: () -> Res) -> Int
+    three(yield, yield, 1)
+  end
+  def res2(a: Res, &blk: () -> Res) -> Res
+    pickr(yield, 1)
+  end
+end
+class Called2
+  def run(&blk: () -> Int) -> Int
+    yield
+  end
+  def two(a: Object, b: Int) -> Int = b + 1
+  def pickr(a: Res, b: Int) -> Res = a
+  def three(a: Res, b: Res, c: Int) -> Int = c
+  def obj2(&blk: () -> Res) -> Int
+    three(yield, yield, 1)
+  end
+  def res2(a: Res, &blk: () -> Res) -> Res
+    pickr(yield, 1)
+  end
+end
+class Sub2 < Called2
+  override def run(&blk: () -> Int) -> Int
+    yield
+  end
+  override def two(a: Object, b: Int) -> Int = b + 1
+  override def pickr(a: Res, b: Int) -> Res = a
+  override def three(a: Res, b: Res, c: Int) -> Int = c
+  override def obj2(&blk: () -> Res) -> Int
+    three(yield, yield, 1)
+  end
+  override def res2(a: Res, &blk: () -> Res) -> Res
+    pickr(yield, 1)
+  end
+end
+def ok(k: K2, n: Int) -> Int
+  m = 0
+  x = k.obj2 { m += 1; print " in#{m}"; return 5 if m == n; Res.new("o#{m}") }
+  print " after"
+  x
+end
+def oc(k: Called2, n: Int) -> Int
+  m = 0
+  x = k.obj2 { m += 1; print " in#{m}"; return 5 if m == n; Res.new("o#{m}") }
+  print " after"
+  x
+end
+def bk(k: K2, n: Int) -> Int
+  m = 0
+  x = k.obj2 { m += 1; print " in#{m}"; break 7 if m == n; Res.new("o#{m}") }
+  print " after"
+  x
+end
+def bc(k: Called2, n: Int) -> Int
+  m = 0
+  x = k.obj2 { m += 1; print " in#{m}"; break 7 if m == n; Res.new("o#{m}") }
+  print " after"
+  x
+end
+def rk(k: K2, n: Int) -> Int
+  v = k.res2(Res.new("p")) { print " in"; return 5 if n == 1; Res.new("q") }
+  print " #{v.name}"
+  3
+end
+def rc(k: Called2, n: Int) -> Int
+  v = k.res2(Res.new("p")) { print " in"; return 5 if n == 1; Res.new("q") }
+  print " #{v.name}"
+  3
+end
+def nk(k: K2, n: Int) -> Int
+  k.two(40 + n, k.run { return 5 if n == 1; 6 }) + k.two(:sym, k.run { return 8 if n == 2; 9 })
+end
+def nc(k: Called2, n: Int) -> Int
+  k.two(40 + n, k.run { return 5 if n == 1; 6 }) + k.two(:sym, k.run { return 8 if n == 2; 9 })
+end
+k2 = K2.new
+c2: Called2 = Sub2.new
+[1, 2, 3].each do |n|
+  print "o#{n}:"; print " =#{ok(k2, n)}"; puts " ;"
+  print "o#{n}:"; print " =#{oc(c2, n)}"; puts " ;"
+  print "b#{n}:"; print " =#{bk(k2, n)}"; puts " ;"
+  print "b#{n}:"; print " =#{bc(c2, n)}"; puts " ;"
+  print "r#{n}:"; print " =#{rk(k2, n)}"; puts " ;"
+  print "r#{n}:"; print " =#{rc(c2, n)}"; puts " ;"
+  print "n#{n}:"; print " =#{nk(k2, n)}"; puts " ;"
+  print "n#{n}:"; print " =#{nc(c2, n)}"; puts " ;"
+end

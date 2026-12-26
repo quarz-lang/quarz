@@ -222,19 +222,68 @@ pub(crate) fn held(f: &Function, wanted: &dyn Fn(Reg) -> bool) -> Held {
     out
 }
 
+/// What `after_copies` records `Scope::renamed` from: each move's site in
+/// the round's input (as `moves`), the sites the round deletes, sorted,
+/// and the registers a `Release` names in the round's input
+/// (`released_in`).
+#[derive(Clone, Copy)]
+pub(crate) struct Places<'a> {
+    pub sites: &'a [(usize, usize)],
+    pub deleted: &'a [(usize, usize)],
+    pub released: &'a [Reg],
+}
+
 /// The scopes of a function once the copies `moves` (`dst`, `src`) are
 /// gone: a variable's value stays in the register it was copied from.
 /// That register is `Scope::lent` there where the copy is one of `gone`
 /// (`released_with_copy`) or was itself lent: the scope's claim on it
 /// ended at releases the source outlived. A register the scope already
 /// had, or gets from a copy that is neither, is the scope's own.
-pub(crate) fn after_copies(scopes: &[Scope], moves: &[(Reg, Reg)], gone: &[Reg]) -> Vec<Scope> {
+///
+/// With `places` (where the verifier runs), the scope
+/// also says which registers are its variables through removed copies
+/// alone, and where those copies stood (`Scope::renamed`, #2140): a
+/// register the scope gets from a copy that is not lent is `renamed` at
+/// the copy's place in the round's result (`copyprop::site_in_result`);
+/// one it gets from a copy of a register that is itself `renamed` keeps
+/// that register's places (a chain: the value is the variable's from
+/// the place its last copy stood, not from an earlier link's); another
+/// removed copy of a `renamed` register into a variable adds its place,
+/// and so does the copy that ends a register's being lent (whatever the
+/// order of the two copies in the round). A source that is not
+/// `renamed` yet and has a `Release` in the round's input gets no
+/// place: that `Release` is its own, and it is the scope's own from
+/// then on, asked about on every road. (Once `renamed`, a `Release`
+/// that names it may be an earlier copy's, which
+/// `copyprop::releases_only_src` lets release the source instead.)
+/// The places recorded by earlier rounds move with what the round
+/// deletes.
+pub(crate) fn after_copies(
+    scopes: &[Scope],
+    moves: &[(Reg, Reg)],
+    gone: &[Reg],
+    places: Option<Places>,
+) -> Vec<Scope> {
+    let place = |deleted: &[(usize, usize)], at: (usize, usize)| {
+        let (b, i) = crate::copyprop::site_in_result(deleted, at);
+        (b as BlockId, i as u32)
+    };
     let mut out = scopes.to_vec();
     for s in &mut out {
-        for &(dst, src) in moves {
+        if let Some(Places { deleted, .. }) = places {
+            for (_, b, i) in &mut s.renamed {
+                (*b, *i) = place(deleted, (*b as usize, *i as usize));
+            }
+        }
+        for (k, &(dst, src)) in moves.iter().enumerate() {
             if let Some(at) = s.vars.iter().position(|v| *v == dst) {
                 let lent = gone.contains(&dst) || s.lent.contains(&dst);
-                if !s.vars.contains(&src) {
+                let was_var = s.vars.contains(&src);
+                let renamed = s.renamed.iter().any(|(r, ..)| *r == src);
+                // (The scope's through copies alone so far: `renamed`,
+                // or lent, which only a copy makes a register.)
+                let by_copies = !was_var || renamed || s.lent.contains(&src);
+                if !was_var {
                     s.vars.insert(at + 1, src);
                     if lent {
                         s.lent.push(src);
@@ -242,10 +291,42 @@ pub(crate) fn after_copies(scopes: &[Scope], moves: &[(Reg, Reg)], gone: &[Reg])
                 } else if !lent {
                     s.lent.retain(|r| *r != src);
                 }
+                // (A `Release` of its own: asked of a source that has no
+                // place yet. One that has may be named by the `Release`
+                // of an earlier copy, `copyprop::releases_only_src`.)
+                let places = places.filter(|p| renamed || !p.released.contains(&src));
+                if let (Some(Places { sites, deleted, .. }), false, true) =
+                    (places, lent, by_copies)
+                {
+                    let mut stood: Vec<(BlockId, u32)> = (s.renamed.iter())
+                        .filter(|(r, ..)| *r == dst)
+                        .map(|&(_, b, i)| (b, i))
+                        .collect();
+                    if stood.is_empty() {
+                        stood.push(place(deleted, sites[k]));
+                    }
+                    s.renamed
+                        .extend(stood.into_iter().map(|(b, i)| (src, b, i)));
+                }
             }
         }
         s.lent.sort_unstable();
+        s.renamed.sort_unstable();
+        s.renamed.dedup();
     }
+    out
+}
+
+/// The registers a `Release` names in `f`, sorted.
+pub(crate) fn released_in(f: &Function) -> Vec<Reg> {
+    let mut out: Vec<Reg> = (f.blocks.iter().flat_map(|b| &b.insts))
+        .filter_map(|i| match i {
+            Inst::Release { src } => Some(*src),
+            _ => None,
+        })
+        .collect();
+    out.sort_unstable();
+    out.dedup();
     out
 }
 
@@ -292,5 +373,7 @@ pub(crate) fn of_copy(f: &Function, base: Reg) -> impl Iterator<Item = Scope> + 
         to: base + s.to,
         vars: s.vars.iter().map(|v| base + v).collect(),
         lent: s.lent.iter().map(|v| base + v).collect(),
+        // (Copy propagation runs after the inliner: none yet.)
+        renamed: Vec::new(),
     })
 }

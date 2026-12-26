@@ -1636,6 +1636,7 @@ fn a_value_left_where_a_handler_starts_is_found() {
         to: 12,
         vars: vec![1],
         lent: Vec::new(),
+        renamed: Vec::new(),
     }];
     assert!(found(&var).is_empty(), "{:?}", found(&var));
     // A register of a scope around the handler's: a statement there is
@@ -1647,12 +1648,14 @@ fn a_value_left_where_a_handler_starts_is_found() {
             to: 12,
             vars: vec![],
             lent: Vec::new(),
+            renamed: Vec::new(),
         },
         quarz_ir::Scope {
             from: 0,
             to: 2,
             vars: vec![],
             lent: Vec::new(),
+            renamed: Vec::new(),
         },
     ];
     assert!(found(&around).is_empty(), "{:?}", found(&around));
@@ -1684,6 +1687,7 @@ fn a_scope_out_of_step_with_the_registers_is_found() {
         to,
         vars: vars.to_vec(),
         lent: Vec::new(),
+        renamed: Vec::new(),
     };
     assert!(!found(scope(0, 12, &[1]), Stage::Release));
     assert!(found(scope(0, 13, &[1]), Stage::Release));
@@ -1704,6 +1708,7 @@ fn a_round_that_loses_a_scopes_variable_is_found() {
         to: 12,
         vars: vec![2],
         lent: Vec::new(),
+        renamed: Vec::new(),
     }];
     let (rounds, new) = quarz_lower::copyprop_rounds(&old);
     assert_eq!(rounds.len(), 1);
@@ -1713,6 +1718,16 @@ fn a_round_that_loses_a_scopes_variable_is_found() {
     wrong.scopes = old.scopes.clone();
     let found = round_found(&old, &wrong, &rounds[0].1);
     assert!(found.iter().any(|w| w.contains("the scopes")), "{found:?}");
+    // #2140: the source is the scope's through the removed copy alone,
+    // from the place the copy stood (the block's end, here); a round
+    // that says another place, or none, is found.
+    assert_eq!(new.scopes[0].renamed, [(1, 0, 1)]);
+    for places in [vec![], vec![(1, 0, 0)]] {
+        let mut wrong = new.clone();
+        wrong.scopes[0].renamed = places;
+        let found = round_found(&old, &wrong, &rounds[0].1);
+        assert!(found.iter().any(|w| w.contains("the scopes")), "{found:?}");
+    }
 }
 
 /// What `copyprop_round` reports of `new` as `old` without `deleted`.

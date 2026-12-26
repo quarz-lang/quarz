@@ -137,14 +137,22 @@ fn deleted_sites(decided: &[Decided]) -> HashSet<Site> {
 fn rewrite(f: &mut Function, decided: &[Decided], delete: &HashSet<Site>) {
     let moves: Vec<(Reg, Reg)> = decided.iter().map(|c| (c.dst, c.src)).collect();
     // (For the verifier alone, `Scope::lent`: nothing where it is off.)
-    let gone = if crate::verify::enabled() {
-        let mut sites: Vec<Site> = delete.iter().copied().collect();
-        sites.sort_unstable();
-        crate::scope::released_with_copy(f, &sites)
+    // (And `Scope::renamed`, the places the copies stood.)
+    f.scopes = if crate::verify::enabled() {
+        let mut sorted: Vec<Site> = delete.iter().copied().collect();
+        sorted.sort_unstable();
+        let at: Vec<Site> = decided.iter().map(|c| c.site).collect();
+        let released = crate::scope::released_in(f);
+        let places = crate::scope::Places {
+            sites: &at,
+            deleted: &sorted,
+            released: &released,
+        };
+        let gone = crate::scope::released_with_copy(f, &sorted);
+        crate::scope::after_copies(&f.scopes, &moves, &gone, Some(places))
     } else {
-        Vec::new()
+        crate::scope::after_copies(&f.scopes, &moves, &[], None)
     };
-    f.scopes = crate::scope::after_copies(&f.scopes, &moves, &gone);
     for c in decided {
         let (dst, src) = (c.dst, c.src);
         for &(bi, ii) in &c.reads {

@@ -133,6 +133,45 @@ def pending_argument(n: Int) -> Int
   end
   0
 end
+class Plain
+  @n: Int
+  def initialize(@n: Int); end
+  def with(m: Int) -> Plain = self
+end
+class P2
+  def run(&blk: () -> Int) -> Int
+    yield
+  end
+  def two(a: Object, b: Int) -> Int = b + 1
+  def pickr(a: Res, b: Int) -> Res = a
+end
+def pending_receiver(k: P2, n: Int) -> Int
+  v = Plain.new(1).with(k.run { return 5 if n == 1; 6 })
+  3
+end
+def pending_res(k: P2, n: Int) -> Int
+  k.two(Res.new("t"), k.run { return 5 if n == 1; 6 })
+end
+def pending_string(k: P2, n: Int) -> Int
+  k.two("s#{n}", k.run { return 5 if n == 1; 6 })
+end
+def pending_chain(k: P2, n: Int) -> Int
+  v = k.pickr(k.pickr(Res.new("c"), 1), k.run { return 5 if n == 1; 6 })
+  print v.name
+  3
+end
+def pending_under_ensure(k: P2, n: Int) -> Int
+  [1, 2].map do |i|
+    w = Res.new("w")
+    begin
+      k.two(Res.new("t"), k.run { return 5 if i == n; 6 })
+    ensure
+      print " ens"
+    end
+    i
+  end
+  0
+end
 def shared(r: Res) -> Int = r.name.size
 def lends(n: Int) -> Int
   r = Res.new("lent")
@@ -403,10 +442,6 @@ fn what_the_lowering_makes_is_accepted() {
     let s = staged();
     let t = s.tables();
     for f in &s.functions {
-        // (#2140: reported though right, `a_pending_argument_...`.)
-        if f.name == "block in main#pending_argument" {
-            continue;
-        }
         let found = verify::released_at_exits(f, &t);
         let what: Vec<&String> = found.iter().map(|v| &v.what).collect();
         assert!(what.is_empty(), "{}: {what:?}", f.name);
@@ -686,22 +721,101 @@ fn a_clause_variable_kept_by_register_sharing_is_not_asked_for_there() {
     }
 }
 
+/// `f`'s scopes without the places of their `renamed` registers: the
+/// registers are then the scopes' own, as before #2140's fix.
+fn without_places(f: &Function) -> Function {
+    let mut g = f.clone();
+    for sc in &mut g.scopes {
+        sc.renamed.clear();
+    }
+    g
+}
+
 #[test]
-fn a_pending_argument_of_a_copied_callee_is_reported_though_right() {
+fn a_pending_argument_of_a_copied_callee_is_a_temporary_before_the_copy() {
     let s = staged();
     let t = s.tables();
     // #2140: `take` is copied, and its parameter's register is the
     // argument's temporary, which the `return` leaves before the
-    // copy's code is reached (it goes as a temporary does, with no
-    // `Release`). Reported: a known false report. (A rule
-    // that tells the roads that never enter the copy fails here: turn
-    // the row around then, and take the function's name out of
-    // `what_the_lowering_makes_is_accepted`.)
+    // copy's code is reached: it goes as a temporary does, with no
+    // `Release`. The scope has it `renamed` at the place the copy
+    // stood, and no road from the temporary's write to that exit
+    // passes the place.
     let f = s.f("block in main#pending_argument");
-    let found = verify::released_at_exits(f, &t);
-    assert_eq!(found.len(), 1, "#2140");
+    let renamed: Vec<Reg> = (f.scopes.iter())
+        .flat_map(|sc| sc.renamed.iter().map(|(r, ..)| *r))
+        .collect();
+    assert_eq!(renamed.len(), 1, "{:?}", f.scopes);
+    assert!(verify::released_at_exits(f, &t).is_empty());
+    // Without the place it is the scope's own on every road: the
+    // report the rule made before.
+    let found = verify::released_at_exits(&without_places(f), &t);
+    assert_eq!(found.len(), 1, "{found:?}");
     let blk = &f.blocks[found[0].block as usize];
     assert!(matches!(blk.term, Term::Resume(_)) && blk.handler.is_none());
+}
+
+#[test]
+fn past_the_copys_place_a_renamed_register_is_asked_for() {
+    let s = staged();
+    let t = s.tables();
+    // The argument's temporary of `pending_res` is the copied
+    // parameter's register: with the copy's `Release` (which names it
+    // now) taken out, the road that passed the copy's place and ends
+    // normally is reported, as for any variable.
+    let f = s.f("main#pending_res");
+    let renamed: Vec<Reg> = (f.scopes.iter())
+        .flat_map(|sc| sc.renamed.iter().map(|(r, ..)| *r))
+        .collect();
+    assert!(!renamed.is_empty(), "{:?}", f.scopes);
+    let mut reported = false;
+    for r in renamed {
+        // (Made a clear, which is no release: the places stay where
+        // they are.)
+        let mut g = f.clone();
+        let mut taken = 0;
+        for i in g.blocks.iter_mut().flat_map(|b| &mut b.insts) {
+            if matches!(i, Inst::Release { src } if *src == r) {
+                *i = Inst::ClearRegs { from: r, to: r + 1 };
+                taken += 1;
+            }
+        }
+        let found = verify::released_at_exits(&g, &t);
+        reported |= taken > 0
+            && (found.iter()).any(|v| {
+                matches!(g.blocks[v.block as usize].term, Term::Return(_))
+                    && v.what.starts_with(&format!("r{r} "))
+            });
+    }
+    assert!(reported);
+}
+
+#[test]
+fn the_places_decide_the_pending_arguments() {
+    let s = staged();
+    let t = s.tables();
+    // Each of these holds, at a copied `return`, a value made for a
+    // call it cuts short, in a register that is a variable through a
+    // removed copy alone: accepted (`what_the_lowering_makes_is_accepted`
+    // has them), and reported once the places are taken away. A
+    // receiver of a class with no observable release, an argument with
+    // one, a string, a chain of two copied callees, and the shape where
+    // the jump's road and an exception's share the `ensure` body.
+    for name in [
+        "main#pending_receiver",
+        "main#pending_res",
+        "main#pending_string",
+        "main#pending_chain",
+        "block in main#pending_under_ensure",
+    ] {
+        let f = s.f(name);
+        assert!(verify::released_at_exits(f, &t).is_empty(), "{name}");
+        let found = verify::released_at_exits(&without_places(f), &t);
+        assert!(
+            !found.is_empty(),
+            "{name}: nothing reported without the places"
+        );
+    }
 }
 
 #[test]
@@ -811,24 +925,122 @@ fn only_a_copy_whose_releases_all_went_is_lent() {
         to: 1,
         vars: vars.to_vec(),
         lent: Vec::new(),
+        renamed: Vec::new(),
     };
     let out = after_copies(
         &[scope(&[d]), scope(&[other])],
         &[(d, src), (other, src)],
         &[d],
+        None,
     );
     assert_eq!((&out[0].vars, &out[0].lent), (&vec![d, src], &vec![src]));
     assert_eq!((&out[1].vars, &out[1].lent), (&vec![other, src], &vec![]));
     // One scope with both: the copy that is not lent keeps it watched,
     // in either order.
     for moves in [[(d, src), (other, src)], [(other, src), (d, src)]] {
-        let out = after_copies(&[scope(&[d, other])], &moves, &[d]);
+        let out = after_copies(&[scope(&[d, other])], &moves, &[d], None);
         assert!(out[0].lent.is_empty(), "{:?}", out[0]);
     }
+    // #2140, `renamed`: recorded with the places (`None` above: where
+    // the verifier is off, nothing). The copies stand at (0, 2) and
+    // (1, 1), and the round also deletes (0, 0) and (1, 3).
+    let sites = [(0usize, 2usize), (1, 1)];
+    let deleted = [(0usize, 0usize), (0, 2), (1, 1), (1, 3)];
+    let with = |scopes: &[quarz_ir::Scope], gone: &[Reg], released: &[Reg]| {
+        after_copies(
+            scopes,
+            &[(d, src), (other, src)],
+            gone,
+            Some(crate::scope::Places {
+                sites: &sites,
+                deleted: &deleted,
+                released,
+            }),
+        )
+    };
+    // A source the scope gets from a copy: at the copy's place in the
+    // round's result; from two copies: at both.
+    let out = with(&[scope(&[d]), scope(&[d, other])], &[], &[]);
+    assert_eq!(out[0].renamed, [(src, 0, 1)]);
+    assert_eq!(out[1].renamed, [(src, 0, 1), (src, 1, 1)]);
+    // Not a source that is lent, nor one the scope had, nor one with a
+    // `Release` of its own before the round.
+    assert!(with(&[scope(&[d])], &[d], &[])[0].renamed.is_empty());
+    assert!(with(&[scope(&[d, src])], &[], &[])[0].renamed.is_empty());
+    assert!(with(&[scope(&[d])], &[], &[src])[0].renamed.is_empty());
+    // Whatever the order of a lent copy and one that is not, the
+    // source has the place of the one that is not (the lent one alone
+    // leaves it lent, with none).
+    let both = [scope(&[d, other])];
+    assert_eq!(with(&both, &[d], &[])[0].renamed, [(src, 1, 1)]);
+    let turned = after_copies(
+        &both,
+        &[(other, src), (d, src)],
+        &[d],
+        Some(crate::scope::Places {
+            sites: &[(1, 1), (0, 2)],
+            deleted: &deleted,
+            released: &[],
+        }),
+    );
+    assert_eq!(turned[0].renamed, [(src, 1, 1)]);
+    assert!(turned[0].lent.is_empty());
+    // A source that is `renamed` gets the place of another copy though a
+    // `Release` names it now (an earlier copy's); one that is not stays
+    // the scope's own.
+    let mut again = scope(&[d, src, other]);
+    again.renamed = vec![(src, 0, 5)];
+    let out = after_copies(
+        &[again],
+        &[(other, src)],
+        &[],
+        Some(crate::scope::Places {
+            sites: &[(1, 1)],
+            deleted: &[(1, 1)],
+            released: &[src],
+        }),
+    );
+    assert_eq!(out[0].renamed, [(src, 0, 5), (src, 1, 1)]);
+    // So for a register an earlier round left lent, which a later
+    // round's copy makes the scope's: that copy's place, or none where
+    // a `Release` names the register in that round's input.
+    let mut earlier = scope(&[d, src, other]);
+    earlier.lent = vec![src];
+    for (released, places) in [(&[][..], vec![(src, 1, 1)]), (&[src][..], vec![])] {
+        let out = after_copies(
+            std::slice::from_ref(&earlier),
+            &[(other, src)],
+            &[],
+            Some(crate::scope::Places {
+                sites: &[(1, 1)],
+                deleted: &[(1, 1)],
+                released,
+            }),
+        );
+        assert!(out[0].lent.is_empty());
+        assert_eq!(out[0].renamed, places);
+    }
+    // A chain: the next round's source takes the places of the register
+    // it was copied into, moved as that round moves them, and not the
+    // place of its own copy.
+    let mut first = scope(&[d, src]);
+    first.renamed = vec![(src, 1, 4)];
+    let out = after_copies(
+        &[first],
+        &[(src, other)],
+        &[],
+        Some(crate::scope::Places {
+            sites: &[(0, 1)],
+            deleted: &[(0, 1), (1, 2)],
+            released: &[],
+        }),
+    );
+    assert_eq!(out[0].vars, [d, src, other]);
+    assert_eq!(out[0].renamed, [(src, 1, 3), (other, 1, 3)]);
     // A lent register's own source is lent too.
     let mut lent = scope(&[d, src]);
     lent.lent = vec![src];
-    let out = after_copies(&[lent], &[(src, other)], &[]);
+    let out = after_copies(&[lent], &[(src, other)], &[], None);
     assert_eq!(out[0].lent, [src, other]);
 }
 
