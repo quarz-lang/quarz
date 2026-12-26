@@ -1,0 +1,10 @@
+plain: 5 15
+plain, self: 2 12
+plain, field: 1 12
+plain, receiver: 2 1
+plain, lambda: 6 16
+shareable: 7 17
+shareable, receiver: 7 7
+shareable, lambda: 6 16
+void: !! 0 1
+void, self: 22 0 1

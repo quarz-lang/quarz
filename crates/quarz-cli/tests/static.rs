@@ -4133,11 +4133,15 @@ fn class_def_calls_through_a_union_receiver() {
     // union's dispatch tested it as an object of `Meta::ClassDef`. Calls
     // reach the class's methods and natives, the generating ones
     // included (into the statement's class), interpreted and compiled.
+    // (`at_class_end` is called per member, the receiver narrowed: the
+    // class's reads its block as a shareable procedure and `Runner`'s as
+    // a plain one, which one call on the union refuses, #2149; the
+    // refused line is a row of that rule's matrix in `diagnostics.rs`.)
     let d = dir();
     write(
         &d.0,
         "lib.qz",
-        "class Runner\n  def def_method[R](name: Symbol, &body: () -> R) -> R = body.call\n  def name -> String = \"runner\"\n  override def to_s -> String = \"runner\"\n  def at_class_end(key: Symbol, &hook: () -> Void) -> Void = nil\n  def method_ref[F](name: Symbol) -> String = \"ref\"\nend\nclass Base\n  def go -> Int = 7\n  static def self.gen(flag: Bool) -> Void\n    r = flag ? self : Runner.new\n    puts r.to_s, r.name\n    r.def_method(:hostname) { \"h\" }\n    r.at_class_end(:ended) { nil }\n    h = r.method_ref[() -> Int](:go)\n    puts h.is_a?(String) ? \"string ref\" : \"method ref\"\n    q = flag ? self : Runner.new\n    q.instance_exec { def_method(:c) { 3 } }\n  end\nend\n",
+        "class Runner\n  def def_method[R](name: Symbol, &body: () -> R) -> R = body.call\n  def name -> String = \"runner\"\n  override def to_s -> String = \"runner\"\n  def at_class_end(key: Symbol, &hook: () -> Void) -> Void = nil\n  def method_ref[F](name: Symbol) -> String = \"ref\"\nend\nclass Base\n  def go -> Int = 7\n  static def self.gen(flag: Bool) -> Void\n    r = flag ? self : Runner.new\n    puts r.to_s, r.name\n    r.def_method(:hostname) { \"h\" }\n    case r\n    in Runner then r.at_class_end(:ended) { nil }\n    else r.at_class_end(:ended) { nil }\n    end\n    h = r.method_ref[() -> Int](:go)\n    puts h.is_a?(String) ? \"string ref\" : \"method ref\"\n    q = flag ? self : Runner.new\n    q.instance_exec { def_method(:c) { 3 } }\n  end\nend\n",
     );
     let app = write(
         &d.0,
