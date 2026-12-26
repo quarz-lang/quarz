@@ -1,6 +1,6 @@
 a stack exhaustion
-  rescued
   deinit frame
+  rescued
   after
   more
 a stack exhaustion (call)

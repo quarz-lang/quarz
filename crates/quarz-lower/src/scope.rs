@@ -28,7 +28,7 @@ use crate::inline::{observable_regs, Tables};
 /// The same approximation as `observable_regs`: more registers than the
 /// exact rule, which costs numbers and clears, never an order.
 pub(crate) fn releasable(f: &Function, t: &Tables) -> Vec<bool> {
-    let mut out = observable_regs(f, t, false, true);
+    let mut out = observable_regs(f, t, false);
     for &r in f.scopes.iter().flat_map(|s| &s.vars) {
         out[r as usize] = true;
     }

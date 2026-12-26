@@ -2384,10 +2384,10 @@ mod json_decode_tests {
 mod inline_return_tests {
     //! #1944: a block's `return` copied into its method releases the
     //! block's registers, then the callee's, before the method's own go at
-    //! its exit. No program reaches it while `inline::out_of_order` keeps
-    //! such a copy that may hold an observable value a call (#2025), so the
-    //! inliner is run here with a table that says a base class exists and
-    //! nothing is observable.
+    //! its exit. Programs reach it since #2060's item D (the rows of
+    //! `inline_narrow_1946` with a block that returns out); here the
+    //! inliner is run on the shapes by themselves, with a table that says a
+    //! base class exists and nothing is observable.
     use super::*;
     use quarz_syntax::{parse, parse_with_bases};
     use quarz_types::load::unit_base;

@@ -1,18 +1,17 @@
 # #1247: a callee that yields, copied with its literal block where a base
-# class has a `deinitialize`, releases in a call's order (docs/03 §4):
+# class has a `deinitialize`, releases what a call does where a call
+# does (docs/03 §4):
 # what the block's pass holds goes at the end of that pass, or as a raise
 # leaves it, before the caller's handler; a `yield`'s result held by the
 # callee goes with the callee's activation, before the caller's handler;
 # a value the caller holds (a receiver, an argument, what the block
 # stored) stays with the caller. The callees hold nothing observable of
-# their own, so the inliner may copy them; it keeps the call where a copy
-# could raise while a `yield`'s result, the block's parameter or the
-# block's locals hold such a value. Each row is run beside its twin, a
-# callee calling its block by `blk.call` (never copied), and the two
-# print the same. Copied today: "break v" and "gives its argument back";
-# "stores its argument" stays a call: its block reads a captured `Box`,
-# a class-typed variable (`inline_cleanup_capture_1247`); the others
-# hold such a value where a raise may come.
+# their own; where a copy could raise while a `yield`'s result, the
+# block's parameter or the block's locals hold such a value, the
+# caller's handler clears them where it starts (until #2060's item D
+# such a call stayed a call). Each row is run beside its twin, a callee
+# calling its block by `blk.call` (never copied), and the two print the
+# same.
 #
 # Cells skipped: a block's `return` (inline_cleanup_order_1247); another
 # cog.

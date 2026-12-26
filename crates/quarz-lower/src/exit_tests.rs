@@ -19,6 +19,13 @@ class K
   def run(&blk: () -> Int) -> Int
     yield
   end
+  def mk(s: String) -> Array[Res]
+    [Res.new(s + "0"), Res.new(s + "1")]
+  end
+  def made(s: String, &blk: (Int) -> Int) -> Int
+    mk(s).each { |x| yield 1 }
+    yield 2
+  end
 end
 def loop_array(k: K, n: Int) -> Int
   [Res.new("e")].each do |x|
@@ -108,6 +115,14 @@ def copied_return(k: K, n: Int) -> Int
 end
 def copied_break(k: K, n: Int) -> Int
   v = k.holding(Res.new("arg")) { print " in#{n + 1}"; break 7 }
+  print " after"
+  v
+end
+def jump_at_first_yield(k: K) -> Int
+  k.made("m") { |i| print " body#{i}"; return 7 }
+end
+def jump_at_second_yield(k: K) -> Int
+  v = k.made("m") { |i| print " body#{i}"; break 7 if i == 2; i }
   print " after"
   v
 end
@@ -369,6 +384,7 @@ p Result.all(rs).ok?, or_return([Res.new("o")]).name, mixed
 p in_rescue(true), reassigned_under_begin(true), jump_from_rescue(k, 1), strings_early(true)
 p two_exits(true), reassigned(true), passed_on.name, pass_variable(1)
 p copied_return(k, 1), copied_break(k, 1), copied_return_under_ensure(k, 1)
+p jump_at_first_yield(k), jump_at_second_yield(k)
 p jump_past_inner_rescue(k, 0), written_in_ensure(3), lends(1), jump_past_inner_ensure(k, 0), jump_under_rescue(1)
 p retried_under_rescue(1), pending_argument(1)
 p loop_array(k, 1), loop_variable(k, 1), return_under_rescue(k, 1), return_beside_variable(k, 1)
@@ -690,6 +706,47 @@ fn a_copied_break_releases_what_the_callee_holds() {
             && x.cleared == x.removed
     });
     assert!(found);
+}
+
+#[test]
+fn a_jump_from_a_yield_releases_what_the_callee_holds_there() {
+    let s = staged();
+    // #2121: the callee's loop is lowered in place and its array, a
+    // temporary, is released after the loop, before a second `yield`.
+    // A block that jumps out at the `yield` in the loop leaves the array
+    // held: the copied `return` releases it, and a clear in that
+    // `Release`'s place is reported there.
+    let array_of = |f: &Function| {
+        (f.blocks.iter().flat_map(|b| &b.insts))
+            .find_map(|i| match i {
+                Inst::ArrayGetReg { arr, .. } => Some(*arr),
+                _ => None,
+            })
+            .expect("a loop in place")
+    };
+    let f = s.f("main#jump_at_first_yield");
+    let array = array_of(f);
+    let d = dropped(&s, f);
+    let found = d.iter().any(|x| {
+        x.reg == array
+            && matches!(f.blocks[x.from].term, Term::Return(_))
+            && x.removed == [x.from as BlockId]
+            && x.cleared == x.removed
+    });
+    assert!(found, "no release of the array at the copied `return`");
+    // The block is copied at each `yield`. At the one after the loop the
+    // array is released already: the copied `break` there has no second
+    // `Release` of it, the one in the loop has. (The count alone does not
+    // say which copy has it: a `Release` at the second would be C9's to
+    // report, a use after the loop's own.) The function is accepted as
+    // lowered.
+    let f = s.f("main#jump_at_second_yield");
+    let array = array_of(f);
+    let releases = (f.blocks.iter().flat_map(|b| &b.insts))
+        .filter(|i| matches!(i, Inst::Release { src } if *src == array))
+        .count();
+    assert_eq!(releases, 2, "the loop's own and the first copy's");
+    dropped(&s, f);
 }
 
 #[test]
@@ -1180,7 +1237,7 @@ fn an_array_read_plain_is_watched_only_as_a_variable() {
         let arrays = plain_arrays(f);
         assert_eq!(arrays.len(), 1, "{name}");
         let a = arrays[0] as usize;
-        assert!(inline::observable_regs(f, &t, false, true)[a], "{name}");
+        assert!(inline::observable_regs(f, &t, false)[a], "{name}");
         let released = (f.blocks.iter().flat_map(|b| &b.insts))
             .any(|i| matches!(i, Inst::Release { src } if *src as usize == a));
         assert!(released, "{name}");

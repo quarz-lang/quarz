@@ -48,9 +48,9 @@ e: a caller's variable as argument
     deinit caller second local
     rescued
 f: a copy in a copy
+    deinit callee local
     deinit caller local
     deinit inner local
-    deinit callee local
     rescued
    as a call
     deinit callee local
@@ -82,8 +82,8 @@ h: a raise through the forwarding path
 i: a return through the forwarding path
     deinit block local 1
     deinit block local 2
-    deinit callee local
     deinit caller local
+    deinit callee local
 13
    as a call
     deinit block local 1
@@ -125,8 +125,8 @@ l: temporary arguments under a handler of the caller
 12
 m: a block that returns out
     deinit block local
-    deinit callee local
     deinit caller local
+    deinit callee local
 23
    as a call
     deinit block local
@@ -160,8 +160,8 @@ o: a block that breaks out, in a pass
     deinit caller local
 35
 q: a block's local under an ensure of the caller
-    deinit block local
     deinit callee local
+    deinit block local
     ensure of the caller
     deinit caller local
     rescued

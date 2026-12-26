@@ -1,12 +1,15 @@
 # #1944: a `return` out of a block given to a small yielding method
-# releases the block's values, then the yielding method's, then the
-# caller's, as the activations end (docs/03 §4). Each row is run beside
-# its twin, the same block run by `blk.call` (never copied), and the two
-# print the same.
+# releases the block's values, the yielding method's and the caller's
+# before the caller's own caller goes on (docs/03 §4). Each row is run
+# beside its twin, the same block run by `blk.call` (never copied), and
+# the two print the same values between the same marks.
 #
-# While #1942 keeps a copy that may hold such a value a call, every row
-# here is a call: the rows pin the order for the copies a narrower rule
-# will make. The copy's own clear is tested on its QIR
+# The order among the values one row releases is not specified (#2060):
+# a call releases them as the activations end (the block's, the yielding
+# method's, the caller's); a copy releases the caller's variables before
+# it clears the yielding method's registers (#2114). Copied: `plain`,
+# `scoped`, `local`, `from a block`; the other rows are calls. The
+# copy's own clear is tested on its QIR
 # (`quarz_lower::inline_return_tests`).
 class Tmp
   @name: String

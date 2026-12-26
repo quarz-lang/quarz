@@ -39,16 +39,18 @@
 # this one, whose inner callee is given no value, was right before it).
 #
 # Copied into the caller, by the QIR: `one`, `two`, `kw`, `dflt`,
-# `dflt given`, `holds`, `assigned`, `plain`, `brk`, `three`, `gives`,
-# `ensure`, `loop`; `four` has `three` copied with the `one` in it a
-# call. The others are calls of the method: it keeps a closure
-# (`local`, `handled`, `under`, `unused`, whose inner callee is not
-# copied with a block that returns out while the inliner keeps the
-# order of the releases, so their `return` goes through the closure
-# and not through the rewrite this fixture is about), holds a frame
-# (`captured`, `closure`), is too large, or is small enough only after
-# the inliner's last pass (`thru`). (`dflt`'s block returns at once, to
-# stay small enough to copy: those two rows were right before the fix.)
+# `dflt given`, `local`, `holds`, `assigned`, `plain`, `brk`, `three`,
+# `ensure`, `loop`, `unused`, `always`; `four` has `three` copied with
+# the `one` in it a call. The others are calls of the method: it has a
+# handler (`handled`: the inner callee is copied into it with the block
+# that returns out, so its `return` goes through the rewrite this
+# fixture is about, inside the method), keeps a closure (`under`: the
+# inner call is not copied there with a block that returns out, so the
+# `return` goes through the closure), holds a frame (`captured`,
+# `closure`), is too large or refused otherwise (`gives`), or is small enough
+# only after the inliner's last pass (`thru`). (`dflt`'s block returns
+# at once, to stay small enough to copy: those two rows were right
+# before the fix.)
 #
 # Cells skipped: a receiver made for the call (#2104); an argument
 # beside a splat and a literal's element (#2106); a `return` out of a

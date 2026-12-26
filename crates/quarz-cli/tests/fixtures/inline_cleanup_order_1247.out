@@ -17,8 +17,8 @@ no raise
   deinit one
 0
 block raises
-  deinit block
   deinit callee
+  deinit block
   rescued
 block raises (call)
   deinit block

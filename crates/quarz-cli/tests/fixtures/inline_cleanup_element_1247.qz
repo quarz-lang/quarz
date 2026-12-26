@@ -2,17 +2,17 @@
 # literal block where a base class has a `deinitialize`. An element whose
 # type cannot be released observably (the checker's
 # `World::release_observable`: `Int`, `String`, `Array[Int]`, a `data`
-# type of such fields) does not keep the copy a call; a class-typed one
-# (`Array[Tmp]`) does. In every row the block reassigns the `var` field
+# type of such fields) never kept the copy a call; a class-typed one
+# (`Array[Tmp]`) is copied too. In every row the block reassigns the `var` field
 # holding the array (`reset`, on the caller's `self`), and then raises.
 # The callee's `xs` still holds the array, so the element is not
-# released there: the rows check that a copy of a plain element prints
-# what the call prints, and that a class-typed one stays a call
-# (docs/03 §4). Each row is run beside its twin, a callee calling its
+# released there: the rows check that a copy prints what the call
+# prints, of a plain element and of a class-typed one (docs/03 §4).
+# Each row is run beside its twin, a callee calling its
 # block by `blk.call` (never copied), and the two print the same.
 #
-# Copied: the `Array[Int]`, `String`, `Array[Array[Int]]` and `data`
-# rows. The `Array[Tmp]` row stays a call. (Captured variables and
+# Copied: every row (`Array[Int]`, `String`, `Array[Array[Int]]`, `data`,
+# `Array[Tmp]`). (Captured variables and
 # fields: `inline_cleanup_capture_1247`.)
 class Tmp
   @name: String

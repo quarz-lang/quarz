@@ -5,14 +5,14 @@
 # narrowed from `Int | Tmp`) does not keep the copy a call, whoever
 # writes the variable or field later: the block itself, an earlier
 # closure it calls (the field `@hook`), or a `rescue` of the caller in
-# a loop. A class-typed read (`Tmp`) does: what it releases goes before
-# the caller's handler, as a call releases it (docs/03 §4). Each row is
-# run beside its twin, a callee calling its block by `blk.call` (never
-# copied), and the two print the same.
-#
-# Copied: "plain capture", "earlier closure", "plain field", "narrowed",
-# "loop pass, plain". Calls: "class capture", "class field", "loop pass,
-# class".
+# a loop. A class-typed read (`Tmp`) kept one until #2060's item D: what
+# it releases goes before the caller's handler (docs/03 §4), which the
+# handler's own clear now sees to in a copy. Each row is run beside its
+# twin, a callee calling its block by `blk.call` (never copied), and the
+# two print the same, but for "loop pass, class": the old value of a
+# variable a block captures goes at its reassignment where the block
+# was copied (before `rescued`), and at the latest at the next end of a
+# scope where it is a closure (after it; docs/03 §4, #1970).
 class Tmp
   @name: String
   def initialize(@name: String); end

@@ -3,15 +3,15 @@
 # class has a `deinitialize`.
 # - H1: a failed `Task[Int]` holds its exception, here holding a `Tmp`.
 #   `World::release_observable` counts `Task` (and `Task::Scope`)
-#   whatever the argument, so the element, field and capture rows stay
-#   calls.
+#   whatever the argument, so in the element, field and capture rows
+#   the copy's registers are cleared where the caller's handler starts.
 # - H2: an exception's `cause` is the runtime's state, which may hold
 #   any exception. Every `Exception` class counts in the inliner's
-#   table, so the callee holding one stays a call.
+#   table, so the register of a copy holding one is cleared there too.
 # Each row is run beside its twin (a block called by `blk.call`, or a
 # callee with a `rescue` of its own, never copied), and the two print
-# the same: the `deinit` goes before the caller's `rescued`, as a call
-# releases it (docs/03 §4).
+# the same: the `deinit` goes before the caller's `rescued` (docs/03
+# §4).
 class Tmp
   include Shareable
   @name: String

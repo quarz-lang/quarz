@@ -1,12 +1,15 @@
 //! Which classes' values a program may see released (#1247): the classes
 //! a release of whose last reference runs code the program can observe,
-//! directly or through what such a value holds. By this table, in every
-//! program (#2128), the inliner leaves as a call a callee that could
-//! raise while a register of its copy holds such a value, where the
-//! site would release it out of order (`inline::out_of_order`: the copy
-//! has no exceptional path of its own to release it on before the
-//! caller's handler, docs/03 §4), and the later passes decide what a
-//! handler finds (`scope::releasable`, `handler_clear`, `regshare`).
+//! directly or through what such a value holds. What a copied block's
+//! jump leaves the inliner releases and clears in every program,
+//! whatever this table says (#2128: `jump_releases` reads the callee's
+//! own `Release`s). By the table the inliner decides whether a copy's
+//! registers are cleared at its end (`holds_own`, `given_observable`)
+//! and, through `verify::watched`, whether a call stays a call
+//! (`held_at_returns`), and the later passes decide what a handler
+//! finds of a copy that raised under it (`scope::releasable`,
+//! `handler_clear`, `regshare`; docs/03 §4: before the handler goes on,
+//! in no order among the values, #2060).
 //! Only where a base class below exists does the inliner also release a
 //! callee's copy's registers at its end (`any_base`). (A copy's receiver
 //! and arguments are the caller's registers' values and not looked at: a
@@ -33,9 +36,9 @@
 //!
 //! An approximation that says "observable" more often than the exact
 //! rule (every class with a collection field, every subclass's base fact
-//! counted for `Object`): a callee kept a call costs inlining, never the
-//! order of releases. The exact rule would need per-register types in
-//! QIR. The REPL runs no QIR passes (`Repl::load`), so it makes no
+//! counted for `Object`): it costs clears (a copy's at its return, a
+//! handler's at its entry) and `sroa`, never a release. The exact rule
+//! would need per-register types in QIR. The REPL runs no QIR passes (`Repl::load`), so it makes no
 //! copies: the table is built only for a whole program
 //! (`lower_checked_with`). Were the passes ever run on a REPL input, its
 //! table would have to count every non-scalar class and take `any_base`

@@ -3090,15 +3090,17 @@ fn makes_block(src: &str, name: &str) -> bool {
         .any(|i| matches!(i, Inst::MakeBlock { .. }))
 }
 
-/// #1946, step 4: where the inliner releases (the program has a class
-/// with a `deinitialize`), a callee that could raise while holding a value
-/// whose release is observed is copied into its caller, and stays a call
-/// where the copy would release out of order (`inline::out_of_order`):
-/// under a handler of the caller, and with a block that leaves by `break`
-/// or `return` (#2025). The rows of `inline_narrow_1946.qz`, which prints
-/// that each copy releases as its call does.
+/// #1946, step 4, and #2060's item D: where the inliner releases (the
+/// program has a class with a `deinitialize`), a callee that could raise
+/// while holding a value whose release is observed is copied into its
+/// caller, also under a handler of the caller and with a block that
+/// leaves by `break` or `return`: the handler's clear
+/// (`handler_clear`) and the jump's (#1944) release what the copy held
+/// before the handler or the caller goes on. The rows of
+/// `inline_narrow_1946.qz`, which prints what each copy releases beside
+/// its call.
 #[test]
-fn a_copy_that_may_raise_stays_a_call_under_a_handler_or_with_a_block_that_jumps_out() {
+fn a_copy_that_may_raise_is_made_under_a_handler_and_with_a_block_that_jumps_out() {
     let module = common::lower(include_str!("fixtures/inline_narrow_1946.qz"));
     // The calls of a `Direct`'s or a `Called`'s methods left in a function.
     let callees: Vec<usize> = (0..module.world.methods.len())
@@ -3123,30 +3125,26 @@ fn a_copy_that_may_raise_stays_a_call_under_a_handler_or_with_a_block_that_jumps
             })
             .count()
     };
-    for (row, stays, why) in [
-        ("a", false, "a local of the callee"),
-        ("b", false, "a temporary argument"),
-        ("c", false, "no local of the callee"),
-        ("d", false, "a block that raises"),
-        ("e", false, "a caller's variable as argument"),
-        ("f", false, "a copy in a copy"),
-        ("g", false, "in a pass"),
-        ("h", false, "a block that raises, forwarded on a path"),
-        ("i", true, "a block that returns out, forwarded on a path"),
-        ("j", false, "a copy that does not raise"),
-        ("k", true, "a handler of the caller"),
-        ("l", false, "no local of the callee, under a handler"),
-        ("m", true, "a block that returns out"),
-        ("n", true, "a block that breaks out"),
-        ("o", true, "a block that breaks out, in a pass"),
-        ("q", true, "an ensure of the caller"),
-        ("r", true, "a handler of the caller in a pass"),
+    for (row, why) in [
+        ("a", "a local of the callee"),
+        ("b", "a temporary argument"),
+        ("c", "no local of the callee"),
+        ("d", "a block that raises"),
+        ("e", "a caller's variable as argument"),
+        ("f", "a copy in a copy"),
+        ("g", "in a pass"),
+        ("h", "a block that raises, forwarded on a path"),
+        ("i", "a block that returns out, forwarded on a path"),
+        ("j", "a copy that does not raise"),
+        ("k", "a handler of the caller"),
+        ("l", "no local of the callee, under a handler"),
+        ("m", "a block that returns out"),
+        ("n", "a block that breaks out"),
+        ("o", "a block that breaks out, in a pass"),
+        ("q", "an ensure of the caller"),
+        ("r", "a handler of the caller in a pass"),
     ] {
-        assert_eq!(
-            calls(&format!("main#{row}_copy")) > 0,
-            stays,
-            "{row}: {why}"
-        );
+        assert_eq!(calls(&format!("main#{row}_copy")), 0, "{row}: {why}");
         // (The twin's method is overridden: always a call.)
         assert!(calls(&format!("main#{row}_call")) > 0, "{row}'s twin");
     }
@@ -3362,13 +3360,14 @@ end
         // stays, and so does what catches its `break`, #1237.)
         ("a forwarder of its block", "w.fwd { break 9 }".into(), true),
         // (The copy could raise while it holds the exception its
-        // `rescue` binds, whose release a program may observe, and the
-        // `break` would release the callee's registers before the
-        // block's: `out_of_order`, in every program since #2128.)
+        // `rescue` binds, whose release a program may observe: copied
+        // all the same since #2060's item D, the `break`'s clears
+        // releasing what the copy and the block hold before the caller
+        // goes on, in no order among them.)
         (
             "a rescue in the callee, a breaking block",
             "w.guarded { break 1 }".into(),
-            true,
+            false,
         ),
         ("an ensure in the callee", "w.ensured { 1 }".into(), false),
         (

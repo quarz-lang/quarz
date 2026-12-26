@@ -63,7 +63,8 @@
 //! observed has a `Release` or another read on every path from its
 //! write to an exit of its function, and a `ClearRegs` is not a read.
 //! So a `break v` and a `return v` release the registers the callee
-//! releases (`jump_releases`, #2102, #2117): a parameter is the callee's
+//! releases and holds at that `yield` (`jump_releases`, #2102, #2117,
+//! #2121): a parameter is the callee's
 //! variable, which copy propagation keeps in the caller's argument
 //! register, outside both ranges, and a variable inside them that
 //! nothing reads again would share its register with the block's, whose
@@ -158,8 +159,7 @@ pub fn inline_calls(
     // In a program without such a class that clear would only bring a
     // std handle's release forward to where the call's would be (the gap
     // left, #1940), and would keep `sroa` from replacing the callee's
-    // objects. Everything else here is every program's (#2128): which
-    // callees stay calls goes by the table (`out_of_order`), and a
+    // objects. Everything else here is every program's (#2128): a
     // copied block's `return` or `break` releases and clears what it
     // leaves whatever the table says.
     let ends = observable.any_base;
@@ -183,8 +183,6 @@ pub(crate) struct Tables<'a> {
 
 fn inline_pass(functions: &mut [Function], tables: &Tables, ends: bool) {
     let orig: Vec<Function> = functions.to_vec();
-    // (Whether a copy keeps the order of releases is asked at each call
-    // site, `out_of_order`.)
     let eligible: Vec<bool> = orig.iter().map(eligible_callee).collect();
     let yields: Vec<bool> = orig.iter().map(yield_callee).collect();
     let own: Vec<bool> = (orig.iter())
@@ -391,13 +389,22 @@ fn forward_of(f: &Function, params: &[Reg]) -> Option<(usize, usize)> {
     found
 }
 
-/// The registers a jump out of a copy of `f` from one of its `yield`s
-/// releases (#2102): every register `f` has a `Release` of (read from the
-/// function itself: a parameter is among them when the normal path
-/// releases it), but for one that may already be released where some
-/// `yield` of `f` runs (a statement's unused value, the array of a loop
-/// lowered in place, released and not written since): the verifier reads
-/// a second `Release` as a use after the first (C9).
+/// For each `yield` of `f` (its block, its index), the registers a jump
+/// out of a copy of `f` from that `yield` releases (#2102): every
+/// register `f` has a `Release` of (read from the function itself: a
+/// parameter is among them when the normal path releases it), but for
+/// one that may already be released where that `yield` runs (a
+/// statement's unused value, the array of a loop lowered in place,
+/// released and not written since): the verifier reads a second
+/// `Release` as a use after the first (C9).
+///
+/// One list per `yield` (#2121): the array of a loop lowered in place,
+/// released after the loop, holds a value at a `yield` in the loop and
+/// none at a `yield` after it, so a jump from the first releases it and
+/// one from the second does not. A jump's path has no other read of
+/// such a register (a clear is none: the invariant in `regshare`'s
+/// module doc, #2117), and `verify::released_at_exits` reports a copy
+/// that leaves one held.
 ///
 /// The flow is C9's before the moves are marked: a `Release` sets, a
 /// write clears, joined by "on some path"; a handler sees the state
@@ -405,50 +412,66 @@ fn forward_of(f: &Function, params: &[Reg]) -> Option<(usize, usize)> {
 /// (`verify::may_raise`: a `Release` is none, so the releases before a
 /// `Return` under a `rescue` do not reach the handler) and at a
 /// terminator that leaves with a flow. An approximation that leaves out
-/// more than needed (one list for every `yield` of `f`; a `break` or
-/// `return` out counted for any handler): never a second release, and a
-/// register left out is cleared with the callee's range. That is enough
-/// only while no parameter is left out, whose value copy propagation
-/// keeps in the caller's register: the lowering releases a parameter at
-/// a reassignment, where a write follows at once, and at an exit
-/// (`releasing_exits`: a `Return`, a `Resume` no handler covers), from
-/// which nothing reaches a `yield`. (A register left out that holds a
-/// value on another path to the `yield` would have no read on the
-/// jump's path: a clear is none, `regshare`'s module doc. None is known
-/// among the callees copied today: a variable of the callee is released
-/// at a reassignment, where a write follows at once, at its pass's end
-/// or a jump out of the pass, where a clear follows and the pass starts
-/// with one, and at an exit. A temporary with a `Release` of its own (a
-/// statement's unused value; the array of a loop lowered in place,
-/// released after the loop) can be left out while it holds a value at
-/// an earlier `yield`: a callee with a `yield` in such a loop and one
-/// after it was not copied in the shapes tried for #2117; #2121. The
-/// loop's element, released at each pass's end, is another such
-/// temporary. A copy that left such an array held where its release is
-/// observed is what `verify::released_at_exits` reports; an element the
-/// rewrite's clear covers it accepts.)
-fn jump_releases(f: &Function) -> Vec<Reg> {
-    let mut at_yield = vec![false; f.nregs as usize];
-    released_before(f, |_, _, inst, state| {
+/// more than needed (a register released on one path to a `yield` and
+/// holding a value on another; a `break` or `return` out counted for
+/// any handler): never a second release, and a register left out is
+/// cleared with the callee's range, which the exits rule reports where
+/// its release is observed. The lowering makes no register that is
+/// released on one path to a `yield` and holds a value on another: a
+/// variable's reassignment emits the `Release` and the write back to
+/// back (`FnBuilder::store_var`), its pass's end or a jump out of the
+/// pass is followed by a clear, with a clear at the pass's start, and
+/// its other releases are at an exit (`releasing_exits`: a `Return`, a
+/// `Resume` no handler covers), from which nothing reaches a `yield`;
+/// the array of a loop lowered in place is written at the loop's entry,
+/// which every path into the body passes, and released on every road
+/// out of the loop; a statement's unused value is released right after
+/// its own expression. So where a `yield` runs, such a register is
+/// released, or was not written on that path.
+///
+/// Every `yield` of `f` has an entry; one that no path reaches releases
+/// nothing.
+fn jump_releases(f: &Function) -> HashMap<(usize, usize), Vec<Reg>> {
+    let mut at_yield: HashMap<(usize, usize), Vec<bool>> = HashMap::default();
+    released_before(f, |b, i, inst, state| {
         if let Inst::Call {
             kind: CallKind::Yield,
             ..
         } = inst
         {
-            for (y, s) in at_yield.iter_mut().zip(state) {
+            let at = (at_yield.entry((b, i))).or_insert_with(|| vec![false; f.nregs as usize]);
+            for (y, s) in at.iter_mut().zip(state) {
                 *y |= *s;
             }
         }
     });
-    let mut out: Vec<Reg> = (f.blocks.iter())
+    let mut released: Vec<Reg> = (f.blocks.iter())
         .flat_map(|b| &b.insts)
         .filter_map(|i| match i {
-            Inst::Release { src } if !at_yield[*src as usize] => Some(*src),
+            Inst::Release { src } => Some(*src),
             _ => None,
         })
         .collect();
-    out.sort_unstable();
-    out.dedup();
+    released.sort_unstable();
+    released.dedup();
+    let mut out = HashMap::default();
+    for (b, blk) in f.blocks.iter().enumerate() {
+        for (i, inst) in blk.insts.iter().enumerate() {
+            if let Inst::Call {
+                kind: CallKind::Yield,
+                ..
+            } = inst
+            {
+                let list = match at_yield.get(&(b, i)) {
+                    Some(state) => (released.iter().copied())
+                        .filter(|r| !state[*r as usize])
+                        .collect(),
+                    None => Vec::new(),
+                };
+                out.insert((b, i), list);
+            }
+        }
+    }
     out
 }
 
@@ -664,87 +687,6 @@ pub(crate) fn held_at_returns(
         .collect()
 }
 
-/// Whether a copy of `f` (with the literal block `b` it is given, copied
-/// at its `yield`s) at a call site would release a value out of the
-/// order the call has (docs/03 §4): the copy
-/// stays a call then (#1247, #1942; narrowed to the site in #1946, step
-/// 4). It could raise while holding an observable value
-/// (`needs_handler`), and one of:
-/// - the site is under a handler of the caller (`under_handler`: its
-///   block has one). The handler runs before the caller's registers are
-///   released, the copy's among them, where the call released the
-///   callee's before the handler ran. With no handler of the caller
-///   around the site the exception leaves the caller, whose registers,
-///   the copy's among them, all go before whatever catches it goes on.
-/// - the block leaves by `break` or by a `return` from its method. The
-///   rewrite of that jump releases the callee's registers before the
-///   block's (#2025 orders it), where the block's activation ended
-///   first.
-///
-/// A handler of the callee itself around its `yield` is not asked about:
-/// a block copied there, holding an earlier copy that may raise, is under
-/// that handler with no handler of the caller at the site. The copy's
-/// registers are then cleared at the handler's entry
-/// (`handler_clear::clear_at_handlers`), before the handler's code runs.
-///
-/// A copy's receiver and arguments are not looked at: they stay in the
-/// caller's registers ((α), `observable_regs`).
-///
-/// An approximation that keeps more calls than the exact rule
-/// (`needs_handler` is one, and a handler that catches nothing the copy
-/// raises counts): it costs inlining, never the order of releases.
-fn out_of_order(f: &Function, b: Option<&Function>, under_handler: bool, t: &Tables) -> bool {
-    (under_handler || b.is_some_and(|b| breaks_out(b) || returns_out(b))) && needs_handler(f, b, t)
-}
-
-/// Whether a copy of `f` could raise while one of its registers holds an
-/// observable value (`observable_regs`), so that a release of it by the
-/// caller could come later than the call's. An approximation
-/// that says so of more copies than needed (the raise may come before any
-/// such register is written, and `observable_regs` is one), which costs
-/// inlining, never the order of releases (#1247).
-///
-/// A callee that yields is copied with the literal block it is given
-/// (`b`), whose registers become the copy's too: then the question is
-/// asked of the two together, per call site. A `yield`'s result is
-/// observable exactly when a register the block returns may be (its
-/// `Return`s: its value and `next v`; `break v` and a raise reach no
-/// `yield`), and the block's parameters exactly when an argument of a
-/// `yield` of `f` may be: `{ |x| x }` hands back a second reference to
-/// what `f` yielded. The two are taken to their fixpoint, a `yield`'s
-/// argument being possibly an earlier `yield`'s result.
-fn needs_handler(f: &Function, b: Option<&Function>, t: &Tables) -> bool {
-    let Some(b) = b else {
-        return observable_regs(f, t, false, true).iter().any(|o| *o) && may_raise_any(f);
-    };
-    let mut yielded = false;
-    let (of, ob) = loop {
-        let of = observable_regs(f, t, false, yielded);
-        let args = yield_calls(f).any(|y| match y {
-            Inst::Call { args, .. } => args.iter().any(|r| of[*r as usize]),
-            _ => false,
-        });
-        let ob = observable_regs(b, t, args, true);
-        let returned = b.blocks.iter().any(|blk| match blk.term {
-            Term::Return(r) => ob[r as usize],
-            _ => false,
-        });
-        if returned == yielded {
-            break (of, ob);
-        }
-        yielded = true;
-    };
-    (of.iter().any(|o| *o) || ob.iter().any(|o| *o)) && (may_raise_any(f) || may_raise_any(b))
-}
-
-/// Whether an instruction or terminator of `f` may raise
-/// (`verify::may_raise`).
-fn may_raise_any(f: &Function) -> bool {
-    f.blocks.iter().any(|b| {
-        matches!(b.term, Term::Raise(_)) || b.insts.iter().any(|i| crate::verify::may_raise(f, i))
-    })
-}
-
 /// Whether a copy of `f` may hold, in a register of its own, a value whose
 /// release the program sees (`observable_regs`, a `yield`'s result
 /// counted): its registers are cleared at its return then, so that a
@@ -756,7 +698,7 @@ fn may_raise_any(f: &Function) -> bool {
 /// An approximation that clears more copies than needed, as
 /// `observable_regs` is one: it costs `sroa`, never a release.
 fn holds_own(f: &Function, t: &Tables) -> bool {
-    observable_regs(f, t, false, true).iter().any(|o| *o)
+    observable_regs(f, t, false).iter().any(|o| *o)
 }
 
 /// Whether the call gives the callee (its receiver, an argument, its
@@ -830,11 +772,13 @@ fn scalar_param(f: &Function, t: &Tables, index: u32) -> bool {
 /// - `Move`/`Take` takes its source's (to a fixpoint);
 /// - anything else is.
 ///
-/// But for a copied block's parameters, which are `args` (the block's
-/// `Arg`s: what the callee yields, `needs_handler`), and a `yield`'s
-/// result, which is `yields`. With `args`, a method's parameter declared
-/// of a scalar class is still not (`scalar_param`, #2070).
-pub(crate) fn observable_regs(f: &Function, t: &Tables, args: bool, yields: bool) -> Vec<bool> {
+/// But for the function's own parameters (its `Arg`s), which are `args`:
+/// asked of a caller, which holds what it was given (`given_observable`),
+/// and not of a callee, whose copy has them in the caller's registers
+/// (nor by `scope::releasable`, which adds the scopes' variables itself). With
+/// `args`, a method's parameter declared of a scalar class is still not
+/// (`scalar_param`, #2070). A `yield`'s result is.
+pub(crate) fn observable_regs(f: &Function, t: &Tables, args: bool) -> Vec<bool> {
     let obs = |c: ClassId| t.observable.get(c as usize).copied().unwrap_or(true);
     let method = |m: MethodId| t.methods.get(m as usize);
     let result = |m: MethodId| method(m).is_none_or(|m| obs(m.result));
@@ -852,7 +796,7 @@ pub(crate) fn observable_regs(f: &Function, t: &Tables, args: bool, yields: bool
                     dst,
                     kind: CallKind::Yield,
                     ..
-                } => (*dst, yields),
+                } => (*dst, true),
                 // (Never returns: nothing is written to its `dst`.)
                 Inst::Call {
                     dst,
@@ -1079,7 +1023,7 @@ fn inline_into(
     ends: bool,
 ) {
     // What the caller's registers may hold, for `given_observable`.
-    let held = observable_regs(g, tables, true, true);
+    let held = observable_regs(g, tables, true);
     let methods = tables.methods;
     // What a copied block's `return` releases of the caller (#2114).
     // (A method's or a block's: a returning block is copied into no
@@ -1179,12 +1123,6 @@ fn inline_into(
                             // nothing of the inlined copy catches it.)
                             && !(forward_of(f, &block_param_regs(f)).is_some()
                                 && breaks_out(&orig[bf as usize]))
-                            && !out_of_order(
-                                f,
-                                Some(&orig[bf as usize]),
-                                handler.is_some(),
-                                tables,
-                            )
                             // (A value the rewrite of the jump would
                             // leave held with no `Release`, #2142.)
                             && !(returns_out(&orig[bf as usize]) && held_at_return[&(bi, i)]) =>
@@ -1197,10 +1135,6 @@ fn inline_into(
                     }
                 },
             };
-            if literal.is_none() && out_of_order(f, None, handler.is_some(), tables) {
-                keep(&mut cur, &mut made, inst);
-                continue;
-            }
             // (A call leaving parameters out is inlined only when the
             // callee binds them as the lowering does, `defaults_shape`.)
             let given: Vec<bool> = s.args.iter().map(Option::is_some).collect();
@@ -1250,6 +1184,8 @@ fn inline_into(
             // block are the caller's), and only on that path: at most once
             // per run, `forward_of` being in no loop.
             let fwd = literal.and(forward_of(f, &block_param_regs(f)));
+            // (Read only where a block is copied with `f`.)
+            let jumps = literal.map(|_| jump_releases(f)).unwrap_or_default();
             for (cbi, cb) in f.blocks.iter().enumerate() {
                 // A line of the callee becomes an origin entry here; a line
                 // the callee itself inlined (flagged) becomes a chain of them.
@@ -1379,7 +1315,7 @@ fn inline_into(
                                     // move each to the caller's
                                     // register with the parameter, as
                                     // it does the callee's own, #2102.)
-                                    for v in jump_releases(f) {
+                                    for &v in &jumps[&(cbi, k)] {
                                         nb2.insts.push(Inst::Release { src: base_reg + v });
                                         nb2.lines.push(bterm_line);
                                     }
@@ -1444,7 +1380,7 @@ fn inline_into(
                                     // reaches, and a clear is no read
                                     // (the invariant in `regshare`'s
                                     // module doc, #2117).
-                                    for v in jump_releases(f) {
+                                    for &v in &jumps[&(cbi, k)] {
                                         nb2.insts.push(Inst::Release { src: base_reg + v });
                                         nb2.lines.push(bterm_line);
                                     }
