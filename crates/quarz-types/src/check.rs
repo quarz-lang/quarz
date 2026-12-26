@@ -1201,6 +1201,14 @@ enum TableUndo {
     /// overload's use of `self` would make the copy that runs elsewhere
     /// take its creator along (#2147).
     ProcUse(NodeId, Option<ProcUses>),
+    /// An expression's membership in `Output::discarded` before a check
+    /// changed it: a losing overload's reading of a block as returning
+    /// `Void` would drop a value the kept one returns (#2148).
+    Discarded(NodeId, bool),
+    /// A point a check added to `Output::usable_after`: a losing
+    /// overload's reading of an initializing block would call the object
+    /// usable before the kept one does (#2148).
+    UsableAfter(NodeId),
     /// A call marked in `Output::bang_assign`: a losing overload's would
     /// assign where the kept check calls a method `foo!`.
     BangAssign(NodeId),
@@ -3715,7 +3723,7 @@ impl Checker {
                 self.error(msg, span);
             }
         }
-        self.out.usable_after.extend(scope.usable_after);
+        self.note_usable_after(scope.usable_after);
         if scope.usable_on_entry {
             self.out.usable_on_entry.insert(SelfOwner::Block(call_id));
         }
@@ -4279,6 +4287,16 @@ impl Checker {
                 }
                 TableUndo::ShareableProc(id) => {
                     self.out.shareable_procs.remove(&id);
+                }
+                TableUndo::Discarded(id, was) => {
+                    if was {
+                        self.out.discarded.insert(id);
+                    } else {
+                        self.out.discarded.remove(&id);
+                    }
+                }
+                TableUndo::UsableAfter(id) => {
+                    self.out.usable_after.remove(&id);
                 }
                 TableUndo::ProcUse(id, before) => {
                     match before {
@@ -5829,7 +5847,7 @@ impl Checker {
                 let msg = self.unassigned_field_note(owner, &info.params, msg, field);
                 self.error(msg, span);
             }
-            self.out.usable_after.extend(scope.usable_after);
+            self.note_usable_after(scope.usable_after);
             if scope.what == "initialize" && scope.usable_on_entry {
                 self.out.usable_on_entry.insert(SelfOwner::Method(mid));
             }
@@ -10398,10 +10416,24 @@ impl Checker {
     /// forget) that the value of `e` is discarded; see `Output::discarded`.
     fn mark_discarded(&mut self, e: Option<&Expr>, void: bool) {
         if let Some(e) = e {
-            if void {
-                self.out.discarded.insert(e.id);
+            let changed = if void {
+                self.out.discarded.insert(e.id)
             } else {
-                self.out.discarded.remove(&e.id);
+                self.out.discarded.remove(&e.id)
+            };
+            if changed {
+                self.table_journal.push(TableUndo::Discarded(e.id, !void));
+            }
+        }
+    }
+
+    /// Record the points after which an `initialize` or an initializing
+    /// block leaves the object usable (`Output::usable_after`); a check
+    /// thrown away takes its own back.
+    fn note_usable_after(&mut self, points: Vec<NodeId>) {
+        for id in points {
+            if self.out.usable_after.insert(id) {
+                self.table_journal.push(TableUndo::UsableAfter(id));
             }
         }
     }
