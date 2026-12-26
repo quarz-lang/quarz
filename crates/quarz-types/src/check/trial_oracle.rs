@@ -569,7 +569,7 @@ const TEXT_LEFT: &[Site] = &[
 ];
 
 /// The sites that check an expression (`trial` and `coerces_undone` only
-/// coerce, which reaches no writer of a `self` slot or a literal mark).
+/// coerce, which reaches no writer of a `self` slot).
 const CHECKS: &[Site] = &[
     Site::CheckFor,
     Site::ProbeCall,
@@ -783,16 +783,6 @@ const EXEMPT: &[(&str, Why, &str)] = &[
         "a discarded candidate's block leaves its `self` slot",
     ),
     (
-        "infer.literal",
-        Why::Leak(2145, CHECKS),
-        "`InferTable::restore` does not put the literal marks back",
-    ),
-    (
-        "infer.literals",
-        Why::Leak(2145, CHECKS),
-        "the count of those marks",
-    ),
-    (
         "world.undecided_refusals",
         Why::Leak(2146, COUNTS_LEFT),
         "`probe_call` does not put the counts back",
@@ -811,6 +801,16 @@ const EXEMPT: &[(&str, Why, &str)] = &[
         "infer.bindings",
         Why::Leak(2166, &[Site::UnionPass]),
         "a union receiver's pass given up does not restore the table",
+    ),
+    (
+        "infer.literal",
+        Why::Leak(2166, &[Site::UnionPass]),
+        "the same: the literal marks the pass cleared stay cleared",
+    ),
+    (
+        "infer.literals",
+        Why::Leak(2166, &[Site::UnionPass]),
+        "the count of those marks",
     ),
     (
         "world.undecided_bound",

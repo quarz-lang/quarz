@@ -1,0 +1,34 @@
+# A discarded overload candidate that gave an empty literal to its block
+# parameter leaves the literal as it was (#2145): the element type is
+# still decided at a later join, as with one method, and an empty
+# literal a task block ends with is still an array of `Nothing`.
+module X
+  extension Array[T]
+    def mm(&blk: (T) -> String) -> Int = 1
+    def mm(&blk: (Int) -> Int) -> Array[T] = self
+    def one(&blk: (Int) -> Int) -> Array[T] = self
+  end
+end
+using X
+
+def overloaded(c: Bool)
+  r = c ? [].mm { |x| 1 } : [5]
+  r.each { |v| p v + 1 }
+  p r.sum
+end
+
+def single(c: Bool)
+  r = c ? [].one { |x| 1 } : [5]
+  r.each { |v| p v + 1 }
+  p r.sum
+end
+
+overloaded(true)
+overloaded(false)
+single(true)
+single(false)
+
+t = Task.spawn { [].mm { |x| 1 } }
+p t.await
+u = Task.spawn { [].one { |x| 1 } }
+p u.await

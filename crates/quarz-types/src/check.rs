@@ -1490,9 +1490,10 @@ struct InferTable {
     valued_by: Vec<Option<VarOrigin>>,
     /// Per variable, whether it is the element type of an empty literal no
     /// variable holds yet: a join decides it from the other side, and a
-    /// task block's literal result as `Nothing` (docs/03). Cut with the
-    /// variables where a trial is undone (`restore`): a variable made
-    /// later gets the number, and is not a literal's (#2017).
+    /// task block's literal result as `Nothing` (docs/03). Put back as
+    /// it was where a trial is undone (`restore`): a variable made later
+    /// gets an undone one's number, and is not a literal's (#2017), and a
+    /// mark the trial cleared is set again (#2145).
     literal: Vec<bool>,
     /// How many of `literal` are set.
     literals: usize,
@@ -1523,9 +1524,10 @@ struct BareRefusal {
     held: Option<String>,
 }
 
-/// A saved table: the bindings and the class-only flags (`save`).
+/// A saved table: the bindings, the class-only flags and the empty
+/// literals' marks with their count (`save`).
 #[derive(Clone, Debug)]
-struct InferSaved(Vec<Option<Type>>, Vec<bool>);
+struct InferSaved(Vec<Option<Type>>, Vec<bool>, Vec<bool>, usize);
 
 impl InferTable {
     fn fresh(&mut self) -> Type {
@@ -1651,7 +1653,12 @@ impl InferTable {
     }
 
     fn save(&self) -> InferSaved {
-        InferSaved(self.bindings.clone(), self.class_only.clone())
+        InferSaved(
+            self.bindings.clone(),
+            self.class_only.clone(),
+            self.literal.clone(),
+            self.literals,
+        )
     }
 
     /// Whether a variable that was not decided at `saved` (`save`) is
@@ -1663,20 +1670,22 @@ impl InferTable {
         (self.bindings.iter().zip(&saved.0)).any(|(now, was)| was.is_none() && now.is_some())
     }
 
-    /// Back to `saved`: its bindings and flags (a variable a failed trial
-    /// marked a value is class-only again). A refusal recorded stays: a
-    /// coerce that tried a union's members (`Type[K]?`) failed because of
-    /// it (`Checker::coerce_noting` clears it where a coerce begins).
+    /// Back to `saved`: its bindings, flags and literal marks (a variable
+    /// a failed trial marked a value is class-only again). A refusal
+    /// recorded stays: a coerce that tried a union's members (`Type[K]?`)
+    /// failed because of it (`Checker::coerce_noting` clears it where a
+    /// coerce begins).
     fn restore(&mut self, saved: InferSaved) {
         self.bindings = saved.0;
         self.class_only = saved.1;
         self.class_only.resize(self.bindings.len(), false);
         self.origin.resize(self.bindings.len(), None);
         self.valued_by.resize(self.bindings.len(), None);
-        if self.literal.len() > self.bindings.len() {
-            self.literal.truncate(self.bindings.len());
-            self.literals = self.literal.iter().filter(|l| **l).count();
-        }
+        // (The marks as they were, #2145: a trial that gave an empty
+        // literal to a variable of its own cleared the literal's mark,
+        // and the variables it made are cut, #2017.)
+        self.literal = saved.2;
+        self.literals = saved.3;
     }
 }
 
