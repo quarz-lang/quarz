@@ -21,6 +21,11 @@
 # array's values go after the body that jumps and before `after`, where
 # both have run; a row whose block never jumps releases them after the
 # loop, before the second `yield`'s body.
+# (That is of what the callee has a `Release` for. A temporary of the
+# callee with none, an argument made before the `yield` in the same
+# call, an earlier element of a literal, is cleared at the jump: before
+# `after` too, but where the block jumps on every path it may go before
+# the body, a temporary's point, which docs/03 does not specify.)
 #
 # Axes: the temporary (the array made in the callee: `made`; one given
 # as an argument made for the call: `given`; one held by a variable of

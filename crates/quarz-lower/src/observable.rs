@@ -1,8 +1,12 @@
 //! Which classes' values a program may see released (#1247): the classes
 //! a release of whose last reference runs code the program can observe,
-//! directly or through what such a value holds. By this table, in every
-//! program (#2128), the inliner releases and clears what a copied
-//! block's jump leaves, and the later passes decide what a handler
+//! directly or through what such a value holds. What a copied block's
+//! jump leaves the inliner releases and clears in every program,
+//! whatever this table says (#2128: `jump_releases` reads the callee's
+//! own `Release`s). By the table the inliner decides whether a copy's
+//! registers are cleared at its end (`holds_own`, `given_observable`)
+//! and, through `verify::watched`, whether a call stays a call
+//! (`held_at_returns`), and the later passes decide what a handler
 //! finds of a copy that raised under it (`scope::releasable`,
 //! `handler_clear`, `regshare`; docs/03 §4: before the handler goes on,
 //! in no order among the values, #2060).

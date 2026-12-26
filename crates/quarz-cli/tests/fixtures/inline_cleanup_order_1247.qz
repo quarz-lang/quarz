@@ -1,7 +1,7 @@
 # #1247: a small callee (one the inliner could copy) releases its locals
-# before its caller's handler runs (docs/03 §4): the block's locals and
-# the callee's, after the callee's own handlers and `ensure` ran, then
-# the caller's handler. A copy under a handler of the caller has its
+# before its caller's handler runs (docs/03 §4): the block's locals
+# before the callee's own handlers and `ensure` run, the callee's after
+# them, then the caller's handler. A copy under a handler of the caller has its
 # registers cleared at that handler's entry (`handler_clear`), so each
 # row releases the same values before the handler whether it is copied
 # or not. Rows are also run as a real call (`*_call`: a callee holding
