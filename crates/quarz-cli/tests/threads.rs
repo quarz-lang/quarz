@@ -184,6 +184,11 @@ fn values_crossing_channels_and_selects_are_released_at_their_last_use() {
 }
 
 #[test]
+fn a_discarded_candidates_use_of_self_does_not_cross_to_a_task() {
+    prints_its_out("proc_use_discarded_2147.qz");
+}
+
+#[test]
 fn a_tasks_block_is_released_at_its_end_on_every_worker() {
     prints_its_out("task_block_release.qz");
 }

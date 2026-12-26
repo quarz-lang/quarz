@@ -1,0 +1,33 @@
+  first: the creator is released
+  first: the creator's last reference is gone
+  first: shareable? true, answers 1
+  second: the creator is released
+  second: the creator's last reference is gone
+  second: shareable? true, answers 1
+  lit: the creator is released
+  lit: the creator's last reference is gone
+  lit: shareable? true, answers 1
+  union C: the creator is released
+  union C: the creator's last reference is gone
+  union C: shareable? true, answers 1
+  union D: the creator is released
+  union D: the creator's last reference is gone
+  union D: shareable? true, answers 1
+  super: the creator is released
+  super: the creator's last reference is gone
+  super: shareable? true, answers 1
+  fits C: the creator is released
+  fits C: the creator's last reference is gone
+  fits C: shareable? true, answers 1
+  fits C: the procedure is gone
+  fits D: the creator is released
+  fits D: the creator's last reference is gone
+  fits D: shareable? true, answers 1
+  fits D: the procedure is gone
+  both C: the creator's last reference is gone
+  both C: shareable? true, answers 1
+  both C: the creator is released
+  both C: the procedure is gone
+  both D: the creator is released
+  both D: the creator's last reference is gone
+  both D: the procedure is gone

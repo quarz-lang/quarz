@@ -1,0 +1,12 @@
+one candidate:
+the procedure is shareable: true
+deinitialize of the creator, log ["written after the spawn"]
+the creator's last reference here is gone
+the task ends
+awaited
+two candidates:
+the procedure is shareable: true
+deinitialize of the creator, log ["written after the spawn"]
+the creator's last reference here is gone
+the task ends
+awaited
