@@ -21,6 +21,7 @@ use crate::world::*;
 mod error_mark_tests;
 #[cfg(test)]
 mod statement_order_tests;
+mod trial_oracle;
 
 /// Where a local variable lives at run time: `depth` frames up from the
 /// current one (0 = the current frame), at `slot`.
@@ -452,7 +453,7 @@ type DrainKey = (SelfOwner, usize);
 
 /// What a local's uses say (#1576): whether a builder was assigned to it
 /// fresh, whether it left the local, and its conversions.
-#[derive(Default)]
+#[derive(Debug, Default)]
 struct DrainLocal {
     fresh: bool,
     escaped: bool,
@@ -5905,6 +5906,7 @@ impl Checker {
     /// are a range `truncate_diagnostics` rescues. The one place this is
     /// done: `ensure_method_checked` and `const_type` call it.
     fn keep_lazy_body(&mut self, mark: (usize, usize, usize)) {
+        trial_oracle::lazy_body_kept();
         // (Its integer literals made `Float`s or `Integer`s: a per-member
         // re-check of a union call takes and restores `float_literals` and
         // `integer_literals` outside the journal, and must leave these
@@ -6160,6 +6162,7 @@ impl Checker {
         let refusals = self.world.undecided_refusals.get();
         let bound_refusals = self.world.undecided_bound_refusals.get();
         let seen = self.world.undecided_bound_seen.borrow().clone();
+        let oracle = self.oracle_mark();
         let ok = self.coerce(actual, expected);
         self.infer.restore(saved);
         self.infer.refused.take();
@@ -6167,6 +6170,7 @@ impl Checker {
         self.world.undecided_bound_refusals.set(bound_refusals);
         self.world.undecided_bound.take();
         *self.world.undecided_bound_seen.borrow_mut() = seen;
+        self.oracle_undone(&oracle, trial_oracle::Site::CoercesUndone);
         ok
     }
 
@@ -10807,6 +10811,7 @@ impl Checker {
         unused: bool,
     ) -> Type {
         if unused {
+            let oracle = self.oracle_mark();
             let infer = self.infer.save();
             let env = self.env.clone();
             let reported = self.diagnostics.len();
@@ -10825,6 +10830,7 @@ impl Checker {
             self.discard_tables(reported_tables);
             self.infer.restore(infer);
             self.env = env;
+            self.oracle_undone(&oracle, trial_oracle::Site::CheckFor);
         }
         self.out.for_loops.remove(&expr.id);
         self.check_expr(&f.comprehension, expected)
@@ -15711,6 +15717,7 @@ impl Checker {
         let values = std::iter::once(recv.clone())
             .chain(args.iter().cloned())
             .collect();
+        let oracle = self.oracle_mark();
         let saved = std::mem::replace(&mut self.op_values, values);
         let mark = self.table_mark();
         let ndiag = self.diagnostics.len();
@@ -15753,6 +15760,7 @@ impl Checker {
             self.out.type_args.remove(&n);
             self.out.call_type_args.remove(&n);
         }
+        self.oracle_undone(&oracle, trial_oracle::Site::ProbeCall);
         Probe {
             found: if errors.is_empty() { found } else { None },
             errors,
@@ -15973,6 +15981,7 @@ impl Checker {
     /// variables and the counts of refusals an undecided bound made (as
     /// the tuple arm of `coerce` does, and `resolve_pretyped`'s trial).
     fn trial(&mut self, f: impl FnOnce(&mut Self) -> bool) -> bool {
+        let oracle = self.oracle_mark();
         let saved = self.infer.save();
         let refusals = self.world.undecided_refusals.get();
         let bound_refusals = self.world.undecided_bound_refusals.get();
@@ -15982,6 +15991,7 @@ impl Checker {
         self.infer.restore(saved);
         self.world.undecided_refusals.set(refusals);
         self.world.undecided_bound_refusals.set(bound_refusals);
+        self.oracle_undone(&oracle, trial_oracle::Site::Trial);
         false
     }
 
@@ -16256,12 +16266,16 @@ impl Checker {
                 let mut pinned: Vec<NodeId> = Vec::new();
                 let mut seen: rustc_hash::FxHashSet<NodeId> = Default::default();
                 let mut pass = 0usize;
+                let oracle = self.oracle_mark();
                 loop {
                     let mut ends: Option<Snapshot> = None;
                     let mut refused = false;
                     for (i, m) in members.iter().enumerate() {
                         if i > 0 || pass > 0 {
                             self.restore_member(&member_state);
+                        }
+                        if i == 0 && pass > 0 {
+                            self.oracle_undone(&oracle, trial_oracle::Site::UnionPass);
                         }
                         let warned = self.diagnostics.len();
                         if let (Some(k), Some(saved)) = (&bang, &bang_saved) {
@@ -20118,6 +20132,7 @@ impl Checker {
         let bound_refusals = self.world.undecided_bound_refusals.get();
         self.world.undecided_bound_seen.take();
         self.last_winner = None;
+        let oracle = self.oracle_mark();
         let t = self.resolve_pretyped_once(
             expr,
             call,
@@ -20129,6 +20144,7 @@ impl Checker {
             pre,
         );
         if self.world.undecided_refusals.get() == refusals {
+            self.oracle_counts_back(refusals, bound_refusals);
             return t;
         }
         // (What this call refused, it deals with here: the count goes
@@ -20149,6 +20165,7 @@ impl Checker {
         self.restore_trial(&env);
         self.world.undecided_passes.set(true);
         self.last_winner = None;
+        self.oracle_undone(&oracle, trial_oracle::Site::FirstPass);
         self.resolve_pretyped_once(
             expr,
             call,
@@ -20165,6 +20182,7 @@ impl Checker {
         self.truncate_diagnostics(diags);
         self.discard_tables(tables);
         self.restore_trial(&env);
+        self.oracle_undone(&oracle, trial_oracle::Site::SecondPass);
         let t = self.resolve_pretyped_once(
             expr,
             call,
@@ -20177,6 +20195,7 @@ impl Checker {
         );
         self.world.undecided_refusals.set(refusals);
         self.world.undecided_bound_refusals.set(bound_refusals);
+        self.oracle_counts_back(refusals, bound_refusals);
         if let (Some(w), Some(k)) = (winner, known) {
             if w == k {
                 return t;
@@ -20325,6 +20344,7 @@ impl Checker {
         // the next one's state). What the last one checked leaves stands,
         // if it is the winner; another winner is checked again from it.
         let mut env_at_entry: Option<TrialState> = None;
+        let mut oracle = trial_oracle::OracleMark::none();
         let order = if single
             || inferring
             || open_receiver
@@ -20401,10 +20421,14 @@ impl Checker {
             last_checked = index;
             if !single {
                 match env_at_entry.take() {
-                    None => env_at_entry = Some(self.trial_state()),
+                    None => {
+                        env_at_entry = Some(self.trial_state());
+                        oracle = self.oracle_mark();
+                    }
                     Some(state) => {
                         self.restore_trial(&state);
                         env_at_entry = Some(state);
+                        self.oracle_undone(&oracle, trial_oracle::Site::Candidate);
                     }
                 }
             }
@@ -20769,6 +20793,7 @@ impl Checker {
                     self.undo_kept(kept);
                     if let Some(state) = env_at_entry.take() {
                         self.restore_trial(&state);
+                        self.oracle_undone(&oracle, trial_oracle::Site::KeptFit);
                     }
                     let cand = cands.iter().find(|(m, _)| *m == winner).cloned().unwrap();
                     self.resolve_pretyped_once(
@@ -22196,6 +22221,7 @@ impl Checker {
         // from the state before them: theirs are undone once, after the
         // last (#1490's case (7)).
         let mut state: Option<TrialState> = None;
+        let mut oracle = trial_oracle::OracleMark::none();
         for a in &call.args {
             let (param_ty, e) = match a {
                 Arg::Positional(e) => {
@@ -22243,6 +22269,7 @@ impl Checker {
                     let saved_diags_tables = self.table_mark();
                     if state.is_none() {
                         state = Some(self.trial_state());
+                        oracle = self.oracle_mark();
                     }
                     let t = self.check_expr(e, None);
                     let t = self.infer.resolve(&t);
@@ -22266,6 +22293,7 @@ impl Checker {
         }
         if let Some(state) = state {
             self.restore_trial(&state);
+            self.oracle_undone(&oracle, trial_oracle::Site::WidenFromArgs);
         }
         result
     }
@@ -27116,6 +27144,7 @@ impl Checker {
                 .is_some_and(|x| cycle_exts.contains(&x))
         };
         let cands = if cands.iter().any(|(k, _)| in_cycle(self, *k)) {
+            let oracle = self.oracle_mark();
             let infer = self.infer.save();
             let env = self.env.clone();
             let reported = self.diagnostics.len();
@@ -27142,6 +27171,7 @@ impl Checker {
             self.infer.restore(infer);
             self.env = env;
             self.last_winner = last;
+            self.oracle_undone(&oracle, trial_oracle::Site::CheckSuper);
             // (An ambiguity among them, a cycle's candidate in it: no
             // order, the cycle's error too.)
             let ambiguous = trial_errors.iter().any(|m| m.contains("is ambiguous"));
@@ -27240,6 +27270,7 @@ impl Checker {
         cands: Vec<(MethodId, HashMap<TypeParamId, Type>)>,
         initish: bool,
     ) -> bool {
+        let oracle = self.oracle_mark();
         let infer = self.infer.save();
         let env = self.env.clone();
         let reported = self.diagnostics.len();
@@ -27266,6 +27297,7 @@ impl Checker {
         self.infer.restore(infer);
         self.env = env;
         self.last_winner = last;
+        self.oracle_undone(&oracle, trial_oracle::Site::ForwardingResolves);
         fits
     }
 
