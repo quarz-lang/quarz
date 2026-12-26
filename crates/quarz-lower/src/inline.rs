@@ -91,6 +91,15 @@
 //!   direct call of a method does not catch a return aimed at it);
 //! - in a file's top level or an initializer.
 //!
+//! What the rewrite of a copied `return` releases is not all the
+//! caller can hold at the jump that the exits rule
+//! (`verify::released_at_exits`) asks a `Release` for: a temporary with
+//! a `Release` of its own (the array of a loop lowered in place that
+//! the call is in, released after the loop), and, in a block under its
+//! own `rescue` clauses alone, the block's variables. Where the rule's
+//! flow finds such a register held at the call (`held_at_returns`,
+//! #2142) the call stays a call; #2144 is to release it instead.
+//!
 //! **Handlers (#1223 S1b).** The callee's blocks keep their own
 //! handlers, renumbered with them (`base_blk + h`); a callee block with
 //! none takes the call site's. The block's body, copied at a `yield`,
@@ -597,6 +606,59 @@ fn return_releases(g: &Function, orig: &[Function]) -> HashMap<(usize, usize), V
     out
 }
 
+/// For each call of `g` given a literal block that returns out (the
+/// sites of `returns`, `return_releases`), whether a copy of the callee
+/// there would leave, at the block's copied `return`, a register of `g`
+/// that the exits rule watches (`verify::watched`, as `g` is now)
+/// holding a value the rewrite gives no `Release` for: the call stays a
+/// call then (#2142, decided 2026-12-26: asked of what the rule watches
+/// now, held at the copied jump, not released by the rewrite).
+///
+/// The rewrite releases `g`'s variables (`returns`), read from the
+/// scopes. It does not release a temporary with a `Release` of its own
+/// that holds a value there (the array of a loop lowered in place that
+/// the call is in, released after the loop). And it releases nothing of
+/// `g` where `g` is a block and the call is under a handler of it (the
+/// module doc): under an `ensure` the jump goes on in the handler,
+/// and the rule asks where that handler passes the jump on, not here
+/// (the handler's own cleanup releases the variables; where it is the
+/// cleanup of a loop's pass under the block's `rescue`, it releases
+/// the pass's and resumes under that `rescue`, where the rule does not
+/// ask for what register sharing keeps live); under `rescue` clauses
+/// alone the jump leaves `g` at once (`quarz_ir::flow_handler` finds no
+/// handler for it), the rule asks at this exit, and every variable held
+/// counts as not released.
+///
+/// The question is the rule's own, asked before the copy is made: its
+/// flow (`verify::Unreleased`) at the call. An approximation that keeps
+/// more calls than the exact rule would (the flow is joined by "on some
+/// path"): it costs inlining, never a release. #2144 makes it exact, by
+/// releasing at the jump what is held there.
+pub(crate) fn held_at_returns(
+    g: &Function,
+    returns: &HashMap<(usize, usize), Vec<Reg>>,
+    t: &Tables,
+) -> HashMap<(usize, usize), bool> {
+    if returns.is_empty() {
+        return HashMap::default();
+    }
+    let watched = crate::verify::watched(g, t);
+    let flow = crate::verify::Unreleased::new(g, &watched);
+    let is_block = g.kind == FuncKind::Block;
+    (returns.iter())
+        .map(|(&(b, i), released)| {
+            let blk = &g.blocks[b];
+            let at_once = is_block
+                && blk.handler.is_some()
+                && quarz_ir::flow_handler(&g.blocks, blk).is_none();
+            let at = flow.before(b, i);
+            let held = (0..at.len())
+                .any(|r| at[r] && watched[r] && (at_once || !released.contains(&(r as Reg))));
+            ((b, i), held)
+        })
+        .collect()
+}
+
 /// Whether a copy of `f` (with the literal block `b` it is given, copied
 /// at its `yield`s) at a call site would release a value out of the
 /// order the call has (docs/03 §4): the copy
@@ -1022,6 +1084,9 @@ fn inline_into(
     } else {
         HashMap::default()
     };
+    // Where that would still leave a value held with no `Release`
+    // (#2142).
+    let held_at_return = held_at_returns(g, &returns, tables);
     let blocks = std::mem::take(&mut g.blocks);
     // The blocks reading each register: a literal block's register read
     // after its call must be written first in the call's block, or be
@@ -1114,7 +1179,10 @@ fn inline_into(
                                 Some(&orig[bf as usize]),
                                 handler.is_some(),
                                 tables,
-                            ) =>
+                            )
+                            // (A value the rewrite of the jump would
+                            // leave held with no `Release`, #2142.)
+                            && !(returns_out(&orig[bf as usize]) && held_at_return[&(bi, i)]) =>
                     {
                         Some((br, at, bf))
                     }

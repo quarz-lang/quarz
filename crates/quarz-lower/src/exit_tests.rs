@@ -16,6 +16,39 @@ class K
   def holding(l: Res, &blk: () -> Int) -> Int
     yield
   end
+  def run(&blk: () -> Int) -> Int
+    yield
+  end
+end
+def loop_array(k: K, n: Int) -> Int
+  [Res.new("e")].each do |x|
+    k.run { return 5 } if n == 1
+  end
+  0
+end
+def loop_variable(k: K, n: Int) -> Int
+  xs = [Res.new("e")]
+  xs.each do |x|
+    k.run { return 5 } if n == 1
+  end
+  0
+end
+def return_under_rescue(k: K, n: Int) -> Int
+  [1].map do |x|
+    w = Res.new("w")
+    begin
+      k.run { return 7 + x } if n == 1
+    rescue ArgumentError
+      print w.name
+    end
+    x
+  end
+  0
+end
+def return_beside_variable(k: K, n: Int) -> Int
+  w = Res.new("w")
+  k.run { return 5 } if n == 1
+  0
 end
 def two_exits(c: Bool) -> Int
   r = Res.new("r")
@@ -307,6 +340,7 @@ p two_exits(true), reassigned(true), passed_on.name, pass_variable(1)
 p copied_return(k, 1), copied_break(k, 1), copied_return_under_ensure(k, 1)
 p jump_past_inner_rescue(k, 0), written_in_ensure(3), lends(1), jump_past_inner_ensure(k, 0), jump_under_rescue(1)
 p retried_under_rescue(1), pending_argument(1)
+p loop_array(k, 1), loop_variable(k, 1), return_under_rescue(k, 1), return_beside_variable(k, 1)
 p elements([Res.new("e")], 1), strings(["abc"]), strings, narrowed(true), falsy(true)
 "#;
 
@@ -718,6 +752,50 @@ fn a_clause_variable_kept_by_register_sharing_is_not_asked_for_there() {
             .handler
             .is_some_and(|h| h.kind == quarz_ir::HandlerKind::Rescue));
         assert!(quarz_ir::flow_handler(&f.blocks, blk).is_none());
+    }
+}
+
+fn makes_a_block(f: &Function) -> bool {
+    (f.blocks.iter())
+        .flat_map(|b| &b.insts)
+        .any(|i| matches!(i, Inst::MakeBlock { .. }))
+}
+
+#[test]
+fn a_call_stays_where_a_copied_return_would_leave_a_watched_register_held() {
+    let s = staged();
+    let t = s.tables();
+    // #2142: the array of a loop lowered in place is a temporary with a
+    // `Release` of its own after the loop, which the copied `return`
+    // would not reach. A loop over a variable has the same temporary:
+    // the loop reads its array into one.
+    assert!(makes_a_block(s.f("main#loop_array")));
+    assert!(makes_a_block(s.f("main#loop_variable")));
+    // A block caller under its `rescue` alone: the rewrite releases
+    // none of its variables there and the jump leaves at once. Under
+    // its `ensure` the handler's cleanup has them, and the copy stays;
+    // as it does in a `rescue` clause, whose exception is the clause's
+    // variable's.
+    assert!(makes_a_block(s.f("block in main#return_under_rescue")));
+    assert!(!makes_a_block(
+        s.f("block in main#copied_return_under_ensure")
+    ));
+    assert!(!makes_a_block(s.f("block in main#jump_from_rescue")));
+    // A variable the rewrite releases, and a pending receiver that is a
+    // temporary where the jump leaves it (#2140): copied.
+    assert!(!makes_a_block(s.f("main#return_beside_variable")));
+    assert!(!makes_a_block(s.f("main#pending_receiver")));
+    // And the rule finds nothing in any of them.
+    for name in [
+        "main#loop_array",
+        "main#loop_variable",
+        "block in main#return_under_rescue",
+        "main#return_beside_variable",
+    ] {
+        assert!(
+            verify::released_at_exits(s.f(name), &t).is_empty(),
+            "{name}"
+        );
     }
 }
 

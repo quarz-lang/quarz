@@ -1,0 +1,263 @@
+# #2142: a call given a block that returns from its method stays a call
+# where a copy would leave, at the copied `return`, a value held that
+# the rewrite of that `return` does not release (docs/03 section 4: a
+# variable whose release can be observed lives to the end of its scope;
+# what a `return` releases is finalized before the caller goes on).
+#
+# The rewrite releases the caller's variables. It does not release
+# - the array a loop lowered in place goes over: a temporary with a
+#   release of its own after the loop, also where the loop is over a
+#   variable (`literal`, `variable`, `result`): the call stays a call
+#   where the array's release can be observed (its elements' here);
+# - a variable of a caller that is a block, where the call is under
+#   `rescue` clauses alone of that block (`rescue`). Under the block's
+#   `ensure` the handler's cleanup has them and the callee is copied
+#   (`ensure`), as it is in a `rescue` clause's body (`clause`). (The
+#   inner block reads the outer block's parameter, so that the outer
+#   one is a block and not a loop lowered in place.)
+# A receiver whose method returns `self` into a variable (`chained`) is
+# a temporary where the `return` leaves it, and the callee is copied
+# (#2140).
+# A debug build stopped on `literal`, `variable`, `chained` and
+# `rescue` with a report of the QIR verifier's rule on releases at
+# exits (#2141; on `chained` wrongly, #2140). With the rule off,
+# `literal` released the array's other element before the block's mark
+# (` in`) where a call releases it after: a temporary's point, which
+# docs/03 does not specify, and the only lines here that a release
+# build printed otherwise.
+#
+# Each row runs a function with a `K` (the callee a copy where the
+# inliner makes one) beside the same with a `Called`, which `Sub`
+# overrides (always a call). Expected lines are a call's: the block's
+# mark before every `~`, and every `~` of what the function holds
+# before ` =` (its caller going on). A `~` names the kind of value (`e`
+# an element, `m` an element of the call's result, `w` and `y` the
+# block's variables, `l` the callee's own), not which: the order among
+# the values one row releases together is not the rule's, and the two
+# back ends release an array's elements in different orders.
+# `result`: the callee holds a variable of its own, and is a call for
+# that already.
+class Res
+  @kind: String
+  @n: Int
+  def initialize(@kind: String, @n: Int = 0); end
+  def name -> String = "#{@kind}#{@n}"
+  def deinitialize -> Void
+    print " ~#{@kind}"
+  end
+end
+class Plain
+  @n: Int
+  def initialize(@n: Int); end
+  def n -> Int = @n
+  def with(m: Int) -> Plain = self
+end
+class K
+  def run(&blk: () -> Int) -> Int
+    yield
+  end
+  def local(&blk: () -> Int) -> Int
+    l = Res.new("l")
+    yield
+  end
+  def made -> Array[Res] = [Res.new("m", 1), Res.new("m", 2)]
+end
+class Called
+  def run(&blk: () -> Int) -> Int
+    yield
+  end
+  def local(&blk: () -> Int) -> Int
+    l = Res.new("l")
+    yield
+  end
+  def made -> Array[Res] = [Res.new("m", 1), Res.new("m", 2)]
+end
+class Sub < Called
+  override def run(&blk: () -> Int) -> Int
+    yield
+  end
+  override def local(&blk: () -> Int) -> Int
+    l = Res.new("l")
+    yield
+  end
+end
+def risky(c: Bool) -> Int
+  raise ArgumentError, "risky" if c
+  1
+end
+
+def literal_copy(k: K, n: Int) -> Int
+  [Res.new("e", 1), Res.new("e", 2)].each do |x|
+    k.run { print " in"; return 5 } if x.name == "e#{n}"
+    v = k.run { break 6 }
+    print " on#{v}"
+  end
+  print " after"
+  0
+end
+def literal_call(k: Called, n: Int) -> Int
+  [Res.new("e", 1), Res.new("e", 2)].each do |x|
+    k.run { print " in"; return 5 } if x.name == "e#{n}"
+    v = k.run { break 6 }
+    print " on#{v}"
+  end
+  print " after"
+  0
+end
+def variable_copy(k: K, n: Int) -> Int
+  xs = [Res.new("e", 1), Res.new("e", 2)]
+  xs.each do |x|
+    k.run { print " in"; return 5 } if x.name == "e#{n}"
+    print " on"
+  end
+  print " after#{xs.size}"
+  0
+end
+def variable_call(k: Called, n: Int) -> Int
+  xs = [Res.new("e", 1), Res.new("e", 2)]
+  xs.each do |x|
+    k.run { print " in"; return 5 } if x.name == "e#{n}"
+    print " on"
+  end
+  print " after#{xs.size}"
+  0
+end
+def result_copy(k: K, n: Int) -> Int
+  k.made.each do |x|
+    k.local { print " in"; return 5 } if x.name == "m#{n}"
+    print " on"
+  end
+  print " after"
+  0
+end
+def result_call(k: Called, n: Int) -> Int
+  k.made.each do |x|
+    k.local { print " in"; return 5 } if x.name == "m#{n}"
+    print " on"
+  end
+  print " after"
+  0
+end
+def chained_copy(k: K, n: Int) -> Int
+  v = Plain.new(n).with(k.run { print " in"; return 5 if n == 1; 6 })
+  print " on#{v.n}"
+  w = Res.new("w", n)
+  0
+end
+def chained_call(k: Called, n: Int) -> Int
+  v = Plain.new(n).with(k.run { print " in"; return 5 if n == 1; 6 })
+  print " on#{v.n}"
+  w = Res.new("w", n)
+  0
+end
+def rescue_copy(k: K, n: Int) -> Int
+  [1, 2].map do |i|
+    w = Res.new("w", i)
+    begin
+      y = Res.new("y", i)
+      k.run { print " in#{i}"; return 5 } if i == n
+      print " on#{y.name}"
+    rescue ArgumentError
+      print " rescued"
+    end
+    print " end#{w.name}"
+    i
+  end
+  print " after"
+  0
+end
+def rescue_call(k: Called, n: Int) -> Int
+  [1, 2].map do |i|
+    w = Res.new("w", i)
+    begin
+      y = Res.new("y", i)
+      k.run { print " in#{i}"; return 5 } if i == n
+      print " on#{y.name}"
+    rescue ArgumentError
+      print " rescued"
+    end
+    print " end#{w.name}"
+    i
+  end
+  print " after"
+  0
+end
+def ensure_copy(k: K, n: Int) -> Int
+  [1, 2].map do |i|
+    w = Res.new("w", i)
+    begin
+      y = Res.new("y", i)
+      k.run { print " in#{i}"; return 5 } if i == n
+      print " on#{y.name}"
+    ensure
+      print " ensure#{w.name}"
+    end
+    i
+  end
+  print " after"
+  0
+end
+def ensure_call(k: Called, n: Int) -> Int
+  [1, 2].map do |i|
+    w = Res.new("w", i)
+    begin
+      y = Res.new("y", i)
+      k.run { print " in#{i}"; return 5 } if i == n
+      print " on#{y.name}"
+    ensure
+      print " ensure#{w.name}"
+    end
+    i
+  end
+  print " after"
+  0
+end
+def clause_copy(k: K, n: Int) -> Int
+  [1, 2].map do |i|
+    w = Res.new("w", i)
+    begin
+      risky(i == n)
+      print " on"
+    rescue ArgumentError => e
+      print " rescued:#{e.message}"
+      k.run { print " in#{i}"; return 5 }
+    end
+    i
+  end
+  print " after"
+  0
+end
+def clause_call(k: Called, n: Int) -> Int
+  [1, 2].map do |i|
+    w = Res.new("w", i)
+    begin
+      risky(i == n)
+      print " on"
+    rescue ArgumentError => e
+      print " rescued:#{e.message}"
+      k.run { print " in#{i}"; return 5 }
+    end
+    i
+  end
+  print " after"
+  0
+end
+
+k = K.new
+c: Called = Sub.new
+[1, 2, 3].each do |n|
+  print "literal, #{n}, copied:"; print " =#{literal_copy(k, n)}"; puts " ;"
+  print "literal, #{n}, called:"; print " =#{literal_call(c, n)}"; puts " ;"
+  print "variable, #{n}, copied:"; print " =#{variable_copy(k, n)}"; puts " ;"
+  print "variable, #{n}, called:"; print " =#{variable_call(c, n)}"; puts " ;"
+  print "result, #{n}, copied:"; print " =#{result_copy(k, n)}"; puts " ;"
+  print "result, #{n}, called:"; print " =#{result_call(c, n)}"; puts " ;"
+  print "chained, #{n}, copied:"; print " =#{chained_copy(k, n)}"; puts " ;"
+  print "chained, #{n}, called:"; print " =#{chained_call(c, n)}"; puts " ;"
+  print "rescue, #{n}, copied:"; print " =#{rescue_copy(k, n)}"; puts " ;"
+  print "rescue, #{n}, called:"; print " =#{rescue_call(c, n)}"; puts " ;"
+  print "ensure, #{n}, copied:"; print " =#{ensure_copy(k, n)}"; puts " ;"
+  print "ensure, #{n}, called:"; print " =#{ensure_call(c, n)}"; puts " ;"
+  print "clause, #{n}, copied:"; print " =#{clause_copy(k, n)}"; puts " ;"
+  print "clause, #{n}, called:"; print " =#{clause_call(c, n)}"; puts " ;"
+end

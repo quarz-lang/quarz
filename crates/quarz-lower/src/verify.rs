@@ -765,73 +765,138 @@ pub(crate) fn released_at_exits(f: &Function, t: &crate::inline::Tables) -> Vec<
     released_of(f, &watched(f, t), &crate::regshare::held_on(f, t))
 }
 
+/// The flow of `released_at_exits` for the registers `watched`: which
+/// of the function's registers may hold a value not yet released, to
+/// ask at a block's end (`released_of`) or before an instruction (the
+/// inliner's `held_at_returns`).
+pub(crate) struct Unreleased<'a> {
+    f: &'a Function,
+    elements: Vec<bool>,
+    /// The registers asked about only past a place (`Renamed`: none
+    /// before copy propagation, where the inliner asks).
+    renamed: Renamed,
+    /// `may_hold`'s result with its two states of each block.
+    at_start: Vec<Vec<bool>>,
+}
+
+impl<'a> Unreleased<'a> {
+    pub(crate) fn new(f: &'a Function, watched: &[bool]) -> Unreleased<'a> {
+        use crate::scope::{covered_by, open_in};
+        let n = f.nregs as usize;
+        // What an exception carries into a handler: the variables that live
+        // on in it (`scope::open_in`), and the registers the code it covers
+        // does not write.
+        let mut outer: HashMap<BlockId, Vec<bool>> = HashMap::default();
+        for h in f.blocks.iter().filter_map(|b| b.handler.map(|h| h.block)) {
+            outer.entry(h).or_insert_with(|| {
+                let covered = covered_by(f, h);
+                let mut outer = vec![true; n];
+                for (_, b) in f.blocks.iter().enumerate().filter(|(i, _)| covered[*i]) {
+                    for r in b.insts.iter().flat_map(|i| i.defs()) {
+                        outer[r as usize] = false;
+                    }
+                }
+                for r in open_in(f, h) {
+                    outer[r as usize] = true;
+                }
+                outer
+            });
+        }
+        // A loop's element: a register written only by `ArrayGetReg` from one
+        // array (and by clears). The array holds its value, so a `ClearRegs`
+        // ends it, as long as that array's own release is what this rule
+        // checks (the array is watched).
+        let mut source: Vec<Option<Option<Reg>>> = vec![None; n];
+        for i in f.blocks.iter().flat_map(|b| &b.insts) {
+            match i {
+                Inst::ArrayGetReg { dst, arr, .. } => {
+                    let s = &mut source[*dst as usize];
+                    *s = match *s {
+                        None => Some(Some(*arr)),
+                        Some(Some(a)) if a == *arr => Some(Some(a)),
+                        _ => Some(None),
+                    };
+                }
+                Inst::ClearRegs { .. } | Inst::Release { .. } => {}
+                _ => {
+                    for r in i.defs() {
+                        source[r as usize] = Some(None);
+                    }
+                }
+            }
+        }
+        let elements: Vec<bool> = source
+            .iter()
+            .map(|s| matches!(s, Some(Some(a)) if watched[*a as usize]))
+            .collect();
+        let into = |h: BlockId, r: Reg| outer.get(&h).is_some_and(|o| o[r as usize]);
+        let renamed = Renamed::of(f);
+        let at_start = may_hold(
+            f,
+            &|_| true,
+            Ends::Released(&elements),
+            &into,
+            true,
+            &renamed,
+        );
+        Unreleased {
+            f,
+            elements,
+            renamed,
+            at_start,
+        }
+    }
+
+    /// What may be held after the first `upto` instructions of the block
+    /// of `node` (a block in one of `may_hold`'s two states).
+    fn after(&self, node: usize, upto: usize) -> Vec<bool> {
+        let f = self.f;
+        let bi = node % f.blocks.len();
+        let blk = &f.blocks[bi];
+        let n = f.nregs as usize;
+        let mut at = self.at_start[node].clone();
+        for (ii, inst) in blk.insts[..upto].iter().enumerate() {
+            self.renamed.arrive(bi, ii, &mut at, n);
+            let ends = Ends::Released(&self.elements);
+            step(f, inst, &mut at, true, ends, &self.renamed);
+            if let Inst::Call {
+                kind: CallKind::Raise,
+                ..
+            } = inst
+            {
+                at.fill(false);
+            }
+        }
+        self.renamed.arrive(bi, upto, &mut at, n);
+        // (The registers' "held": not the second fact of a `renamed`
+        // one.)
+        at.truncate(n);
+        at
+    }
+
+    /// What may be held before instruction `ii` of block `bi`, in either
+    /// state of the block.
+    pub(crate) fn before(&self, bi: usize, ii: usize) -> Vec<bool> {
+        let mut at = self.after(bi, ii);
+        for (a, b) in at.iter_mut().zip(self.after(self.f.blocks.len() + bi, ii)) {
+            *a |= b;
+        }
+        at
+    }
+}
+
 /// `released_at_exits` for the registers `watched`.
 pub(crate) fn released_of(
     f: &Function,
     watched: &[bool],
     held: &crate::scope::Held,
 ) -> Vec<Violation> {
-    use crate::scope::{covered_by, open_in};
     let n = f.nregs as usize;
     if !watched.iter().any(|w| *w) {
         return Vec::new();
     }
-    // What an exception carries into a handler: the variables that live
-    // on in it (`scope::open_in`), and the registers the code it covers
-    // does not write.
-    let mut outer: HashMap<BlockId, Vec<bool>> = HashMap::default();
-    for h in f.blocks.iter().filter_map(|b| b.handler.map(|h| h.block)) {
-        outer.entry(h).or_insert_with(|| {
-            let covered = covered_by(f, h);
-            let mut outer = vec![true; n];
-            for (_, b) in f.blocks.iter().enumerate().filter(|(i, _)| covered[*i]) {
-                for r in b.insts.iter().flat_map(|i| i.defs()) {
-                    outer[r as usize] = false;
-                }
-            }
-            for r in open_in(f, h) {
-                outer[r as usize] = true;
-            }
-            outer
-        });
-    }
-    // A loop's element: a register written only by `ArrayGetReg` from one
-    // array (and by clears). The array holds its value, so a `ClearRegs`
-    // ends it, as long as that array's own release is what this rule
-    // checks (the array is watched).
-    let mut source: Vec<Option<Option<Reg>>> = vec![None; n];
-    for i in f.blocks.iter().flat_map(|b| &b.insts) {
-        match i {
-            Inst::ArrayGetReg { dst, arr, .. } => {
-                let s = &mut source[*dst as usize];
-                *s = match *s {
-                    None => Some(Some(*arr)),
-                    Some(Some(a)) if a == *arr => Some(Some(a)),
-                    _ => Some(None),
-                };
-            }
-            Inst::ClearRegs { .. } | Inst::Release { .. } => {}
-            _ => {
-                for r in i.defs() {
-                    source[r as usize] = Some(None);
-                }
-            }
-        }
-    }
-    let elements: Vec<bool> = source
-        .iter()
-        .map(|s| matches!(s, Some(Some(a)) if watched[*a as usize]))
-        .collect();
-    let into = |h: BlockId, r: Reg| outer.get(&h).is_some_and(|o| o[r as usize]);
-    let renamed = Renamed::of(f);
-    let at_start = may_hold(
-        f,
-        &|_| true,
-        Ends::Released(&elements),
-        &into,
-        true,
-        &renamed,
-    );
+    let flow = Unreleased::new(f, watched);
+    let at_start = &flow.at_start;
     let nblocks = f.blocks.len();
     let mut flows = vec![false; n];
     for i in f.blocks.iter().flat_map(|b| &b.insts) {
@@ -842,7 +907,7 @@ pub(crate) fn released_of(
     let mut out: Vec<Violation> = Vec::new();
     let mut seen: HashSet<(usize, usize)> = HashSet::default();
     let mut live = quarz_ir::live::RegLive::new(f);
-    for (node, start) in at_start.iter().enumerate() {
+    for node in 0..at_start.len() {
         let (bi, road) = (node % nblocks, node >= nblocks);
         let blk = &f.blocks[bi];
         // (A jump out under an `ensure` goes on there, and a `Resume`
@@ -865,19 +930,7 @@ pub(crate) fn released_of(
             }
             _ => continue,
         };
-        let mut at = start.clone();
-        for (ii, inst) in blk.insts.iter().enumerate() {
-            renamed.arrive(bi, ii, &mut at, n);
-            step(f, inst, &mut at, true, Ends::Released(&elements), &renamed);
-            if let Inst::Call {
-                kind: CallKind::Raise,
-                ..
-            } = inst
-            {
-                at.fill(false);
-            }
-        }
-        renamed.arrive(bi, blk.insts.len(), &mut at, n);
+        let at = flow.after(node, blk.insts.len());
         // A `Resume` under a `rescue` handler of this function passes the
         // jump out with no release of its own (the same `Resume` hands
         // an exception to that handler, where the variables live on).
