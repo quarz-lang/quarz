@@ -1,0 +1,103 @@
+# #2148: what a discarded check marked as a value dropped
+# (`Output::discarded`: the result of a block or lambda read as returning
+# `Void`) goes with the check. Each method has two candidates, one taking
+# the block or lambda as `() -> Void` and one as `() -> Int`, declared in
+# both orders. The kept candidate is the most specific of those that fit:
+# with `"s"` both fit by the first parameter and the `String` one is
+# kept (in `e` and `f`, the one whose bound holds); with `1` only the
+# `Object` one fits (the `Int` bound's, in `e` and `f`). The lambda rows
+# are called with `1` alone: with `"s"` the two candidates fit a lambda
+# that ends in a value equally and the call is refused as ambiguous. A
+# `next` with a
+# value does not fit a `Void` block. Under the kept `Void` reading the
+# procedure gives `nil`, under the kept `Int` reading its value,
+# whichever candidate was declared first. (These rows print the same
+# before the change, where the kept check wrote each mark again; they
+# pin it.)
+class R
+  def a(n: Object, &blk: () -> Void) -> String
+    v = yield
+    "a void #{v.inspect}"
+  end
+  def a(n: String, &blk: () -> Int) -> String
+    v = yield
+    "a int #{v.inspect}"
+  end
+  def b(n: String, &blk: () -> Int) -> String
+    v = yield
+    "b int #{v.inspect}"
+  end
+  def b(n: Object, &blk: () -> Void) -> String
+    v = yield
+    "b void #{v.inspect}"
+  end
+  # the Void one is the more specific
+  def c(n: Object, &blk: () -> Int) -> String
+    v = yield
+    "c int #{v.inspect}"
+  end
+  def c(n: String, &blk: () -> Void) -> String
+    v = yield
+    "c void #{v.inspect}"
+  end
+  def d(n: String, &blk: () -> Void) -> String
+    v = yield
+    "d void #{v.inspect}"
+  end
+  def d(n: Object, &blk: () -> Int) -> String
+    v = yield
+    "d int #{v.inspect}"
+  end
+  # a bound that fails after the block was checked
+  def e[T <: String](n: T, &blk: () -> Void) -> String
+    v = yield
+    "e void #{v.inspect}"
+  end
+  def e[T <: Int](n: T, &blk: () -> Int) -> String
+    v = yield
+    "e int #{v.inspect}"
+  end
+  def f[T <: Int](n: T, &blk: () -> Int) -> String
+    v = yield
+    "f int #{v.inspect}"
+  end
+  def f[T <: String](n: T, &blk: () -> Void) -> String
+    v = yield
+    "f void #{v.inspect}"
+  end
+  # lambdas
+  def la(n: Object, g: () -> Void) -> String = "la void #{g.call.inspect}"
+  def la(n: String, g: () -> Int) -> String = "la int #{g.call.inspect}"
+  def lb(n: String, g: () -> Int) -> String = "lb int #{g.call.inspect}"
+  def lb(n: Object, g: () -> Void) -> String = "lb void #{g.call.inspect}"
+  def lc(n: Object, g: () -> Int) -> String = "lc int #{g.call.inspect}"
+  def lc(n: String, g: () -> Void) -> String = "lc void #{g.call.inspect}"
+  def ld(n: String, g: () -> Void) -> String = "ld void #{g.call.inspect}"
+  def ld(n: Object, g: () -> Int) -> String = "ld int #{g.call.inspect}"
+end
+def pick(c: Bool) -> Int = if c then 3 else 4 end
+r = R.new
+puts r.a("s") { 1 }
+puts r.a(1) { 1 }
+puts r.b("s") { 2 }
+puts r.b(1) { 2 }
+puts r.c("s") { 3 }
+puts r.c(1) { 3 }
+puts r.d("s") { 4 }
+puts r.d(1) { 4 }
+puts r.e("s") { 5 }
+puts r.e(1) { 5 }
+puts r.f("s") { 6 }
+puts r.f(1) { 6 }
+puts r.la(1, -> { 7 })
+puts r.lb(1, -> { 8 })
+puts r.lc(1, -> { 9 })
+puts r.ld(1, -> { 10 })
+puts r.a("s") { next 11 }
+puts r.b("s") { next 12 }
+puts r.d(1) { next 13 }
+puts r.c(1) { next 14 }
+puts r.lc(1, -> { return 17 })
+puts r.ld(1, -> { return 18 })
+puts r.a("s") { pick(true) }
+puts r.b("s") { x = 19; x }
