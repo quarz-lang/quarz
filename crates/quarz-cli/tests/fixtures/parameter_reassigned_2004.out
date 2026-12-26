@@ -1,0 +1,39 @@
+made
+  released first
+  reassigned
+  released second
+  after the call
+kept
+  reassigned
+  released second
+  after the call
+  released first
+  after the caller
+twice
+  first reassigned
+  second reassigned
+  released third
+  after the call
+  released first
+late
+  released first
+  reassigned x
+  released second
+  after the call
+method
+  released first
+  reassigned
+  released second
+  after the call
+plain
+  in the callee
+  released first
+  after the call
+raised
+  raising
+  released first
+  rescued
+scalar
+  5
+deep
+  none left, none twice: true

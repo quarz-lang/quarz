@@ -1,0 +1,157 @@
+# #2004: the value given to a parameter is the callee's: where the
+# callee reassigns the parameter the old value is released there (docs/03
+# §4: a variable lives to the end of its scope, or to its reassignment),
+# in compiled code as under `quarz run`. A compiled call through the
+# callee's typed entry (a function of machine-typed result with no block
+# and no default) lent the caller's value and released it only after
+# the call returned.
+#
+# Every callee is recursive, so that it stays a call. Rows: an argument
+# made for the call (`made`: released at the reassignment); a variable
+# of the caller (`kept`: the caller's reference keeps it to the caller's
+# end); one variable given to two parameters, both reassigned (`twice`:
+# the same); an argument in the third slot, after a `String` (`late`);
+# a method's argument (`method`);
+# a parameter never reassigned (`plain`: released at the callee's end,
+# before the caller goes on); the callee raises holding its argument
+# and the caller rescues (`raised`: released before the handler goes
+# on, #1943's called form); an `Int` given to a parameter of a union
+# type (`scalar`: nothing to release, the value arrives); a callee that
+# runs out of stack, each level given an argument made for it (`deep`:
+# every one released once, counted: the last, whose `initialize` could
+# not run for lack of stack, may be released without having been
+# counted as made).
+# Skipped: a callee that reassigns the parameter and then raises, or
+# reads it first (#2163: a recursive function keeps the old value to
+# its end, under `quarz run` too); a typed call whose argument is not
+# of its declared machine type (it goes through the runtime, which
+# copies: no program here reaches it with a value whose release is
+# observed).
+
+class T
+  @n: String
+  def initialize(@n: String); end
+  def deinitialize
+    puts "  released #{@n}"
+  end
+end
+
+def again(t: T, n: Int) -> Int
+  return again(t, n - 1) if n > 0
+  t = T.new("second")
+  puts "  reassigned"
+  n
+end
+
+def both(a: T, b: T, n: Int) -> Int
+  return both(a, b, n - 1) if n > 0
+  a = T.new("third")
+  puts "  first reassigned"
+  b = a
+  puts "  second reassigned"
+  n
+end
+
+def late(n: Int, s: String, t: T) -> Int
+  return late(n - 1, s, t) if n > 0
+  t = T.new("second")
+  puts "  reassigned #{s}"
+  n
+end
+
+def plain(t: T, n: Int) -> Int
+  return plain(t, n - 1) if n > 0
+  puts "  in the callee"
+  n
+end
+
+def failing(t: T, n: Int) -> Int
+  return failing(t, n - 1) if n > 0
+  puts "  raising"
+  10 / n
+end
+
+def wide(x: Int | String, n: Int) -> Int
+  return wide(x, n - 1) if n > 0
+  x.is_a?(Int) ? x : -1
+end
+
+class M
+  def initialize; end
+  def again(t: T, n: Int) -> Int
+    return again(t, n - 1) if n > 0
+    t = T.new("second")
+    puts "  reassigned"
+    n
+  end
+end
+
+MADE = Atom[Int].new(0)
+GONE = Atom[Int].new(0)
+
+class C
+  def initialize
+    MADE.update { |x| x + 1 }
+  end
+  def deinitialize
+    GONE.update { |x| x + 1 }
+  end
+end
+
+def deep(c: C, n: Int) -> Int
+  deep(C.new, n + 1) + 1
+end
+
+def kept
+  t = T.new("first")
+  again(t, 1)
+  puts "  after the call"
+end
+
+def twice
+  t = T.new("first")
+  both(t, t, 1)
+  puts "  after the call"
+end
+
+def raised
+  begin
+    failing(T.new("first"), 1)
+  rescue ZeroDivisionError
+    puts "  rescued"
+  end
+end
+
+def exhausted -> Int
+  begin
+    deep(C.new, 0)
+  rescue SystemStackError
+    -1
+  end
+end
+
+puts "made"
+again(T.new("first"), 1)
+puts "  after the call"
+puts "kept"
+kept
+puts "  after the caller"
+puts "twice"
+twice
+puts "late"
+late(1, "x", T.new("first"))
+puts "  after the call"
+puts "method"
+M.new.again(T.new("first"), 1)
+puts "  after the call"
+puts "plain"
+plain(T.new("first"), 1)
+puts "  after the call"
+puts "raised"
+raised
+puts "scalar"
+puts "  #{wide(5, 1)}"
+puts "deep"
+exhausted
+left = MADE.get - GONE.get
+puts "  none left, none twice: #{MADE.get > 100 && (left == 0 || left == -1)}"
