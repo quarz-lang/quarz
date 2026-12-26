@@ -96,7 +96,14 @@ pub fn ensure_entries(f: &Function, heap: &[bool]) -> Vec<Violation> {
     if !watched.iter().any(|w| *w) {
         return Vec::new();
     }
-    let at_start = may_hold(f, &|_| true, Ends::Cleared, &|_, _| true, false);
+    let at_start = may_hold(
+        f,
+        &|_| true,
+        Ends::Cleared,
+        &|_, _| true,
+        false,
+        &Renamed::default(),
+    );
     let mut out = Vec::new();
     for e in &f.ensure_entries {
         let Some(start) = at_start.get(e.block as usize) else {
@@ -149,6 +156,108 @@ fn uncounted_const(f: &Function, inst: &Inst, at: &mut [bool]) {
     }
 }
 
+/// The registers that are a scope's variables through removed copies
+/// alone, with the places those copies stood (`quarz_ir::Scope::renamed`,
+/// #2140), for `may_hold`: such a register holds a value of the scope's
+/// only once the road has passed one of its places since its last
+/// write; before that it holds a temporary, which no exit is asked
+/// about. The flow carries the second fact beside the first, for these
+/// registers, at `nregs + r`: written and not yet at a place. Whatever
+/// ends the one ends the other.
+#[derive(Default)]
+pub(crate) struct Renamed {
+    /// The registers (none: the flow is over `nregs` facts).
+    regs: Vec<Reg>,
+    /// For a block, the places in it: before which instruction (the
+    /// block's length: before its terminator), and whose.
+    places: HashMap<usize, Vec<(usize, Reg)>>,
+}
+
+impl Renamed {
+    /// Those of `f`'s scopes: a register that every scope with it as a
+    /// variable of its own (not `lent`) has `renamed`.
+    pub(crate) fn of(f: &Function) -> Renamed {
+        let n = f.nregs as usize;
+        let mut only = vec![false; n];
+        for &(r, ..) in f.scopes.iter().flat_map(|s| &s.renamed) {
+            only[r as usize] = true;
+        }
+        for s in &f.scopes {
+            for r in s.vars.iter().filter(|r| !s.lent.contains(r)) {
+                if !s.renamed.iter().any(|(q, ..)| q == r) {
+                    only[*r as usize] = false;
+                }
+            }
+        }
+        let mut places: HashMap<usize, Vec<(usize, Reg)>> = HashMap::default();
+        for &(r, b, i) in f.scopes.iter().flat_map(|s| &s.renamed) {
+            if only[r as usize] {
+                places.entry(b as usize).or_default().push((i as usize, r));
+            }
+        }
+        Renamed {
+            regs: (0..n as Reg).filter(|r| only[*r as usize]).collect(),
+            places,
+        }
+    }
+
+    /// How many facts the flow has for `n` registers.
+    fn width(&self, n: usize) -> usize {
+        if self.regs.is_empty() {
+            n
+        } else {
+            2 * n
+        }
+    }
+
+    /// The road is before instruction `ii` of block `bi`: what was
+    /// written and waits for this place is the scope's from here.
+    fn arrive(&self, bi: usize, ii: usize, at: &mut [bool], n: usize) {
+        for &(i, r) in self.places.get(&bi).into_iter().flatten() {
+            if i == ii && at[n + r as usize] {
+                at[r as usize] = true;
+            }
+        }
+    }
+}
+
+/// One instruction of `may_hold`'s flow: `holds_after`, and with
+/// `Ends::Released` what `uncounted_const` adds; for the registers
+/// `renamed`, a write makes the waiting fact and not the held one, and
+/// what ends a held value ends both.
+fn step(f: &Function, inst: &Inst, at: &mut [bool], inside: bool, ends: Ends, renamed: &Renamed) {
+    let n = f.nregs as usize;
+    let was: Vec<bool> = (renamed.regs.iter())
+        .map(|&r| {
+            let r = r as usize;
+            let held = at[r];
+            at[r] = held || at[n + r];
+            held
+        })
+        .collect();
+    holds_after(inst, at, inside, ends);
+    if matches!(ends, Ends::Released(_)) {
+        uncounted_const(f, inst, at);
+    }
+    if renamed.regs.is_empty() {
+        return;
+    }
+    let writes = !matches!(inst, Inst::ClearRegs { .. } | Inst::Release { .. });
+    let defs = inst.defs();
+    for (&r, held) in renamed.regs.iter().zip(was) {
+        let i = r as usize;
+        let after = at[i];
+        if writes && defs.contains(&r) {
+            at[n + i] = after;
+            at[i] = false;
+        } else if !after {
+            at[n + i] = false;
+        } else {
+            at[i] = held;
+        }
+    }
+}
+
 /// What an instruction leaves in the registers: nil in those it clears,
 /// releases or moves out of, a value in those it writes. With `inside`
 /// false the question is of values written elsewhere: a register written
@@ -195,6 +304,11 @@ fn holds_after(inst: &Inst, at: &mut [bool], inside: bool, ends: Ends) {
 /// is an internal error (which compiled code does send to the block's
 /// handler), not a flow the rule speaks of.
 ///
+/// With `renamed` registers (`Renamed`: `released_of`'s alone) each
+/// block's facts are twice the registers': a register's "held", and at
+/// `nregs + r` its "written, not yet at a place its copy stood" (`step`,
+/// `Renamed::arrive`), joined and carried into handlers as the first.
+///
 /// `unwound_into(handler, r)`: whether a flow that unwinds activations
 /// on its way (an exception, a jump passing through from a block called
 /// here) still finds `r` held when it enters the handler; the function's
@@ -222,8 +336,12 @@ fn may_hold(
     ends: Ends,
     unwound_into: &dyn Fn(BlockId, Reg) -> bool,
     roads: bool,
+    renamed: &Renamed,
 ) -> Vec<Vec<bool>> {
-    let n = f.nregs as usize;
+    let nregs = f.nregs as usize;
+    // (The facts: one for each register, and with `renamed` a second.)
+    let n = renamed.width(nregs);
+    let reg = |fact: usize| (if fact >= nregs { fact - nregs } else { fact }) as Reg;
     let nblocks = f.blocks.len();
     let nodes = if roads { 2 * nblocks } else { nblocks };
     let mut at_start: Vec<Vec<bool>> = vec![vec![false; n]; nodes];
@@ -235,7 +353,7 @@ fn may_hold(
     queued[..nblocks].fill(true);
     reached[..nblocks].fill(true);
     // What a `CatchAny` caught: a flow that may be a jump.
-    let mut flows = vec![false; n];
+    let mut flows = vec![false; nregs];
     for i in f.blocks.iter().flat_map(|b| &b.insts) {
         if let Inst::CatchAny { dst } = i {
             flows[*dst as usize] = true;
@@ -256,7 +374,8 @@ fn may_hold(
                 *a |= *now;
             }
         };
-        for inst in &blk.insts {
+        for (ii, inst) in blk.insts.iter().enumerate() {
+            renamed.arrive(bi, ii, &mut at, nregs);
             // (A `rescue` clause's catch: only an exception arrives at
             // it, and it takes it. Nothing leaves from there.)
             let leaves = !matches!(inst, Inst::CatchException { .. }) && may_raise(f, inst);
@@ -264,10 +383,7 @@ fn may_hold(
                 join(&mut raising, &at);
                 join(&mut passing, &at);
             }
-            holds_after(inst, &mut at, within, ends);
-            if matches!(ends, Ends::Released(_)) {
-                uncounted_const(f, inst, &mut at);
-            }
+            step(f, inst, &mut at, within, ends, renamed);
             if let Inst::Call {
                 kind: CallKind::Raise,
                 ..
@@ -276,6 +392,7 @@ fn may_hold(
                 at.fill(false);
             }
         }
+        renamed.arrive(bi, blk.insts.len(), &mut at, nregs);
         match blk.term {
             Term::Raise(_) => join(&mut raising, &at),
             // (On a jump's road, what a handler found by the jump goes
@@ -353,6 +470,9 @@ fn may_hold(
                 let mut on_false = at.clone();
                 for r in &falsy {
                     on_false[*r as usize] = false;
+                    if n > nregs {
+                        on_false[nregs + *r as usize] = false;
+                    }
                 }
                 flow(s as usize, road, &on_false, &mut work);
             } else {
@@ -361,7 +481,7 @@ fn may_hold(
         }
         if let Some(h) = blk.handler {
             for (r, held) in raising.iter_mut().enumerate() {
-                *held = *held && unwound_into(h.block, r as Reg);
+                *held = *held && unwound_into(h.block, reg(r));
             }
             // (A `rescue` clause on a jump's road goes on along it.)
             let stays = road && h.kind == quarz_ir::HandlerKind::Rescue;
@@ -369,7 +489,7 @@ fn may_hold(
         }
         if let Some(h) = quarz_ir::flow_handler(&f.blocks, blk) {
             for (r, held) in passing.iter_mut().enumerate() {
-                *held = *held && unwound_into(h, r as Reg);
+                *held = *held && unwound_into(h, reg(r));
             }
             if roads {
                 flow(h as usize, false, &passing, &mut work);
@@ -564,6 +684,20 @@ pub(crate) fn watched(f: &Function, t: &crate::inline::Tables) -> Vec<bool> {
 /// `ensure` here, exceptions taken by a `rescue` clause of that body
 /// included.
 ///
+/// A register that is a scope's variable through removed copies alone
+/// (`quarz_ir::Scope::renamed`, which copy propagation ships for this
+/// rule, as `lent`; `Renamed`) holds a value of the scope's only on a
+/// road that has passed a place such a copy stood since the register's
+/// last write: before the place it is what it was before the pass, a
+/// temporary, which goes when its number is written again or with the
+/// activation, and no exit is asked about it (#2140: an argument made
+/// for a call that a `return` cuts short, where the callee is copied,
+/// is the copy's parameter only from the copy's code on). The flow
+/// carries "written, not yet at a place" beside "held" for these
+/// registers; what ends the one ends the other. Trusted, as `lent` is:
+/// the places, which `copyprop_round` checks each round against the
+/// round's input and what it deleted (`scope::after_copies`).
+///
 /// Reported, with a watched register held: a `Return`; a `ReturnOut` or a
 /// `BreakOut` under no `ensure` of this function; and, for what a jump
 /// brought into an `ensure`, the `Resume` that passes it on out of the
@@ -618,13 +752,10 @@ pub(crate) fn watched(f: &Function, t: &crate::inline::Tables) -> Vec<bool> {
 ///   `ensure` passes the jump on is asked for only on the roads that
 ///   reach that `Resume` without such an exception (none, when the inner
 ///   `begin` never ends normally; #2139);
-/// - (reported though right, #2140: an argument made for a call that a
-///   `return` cuts short, where the callee is copied; the temporary is
-///   listed as the copy's variable, `scope::after_copies`, on roads
-///   that never reach the copy's code, where it goes as a temporary
-///   does: when its number is written again, or with the activation;)
 /// - a write or a `ClearRegs` over a watched register that still holds
-///   a value: the `Release` before a reassignment (#2129: in QIR a declaration that a
+///   a value (for a `renamed` register a write also takes the value it
+///   held out of the flow: it waits for a place again): the `Release`
+///   before a reassignment (#2129: in QIR a declaration that a
 ///   `retry` reaches again is the same write);
 /// - a register no `Release` names and no scope has, whatever it holds:
 ///   the partial result of a `select` or a `map` lowered in place, kept
@@ -692,7 +823,15 @@ pub(crate) fn released_of(
         .map(|s| matches!(s, Some(Some(a)) if watched[*a as usize]))
         .collect();
     let into = |h: BlockId, r: Reg| outer.get(&h).is_some_and(|o| o[r as usize]);
-    let at_start = may_hold(f, &|_| true, Ends::Released(&elements), &into, true);
+    let renamed = Renamed::of(f);
+    let at_start = may_hold(
+        f,
+        &|_| true,
+        Ends::Released(&elements),
+        &into,
+        true,
+        &renamed,
+    );
     let nblocks = f.blocks.len();
     let mut flows = vec![false; n];
     for i in f.blocks.iter().flat_map(|b| &b.insts) {
@@ -727,9 +866,9 @@ pub(crate) fn released_of(
             _ => continue,
         };
         let mut at = start.clone();
-        for inst in &blk.insts {
-            holds_after(inst, &mut at, true, Ends::Released(&elements));
-            uncounted_const(f, inst, &mut at);
+        for (ii, inst) in blk.insts.iter().enumerate() {
+            renamed.arrive(bi, ii, &mut at, n);
+            step(f, inst, &mut at, true, Ends::Released(&elements), &renamed);
             if let Inst::Call {
                 kind: CallKind::Raise,
                 ..
@@ -738,6 +877,7 @@ pub(crate) fn released_of(
                 at.fill(false);
             }
         }
+        renamed.arrive(bi, blk.insts.len(), &mut at, n);
         // A `Resume` under a `rescue` handler of this function passes the
         // jump out with no release of its own (the same `Resume` hands
         // an exception to that handler, where the variables live on).
@@ -836,7 +976,14 @@ fn handler_entries_in(f: &Function, t: &crate::inline::Tables) -> Vec<Violation>
             continue;
         };
         let covered = covered_by(f, h as BlockId);
-        let at_start = may_hold(f, &|b| covered[b], Ends::Cleared, &|_, _| true, false);
+        let at_start = may_hold(
+            f,
+            &|b| covered[b],
+            Ends::Cleared,
+            &|_, _| true,
+            false,
+            &Renamed::default(),
+        );
         let blk = &f.blocks[h];
         let mut held = at_start[h].clone();
         let mut point = 0;
@@ -2721,19 +2868,30 @@ fn round_with(
         );
         return out;
     }
-    let copies: Vec<(Reg, Reg)> = (deleted.iter())
+    let moved: Vec<((usize, usize), (Reg, Reg))> = (deleted.iter())
         .filter_map(|&(bi, ii)| match old.blocks.get(bi)?.insts.get(ii)? {
-            Inst::Move { dst, src } => Some((*dst, *src)),
+            Inst::Move { dst, src } => Some(((bi, ii), (*dst, *src))),
             _ => None,
         })
         .collect();
-    // (As the pass: `lent` is recorded only where the verifier runs.)
-    let gone = if enabled() {
-        crate::scope::released_with_copy(old, deleted)
+    let at: Vec<(usize, usize)> = moved.iter().map(|m| m.0).collect();
+    let copies: Vec<(Reg, Reg)> = moved.iter().map(|m| m.1).collect();
+    // (As the pass: `lent` and `renamed` are recorded only where the
+    // verifier runs.)
+    let released = crate::scope::released_in(old);
+    let (gone, places) = if enabled() {
+        (
+            crate::scope::released_with_copy(old, deleted),
+            Some(crate::scope::Places {
+                sites: &at,
+                deleted,
+                released: &released,
+            }),
+        )
     } else {
-        Vec::new()
+        (Vec::new(), None)
     };
-    if new.scopes != crate::scope::after_copies(scopes, &copies, &gone) {
+    if new.scopes != crate::scope::after_copies(scopes, &copies, &gone, places) {
         report(
             0,
             None,

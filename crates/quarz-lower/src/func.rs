@@ -407,6 +407,7 @@ impl<'a> FnBuilder<'a> {
             to: self.func.nregs,
             vars: lexical,
             lent: Vec::new(),
+            renamed: Vec::new(),
         });
         self.func
     }
@@ -424,6 +425,7 @@ impl<'a> FnBuilder<'a> {
             to: self.func.nregs,
             vars,
             lent: Vec::new(),
+            renamed: Vec::new(),
         });
     }
 

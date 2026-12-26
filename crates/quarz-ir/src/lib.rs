@@ -163,6 +163,18 @@ pub struct Scope {
     /// verifier is off (a release build).
     #[serde(default)]
     pub lent: Vec<Reg>,
+    /// Those of `vars` that are this scope's only because a propagated
+    /// copy of one of its variables was removed (for the verifier alone,
+    /// as `lent`: `quarz-lower`'s `verify::released_at_exits`), each with
+    /// a place such a copy stood: the register, the block, and the index
+    /// there of the instruction that follows the place (the block's
+    /// length, at its end). Before the place the register is what it was
+    /// before the pass, a temporary (#2140). The places are those of the
+    /// function as copy propagation leaves it, where the rule reads them
+    /// at once; the passes after it do not keep them in step, and nothing
+    /// reads them there. Empty where the QIR verifier is off.
+    #[serde(default)]
+    pub renamed: Vec<(Reg, BlockId, u32)>,
 }
 
 /// `Function::unused`: what of its creator a block's body never reads.
