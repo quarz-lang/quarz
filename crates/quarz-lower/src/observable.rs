@@ -10,17 +10,15 @@
 //! finds of a copy that raised under it (`scope::releasable`,
 //! `handler_clear`, `regshare`; docs/03 §4: before the handler goes on,
 //! in no order among the values, #2060).
-//! Only where a base class below exists does the inliner also release a
-//! callee's copy's registers at its end (`any_base`). (A copy's receiver
-//! and arguments are the caller's registers' values and not looked at: a
-//! temporary moved in is #1943's.)
+//! (A copy's receiver and arguments are the caller's registers' values
+//! and not looked at: a temporary moved in is #1943's.)
 //!
 //! A class `c` is observable when some class `d` that is a `c` at run time
 //! (`World::class_is_a_at_run_time`, so `Object` and a module are
 //! whenever any class is):
 //! - has a `deinitialize` (`may_deinitialize`), or
 //! - is a cog's `native class`, whose objects' data the cog's code drops
-//!   (docs/15): these two are the base facts, `any_base`'s;
+//!   (docs/15);
 //! - is built by the runtime (`RtClass::built_by_runtime`) and is not a
 //!   scalar: an IO, `Proc` (a closure may capture anything: `erase` gives
 //!   `Proc` for every procedure type), `Array`, `Hash` and the other
@@ -41,14 +39,14 @@
 //! would need per-register types in QIR. The REPL runs no QIR passes (`Repl::load`), so it makes no
 //! copies: the table is built only for a whole program
 //! (`lower_checked_with`). Were the passes ever run on a REPL input, its
-//! table would have to count every non-scalar class and take `any_base`
-//! as true, since a later input may make a class a base class (a
-//! `deinitialize`, a required cog's `native class`).
+//! table would have to count every non-scalar class, since a later
+//! input may give a class a `deinitialize` or require a cog with a
+//! `native class`.
 //!
-//! The gap `any_base` leaves: in a program without a base class a std
-//! handle (`File`, IO) a callee's copy still holds at its end is released
-//! at its caller's end, later than the call would have (#1940); never
-//! earlier.
+//! The table is read in every program, also one with neither a
+//! `deinitialize` nor a cog's `native class`: a std handle (`File`, IO)
+//! is built by the runtime, and a callee's copy that still holds one at
+//! its end releases it there, as the call would have (#1940).
 
 use quarz_ir::{ClassId, RtWorld};
 use quarz_types::World;
@@ -66,12 +64,9 @@ pub(crate) fn may_deinitialize(world: &World, class: ClassId) -> bool {
     deinitializing(world).any(|d| world.class_is_a_at_run_time(d, class))
 }
 
-/// The table of the module's doc, by `ClassId`, and whether the program
-/// has a base class at all (`any_base`: the inliner releases a callee's
-/// copy's registers at its end only then, #1940).
+/// The table of the module's doc, by `ClassId`.
 pub struct Observable {
     pub classes: Vec<bool>,
-    pub any_base: bool,
 }
 
 pub fn observable_classes(world: &World, rt: &RtWorld) -> Observable {
@@ -89,7 +84,6 @@ pub fn observable_classes(world: &World, rt: &RtWorld) -> Observable {
             }
         }
     }
-    let any_base = base.iter().any(|b| *b);
     let mut classes = vec![false; n];
     let b = &rt.builtin;
     let scalars = [
@@ -124,5 +118,5 @@ pub fn observable_classes(world: &World, rt: &RtWorld) -> Observable {
             }
         }
     }
-    Observable { classes, any_base }
+    Observable { classes }
 }
