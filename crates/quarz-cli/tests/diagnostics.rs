@@ -8352,8 +8352,9 @@ fn a_procedure_bound_calls_the_procedure_1669() {
 /// one member has its own message (#706); a class being defined beside
 /// an object (`Meta::ClassDef[C] | Runner`, `at_class_end`) is the last
 /// row. Skipped: a member that is a type parameter or a class object
-/// (the readings are the methods'), and a lambda given as an ordinary
-/// argument (not the call's block).
+/// (the readings are the methods'). A lambda given as an ordinary
+/// argument, and the blocks inside:
+/// `the_members_of_a_union_read_every_block_in_the_call_alike_2157`.
 #[test]
 fn the_members_of_a_union_read_the_calls_block_alike_2149() {
     let pre = "class Recv\n  def initialize; end\n  def v -> Int = 1\nend\n\
@@ -8475,6 +8476,142 @@ class S\n  def initialize; end\n  def m(&blk: shareable (String) -> Int) -> Int 
         "    case r\n    in Runner then r.at_class_end(:ended) { nil }\n    else r.at_class_end(:ended) { nil }\n    end\n",
     ));
     assert!(out.is_empty(), "{out:?}");
+}
+
+/// #2157: the refusal of #2149 and #2151 for every block, lambda and
+/// `&:name` in the call, wherever it stands: each is lowered once, so
+/// two members of the union receiver that read one differently would
+/// have one of them run the other's procedure. The matrix: where the
+/// node stands (a lambda given as an argument; the block of a call
+/// inside the call's block, by the block's parameter, whose type is the
+/// member's: at depth 1, as a lambda argument there, at depth 2 inside
+/// another block; the same inside an argument's lambda at depth 1 and
+/// 2; a `&:name` inside the call's block) by the members' readings
+/// (alike: accepted; a copying procedure beside a plain one, `Void`
+/// beside a value: refused, in both orders, at the inner node); three
+/// members; which node is reported where two are read differently (the
+/// outermost). The readings
+/// that agree run in the fixture `union_block_readings_2149`. Skipped:
+/// `&:name` read as `Void` (its own message, #706), and the call's own
+/// block (`the_members_of_a_union_read_the_calls_block_alike_2149`).
+#[test]
+fn the_members_of_a_union_read_every_block_in_the_call_alike_2157() {
+    let pre = "class RP\n  def initialize; end\n  def run(&b: () -> Int) -> Int = b.call\n  def take(f: () -> Int) -> Int = f.call\n  def ask(&b: (String) -> Int) -> Int = b.call(\"ab\")\nend\n\
+class RP2\n  def initialize; end\n  def run(&b: () -> Int) -> Int = b.call + 1\n  def take(f: () -> Int) -> Int = f.call + 1\n  def ask(&b: (String) -> Int) -> Int = b.call(\"a\")\nend\n\
+class RS\n  def initialize; end\n  def run(&b: shareable () -> Int) -> Int = b.call\n  def take(f: shareable () -> Int) -> Int = f.call\n  def ask(&b: shareable (String) -> Int) -> Int = b.call(\"abc\")\nend\n\
+class RV\n  def initialize; end\n  def run(&b: () -> Void) -> Int\n    b.call\n    0\n  end\n  def take(f: () -> Void) -> Int\n    f.call\n    0\n  end\nend\n\
+class Wrap\n  def initialize; end\n  def wrap(&b: () -> Int) -> Int = b.call\nend\n";
+    let copies = |c: &str, p: &str| {
+        format!("error: the block is a procedure that copies what it captures for {c} (a `shareable` procedure or a task's block) and a plain one for {p}: a call on a union gives one block to every member, so the members must read it alike; narrow the receiver with `case` and give the block to each member apart")
+    };
+    let voids = |v: &str, u: &str| {
+        format!("error: the block returns `Void` for {v} and a value for {u}: a call on a union gives one block to every member, so the members must read it alike; narrow the receiver with `case` and give the block to each member apart")
+    };
+    // (The two readers, and the refusal by the names of the members that
+    // read it so: none where the readings agree.)
+    type Refusal = Option<
+        fn(&dyn Fn(&str, &str) -> String, &dyn Fn(&str, &str) -> String, [&str; 2]) -> String,
+    >;
+    let pairs: [(&str, &str, Refusal); 5] = [
+        ("RP", "RP2", None),
+        ("RP", "RS", Some(|c, _, m| c(m[1], m[0]))),
+        ("RS", "RP", Some(|c, _, m| c(m[0], m[1]))),
+        ("RP", "RV", Some(|_, v, m| v(m[1], m[0]))),
+        ("RV", "RP", Some(|_, v, m| v(m[0], m[1]))),
+    ];
+    // A lambda given as an argument: the receivers are the readers.
+    for (x, y, refusal) in pairs {
+        let src = format!("{pre}def go(u: {x} | {y}) -> Int = u.take(-> {{ 6 }})\n");
+        let out = common::diagnostics(&src);
+        match refusal {
+            None => assert!(out.is_empty(), "{x} | {y}: {out:?}"),
+            Some(f) => {
+                let want = f(&copies, &voids, [x, y]);
+                assert!(
+                    out.iter().any(|d| d.contains(&want)),
+                    "{x} | {y}\n{want}\n{out:?}"
+                );
+            }
+        }
+    }
+    // Inside the call's block or an argument's lambda: the members `A`
+    // and `B` give the block a reader each.
+    let inner = [
+        "u.k { |x| x.run { 1 } }",
+        "u.k { |x| x.take(-> { 1 }) }",
+        "u.k { |x| Wrap.new.wrap { x.run { 1 } } }",
+        "u.l(->(x) { x.run { 1 } })",
+        "u.l(->(x) { x.take(-> { 1 }) })",
+        "u.l(->(x) { Wrap.new.wrap { x.run { 1 } } })",
+        // (A block that captures a variable.)
+        "(n = 4; u.k { |x| x.run { n } })",
+    ];
+    let members = |x: &str, y: &str| {
+        format!("class A\n  def initialize; end\n  def k(&b: ({x}) -> Int) -> Int = b.call({x}.new)\n  def l(f: ({x}) -> Int) -> Int = f.call({x}.new)\nend\n\
+class B\n  def initialize; end\n  def k(&b: ({y}) -> Int) -> Int = b.call({y}.new)\n  def l(f: ({y}) -> Int) -> Int = f.call({y}.new)\nend\n")
+    };
+    for (x, y, refusal) in pairs {
+        for call in inner {
+            let src = format!("{pre}{}def go(u: A | B) -> Int = {call}\n", members(x, y));
+            let out = common::diagnostics(&src);
+            match refusal {
+                None => assert!(out.is_empty(), "{x}, {y}, {call}: {out:?}"),
+                Some(f) => {
+                    let want = f(&copies, &voids, ["A", "B"]);
+                    assert!(
+                        out.iter().any(|d| d.contains(&want)),
+                        "{x}, {y}, {call}\n{want}\n{out:?}"
+                    );
+                }
+            }
+        }
+    }
+    // A `&:name` inside the call's block.
+    for (x, y, refused) in [
+        ("RP", "RP2", None),
+        ("RP", "RS", Some(("B", "A"))),
+        ("RS", "RP", Some(("A", "B"))),
+    ] {
+        let src = format!(
+            "{pre}{}def go(u: A | B) -> Int = u.k {{ |x| x.ask(&:size) }}\n",
+            members(x, y)
+        );
+        let out = common::diagnostics(&src);
+        match refused {
+            None => assert!(out.is_empty(), "{x}, {y}: {out:?}"),
+            Some((c, p)) => assert!(
+                out.iter().any(|d| d.contains(&copies(c, p))),
+                "{x}, {y}: {out:?}"
+            ),
+        }
+    }
+    // A `&:name` inside an argument's lambda.
+    let src = format!(
+        "{pre}{}def go(u: A | B) -> Int = u.l(->(x) {{ x.ask(&:size) }})\n",
+        members("RP", "RS")
+    );
+    let out = common::diagnostics(&src);
+    assert!(out.iter().any(|d| d.contains(&copies("B", "A"))), "{out:?}");
+    // Three members: the first two alike, the third apart.
+    let three =
+        "class C3\n  def initialize; end\n  def k(&b: (RV) -> Int) -> Int = b.call(RV.new)\nend\n";
+    let src = format!(
+        "{pre}{}{three}def go(u: A | B | C3) -> Int = u.k {{ |x| x.run {{ 1 }} }}\n",
+        members("RP", "RP2")
+    );
+    let out = common::diagnostics(&src);
+    assert!(out.iter().any(|d| d.contains(&voids("C3", "A"))), "{out:?}");
+    // The outermost node that is read differently is the one reported:
+    // the call's own block before a block inside it.
+    let outer = "class BV\n  def initialize; end\n  def k(&b: (RV) -> Void) -> Int\n    b.call(RV.new)\n    0\n  end\nend\n";
+    let src = format!(
+        "{pre}{}{outer}def go(u: A | BV) -> Int = u.k {{ |x| x.run {{ 1 }} }}\n",
+        members("RP", "RP2")
+    );
+    let out = common::diagnostics(&src);
+    assert_eq!(out.len(), 1, "{out:?}");
+    assert!(out[0].contains(&voids("BV", "A")), "{out:?}");
+    assert!(out[0].contains(" ^^^^^^^^^^^^^^^^^^^\n"), "{out:?}");
 }
 
 /// #1728, (ii): `&:name` on a union whose undecided member has no method

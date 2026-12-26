@@ -1957,11 +1957,13 @@ pub struct Checker {
     /// each check read a block, a lambda or a `&:name` it was given
     /// (`note_block_reading`: the node, whether as a procedure that
     /// copies what it captures, a task's or a `shareable` one, and
-    /// whether as returning `Void`). The block is lowered once, so the
-    /// members' readings of the call's own block must agree (#2149,
-    /// #2151). A check thrown away takes its entries back
-    /// (`TableUndo::BlockReading`).
-    block_readings: Vec<(NodeId, bool, bool)>,
+    /// whether as returning `Void`). Each is lowered once, so the
+    /// members' readings of every one of them in the call, its own block,
+    /// an argument's lambda, a block inside either, must agree (#2149,
+    /// #2151, #2157). A check thrown away takes its entries back
+    /// (`TableUndo::BlockReading`); a lazily checked body notes none (it
+    /// is not the call's, and is checked once, `lazy_body_mark`).
+    block_readings: Vec<(NodeId, Span, bool, bool)>,
     union_readings: usize,
     /// Classes whose field defaults have been checked.
     defaults_checked: HashSet<ClassId>,
@@ -5920,11 +5922,15 @@ impl Checker {
 
     /// Where a lazily checked body (a method's, a constant's initializer)
     /// starts: for `keep_lazy_body`.
-    fn lazy_body_mark(&self) -> (usize, usize, usize) {
+    /// (And no reading of a block in it is a union call's being checked
+    /// around it, `block_readings`: the count is taken here and given
+    /// back by `keep_lazy_body`.)
+    fn lazy_body_mark(&mut self) -> (usize, usize, usize, usize) {
         (
             self.table_journal.len(),
             self.ambiguous.len(),
             self.diagnostics.len(),
+            std::mem::take(&mut self.union_readings),
         )
     }
 
@@ -5936,8 +5942,9 @@ impl Checker {
     /// move to `kept_ambiguous`, and its diagnostics (errors and warnings)
     /// are a range `truncate_diagnostics` rescues. The one place this is
     /// done: `ensure_method_checked` and `const_type` call it.
-    fn keep_lazy_body(&mut self, mark: (usize, usize, usize)) {
+    fn keep_lazy_body(&mut self, mark: (usize, usize, usize, usize)) {
         trial_oracle::lazy_body_kept();
+        self.union_readings = mark.3;
         // (Its integer literals made `Float`s or `Integer`s: a per-member
         // re-check of a union call takes and restores `float_literals` and
         // `integer_literals` outside the journal, and must leave these
@@ -10462,61 +10469,69 @@ impl Checker {
         }
     }
 
-    /// Whether two members of a union receiver read the call's own block
-    /// (its literal block, by the call's node, or a lambda or a `&:name`
-    /// written as its block argument) differently, with the message and
-    /// where: one as a procedure that copies what it captures (a
-    /// `shareable` procedure, a task's block) and another as a plain one
-    /// (#2149), or one as returning `Void` and another a value (#2151).
-    /// The block is lowered once, as one of the two. `readings`: each
-    /// member's part of `block_readings`, whose last entry for the node
-    /// is its kept check's (a check thrown away took its own back).
+    /// Whether two members of a union receiver read a block of the call
+    /// differently, with the message and where: the call's own block (its
+    /// literal block, by the call's node, or a lambda or a `&:name`
+    /// written as its block argument), a lambda among its arguments, or
+    /// a block or lambda inside any of them (#2157). One reads it as a
+    /// procedure that copies what it captures (a `shareable` procedure,
+    /// a task's block) and another as a plain one (#2149), or one as
+    /// returning `Void` and another a value (#2151). Each is lowered
+    /// once, as one of the two. `readings`: each member's part of
+    /// `block_readings`, whose last entry for a node is its kept check's
+    /// (a check thrown away took its own back). One is reported: of the
+    /// first member that reads any, the outermost that another member
+    /// reads differently, a call refused for itself apart.
     fn block_reading_disagreement(
         &self,
-        call: &Call,
-        expr: &Expr,
         members: &[Type],
         readings: &[(usize, usize)],
     ) -> Option<(String, Span)> {
-        let own = (call.block.as_ref().map(|b| (expr.id, b.span)).into_iter()).chain(
-            call.args.iter().filter_map(|a| match a {
-                Arg::BlockPass(e) => Some((e.id, e.span)),
-                _ => None,
-            }),
-        );
-        for (id, span) in own {
-            let read: Vec<(usize, bool, bool)> = (readings.iter().enumerate())
-                .filter_map(|(i, &(from, to))| {
-                    let r = self.block_readings.get(from..to)?;
-                    let (_, copied, void) = r.iter().rev().find(|r| r.0 == id)?;
-                    Some((i, *copied, *void))
-                })
-                .collect();
-            let Some(&(a, copied, void)) = read.first() else {
-                continue;
-            };
-            let name = |i: usize| self.world.type_name(&members[i]);
-            if let Some(&(b, ..)) = read.iter().find(|r| r.1 != copied) {
-                let (c, p) = if copied { (a, b) } else { (b, a) };
-                return Some((
-                    format!(
-                        "the block is a procedure that copies what it captures for {} (a `shareable` procedure or a task's block) and a plain one for {}: a call on a union gives one block to every member, so the members must read it alike; narrow the receiver with `case` and give the block to each member apart",
-                        name(c),
-                        name(p)
-                    ),
-                    span,
-                ));
-            }
-            if let Some(&(b, ..)) = read.iter().find(|r| r.2 != void) {
-                let (v, u) = if void { (a, b) } else { (b, a) };
-                return Some((
-                    format!(
-                        "the block returns `Void` for {} and a value for {}: a call on a union gives one block to every member, so the members must read it alike; narrow the receiver with `case` and give the block to each member apart",
-                        name(v),
-                        name(u)
-                    ),
-                    span,
-                ));
+        let parts: Vec<&[(NodeId, Span, bool, bool)]> = (readings.iter())
+            .map(|&(from, to)| self.block_readings.get(from..to).unwrap_or(&[]))
+            .collect();
+        let last = |i: usize, id: NodeId| parts[i].iter().rev().find(|r| r.0 == id);
+        let name = |i: usize| self.world.type_name(&members[i]);
+        let mut seen = HashSet::default();
+        for (a, part) in parts.iter().enumerate() {
+            // (A block's reading is noted after those of the blocks inside
+            // it: the outermost first.)
+            for &(id, span, ..) in part.iter().rev() {
+                if !seen.insert(id) {
+                    continue;
+                }
+                // (A call refused for itself keeps its own error alone.)
+                if (self.ambiguous.iter())
+                    .any(|(_, k, d)| *k == AmbiguousKey::Node(id) && d.is_error())
+                {
+                    continue;
+                }
+                let Some(&(_, _, copied, void)) = last(a, id) else {
+                    continue;
+                };
+                let others = || (a + 1..parts.len()).filter_map(|b| Some((b, last(b, id)?)));
+                if let Some((b, _)) = others().find(|(_, r)| r.2 != copied) {
+                    let (c, p) = if copied { (a, b) } else { (b, a) };
+                    return Some((
+                        format!(
+                            "the block is a procedure that copies what it captures for {} (a `shareable` procedure or a task's block) and a plain one for {}: a call on a union gives one block to every member, so the members must read it alike; narrow the receiver with `case` and give the block to each member apart",
+                            name(c),
+                            name(p)
+                        ),
+                        span,
+                    ));
+                }
+                if let Some((b, _)) = others().find(|(_, r)| r.3 != void) {
+                    let (v, u) = if void { (a, b) } else { (b, a) };
+                    return Some((
+                        format!(
+                            "the block returns `Void` for {} and a value for {}: a call on a union gives one block to every member, so the members must read it alike; narrow the receiver with `case` and give the block to each member apart",
+                            name(v),
+                            name(u)
+                        ),
+                        span,
+                    ));
+                }
             }
         }
         None
@@ -10525,11 +10540,11 @@ impl Checker {
     /// Note how this check reads the block, the lambda or the `&:name`
     /// at `id` (`block_readings`), while a call on a union receiver is
     /// checked once per member.
-    fn note_block_reading(&mut self, id: NodeId, copied: bool, void: bool) {
+    fn note_block_reading(&mut self, id: NodeId, span: Span, copied: bool, void: bool) {
         if self.union_readings > 0 {
             self.table_journal
                 .push(TableUndo::BlockReading(self.block_readings.len()));
-            self.block_readings.push((id, copied, void));
+            self.block_readings.push((id, span, copied, void));
         }
     }
 
@@ -16506,9 +16521,7 @@ impl Checker {
                 }
                 self.keep_unreachable_of_every(ndiag, expr.span, &unreachable);
                 self.union_readings -= (members.len() >= 2) as usize;
-                if let Some((text, at)) =
-                    self.block_reading_disagreement(call, expr, &members, &readings)
-                {
+                if let Some((text, at)) = self.block_reading_disagreement(&members, &readings) {
                     self.refuse_table(expr.id, text, at);
                 }
                 self.out.symbol_variants = saved_symbols;
@@ -23950,7 +23963,7 @@ impl Checker {
                         if sym_shareable && !Self::runs_block_in_task(&self.world, m) {
                             self.note_shareable_proc(e.id);
                         }
-                        self.note_block_reading(e.id, sym_shareable, discard);
+                        self.note_block_reading(e.id, e.span, sym_shareable, discard);
                         self.note_static_call(e, mid);
                         for k in union_methods {
                             if k != mid {
@@ -25000,7 +25013,7 @@ impl Checker {
         });
         let bt = self.check_body(&block.body, if void { None } else { Some(&ret) });
         self.mark_discarded(block.body.last(), void);
-        self.note_block_reading(call_id, copied, void);
+        self.note_block_reading(call_id, block.span, copied, void);
         let init_new = init_saved.map(|(scope, st)| {
             let mut new = std::mem::replace(&mut self.env.init, scope).unwrap();
             let end = std::mem::replace(&mut self.env.init_st, st);
@@ -26103,7 +26116,7 @@ impl Checker {
         // Span.new }` does, #1627.)
         let bt = self.check_body(&block.body, if void { None } else { Some(&ret_var) });
         self.mark_discarded(block.body.last(), void);
-        self.note_block_reading(id, shareable, void);
+        self.note_block_reading(id, block.span, shareable, void);
         if !void && !bt.is_nothing() && !self.coerce_noting(&bt, &ret_var) {
             let message = match self.bare_refusal_text() {
                 Some(rule) => format!("lambda returns {}: {rule}", self.name(&bt)),

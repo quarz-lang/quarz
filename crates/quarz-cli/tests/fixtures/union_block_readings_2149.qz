@@ -81,3 +81,42 @@ puts "shareable, receiver: #{c.shared_recv(S.new, 7)} #{c.shared_recv(SR.new, 7)
 puts "shareable, lambda: #{c.shared_lambda(S.new)} #{c.shared_lambda(S2.new)}"
 print "void: "; a = c.void(V.new); b = c.void(V2.new); puts " #{a} #{b}"
 print "void, self: "; a = c.void_self(V.new); b = c.void_self(V2.new); puts " #{a} #{b}"
+
+
+# #2157: the blocks, lambdas and `&:name`s inside the call, read alike by
+# every member.
+class In1
+  def initialize; end
+  def run(&b: () -> Int) -> Int = b.call
+  def take(f: () -> Int) -> Int = f.call
+  def ask(&b: (String) -> Int) -> Int = b.call("ab")
+end
+class In2
+  def initialize; end
+  def run(&b: () -> Int) -> Int = b.call + 1
+  def take(f: () -> Int) -> Int = f.call + 1
+  def ask(&b: (String) -> Int) -> Int = b.call("a")
+end
+class Out1
+  def initialize; end
+  def k(&b: (In1) -> Int) -> Int = b.call(In1.new)
+  def l(f: (In1) -> Int) -> Int = f.call(In1.new)
+end
+class Out2
+  def initialize; end
+  def k(&b: (In2) -> Int) -> Int = b.call(In2.new) + 10
+  def l(f: (In2) -> Int) -> Int = f.call(In2.new) + 10
+end
+def nested(u: Out1 | Out2, n: Int) -> Array[Int]
+  [
+    u.k { |x| x.run { n } },
+    u.k { |x| x.take(-> { n }) },
+    u.k { |x| x.ask(&:size) },
+    u.l(->(x) { x.run { n } }),
+    u.l(->(x) { x.take(-> { n }) }),
+    u.l(->(x) { x.ask(&:size) }),
+  ]
+end
+def lambda_argument(u: In1 | In2, n: Int) -> Int = u.take(-> { n })
+p nested(Out1.new, 5), nested(Out2.new, 5)
+p lambda_argument(In1.new, 5), lambda_argument(In2.new, 5)
