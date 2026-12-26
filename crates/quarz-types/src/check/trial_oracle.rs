@@ -141,6 +141,8 @@ impl Checker {
             drain_roots,
             drain_locals,
             next_body_void,
+            block_readings,
+            union_readings,
         } = self;
         let mut d: Digest = vec![
             ("local_usings".into(), ordered(local_usings)),
@@ -188,6 +190,8 @@ impl Checker {
             ("body_diagnostics".into(), ordered(body_diagnostics)),
             ("rescued".into(), ordered(rescued)),
             ("init_block_errors".into(), ordered(init_block_errors)),
+            ("block_readings".into(), ordered(block_readings)),
+            ("union_readings".into(), ordered(union_readings)),
         ];
         ser::fields("out", out, &mut d);
         ser::fields("infer", infer, &mut d);
