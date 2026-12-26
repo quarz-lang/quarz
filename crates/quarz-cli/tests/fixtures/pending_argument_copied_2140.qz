@@ -8,6 +8,10 @@
 # releases is finalized before the `ensure` body runs, and the pass's
 # variable `w` after it). A debug build runs this with the verifier on;
 # the copied and the called twin print the same.
+# (In `fk` the call of `run` is under the block's own `ensure` with `w`
+# held, and stays a call since #2060's decision of 2026-12-26,
+# `return_forwarded_2156`: the rows not under a handler of a block are
+# the copies.)
 class Res
   @kind: String
   def initialize(@kind: String); end
