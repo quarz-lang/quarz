@@ -6,8 +6,7 @@
 # still open, or already released. `handle_jumps_base_2128.qz` is this
 # file with an unrelated class that has a `deinitialize`.
 #
-# Not here: a handle a callee's copy holds at its normal end, which is
-# released at its caller's end in such a program (#1940).
+# A handle a callee's copy holds at its normal end: `handle_copy_end_1940`.
 
 class K
   def holding(l: IO, &blk: () -> Int) -> Int

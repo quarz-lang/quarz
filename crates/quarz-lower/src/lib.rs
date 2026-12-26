@@ -214,9 +214,8 @@ pub struct Lowerer {
     /// grows, so that the constants can follow the checker's. The REPL
     /// and compile-time runs build it at each call.
     pub(crate) quoted_once: bool,
-    /// Tests only: the inliner's table as if a base class existed and no
-    /// class were observable, so that copies are made where it releases
-    /// (`inline_return_tests`).
+    /// Tests only: the inliner's table with no observable class, so that
+    /// copies are made where it releases (`inline_return_tests`).
     #[cfg(test)]
     pub(crate) table_releasing_nothing_observable: bool,
     /// Those constants, after the world's: each builds a tree.
@@ -2085,7 +2084,6 @@ pub fn lower_checked_with(mut lw: Lowerer, checked: &Checked, files: &[SourceFil
     let observable = if lw.table_releasing_nothing_observable {
         observable::Observable {
             classes: vec![false; delta.world.classes.len()],
-            any_base: true,
         }
     } else {
         observable
@@ -2386,8 +2384,8 @@ mod inline_return_tests {
     //! block's registers, then the callee's, before the method's own go at
     //! its exit. Programs reach it since #2060's item D (the rows of
     //! `inline_narrow_1946` with a block that returns out); here the
-    //! inliner is run on the shapes by themselves, with a table that says a
-    //! base class exists and nothing is observable.
+    //! inliner is run on the shapes by themselves, with a table that says
+    //! nothing is observable.
     use super::*;
     use quarz_syntax::{parse, parse_with_bases};
     use quarz_types::load::unit_base;
@@ -2426,8 +2424,8 @@ p Z.new.nonlocal(Y.new)
             .collect()
     }
 
-    /// `Z#nonlocal` after inlining, with the table's `any_base` as given.
-    fn nonlocal(any_base: bool) -> Function {
+    /// `Z#nonlocal` after inlining, with a table of no observable class.
+    fn nonlocal() -> Function {
         let checked = checked();
         let files = files(&checked);
         let inputs: Vec<UnitInput> = checked
@@ -2450,7 +2448,6 @@ p Z.new.nonlocal(Y.new)
         devirt::devirtualize(&mut functions, &delta.world);
         let observable = observable::Observable {
             classes: vec![false; delta.world.classes.len()],
-            any_base,
         };
         inline::inline_calls(
             &mut functions,
@@ -2477,11 +2474,9 @@ p Z.new.nonlocal(Y.new)
 
     #[test]
     fn a_copied_return_ends_the_block_then_the_callee() {
-        // (In a program without a base class as well: the jump's
-        // releases are every program's, #2128.)
-        for any_base in [true, false] {
-            copied_return_in_order(&nonlocal(any_base));
-        }
+        // (With no observable class: the jump's releases are every
+        // program's, whatever the table says, #2128.)
+        copied_return_in_order(&nonlocal());
     }
 
     fn copied_return_in_order(f: &Function) {

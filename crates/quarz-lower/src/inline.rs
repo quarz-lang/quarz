@@ -150,26 +150,20 @@ pub fn inline_calls(
     observable: &Observable,
     passes: usize,
 ) {
-    // In a program with a base class of `observable` (a `deinitialize`,
-    // or a cog's `native class`, whose objects' data the cog's code
-    // drops, docs/15), what an inlined callee's registers hold is
-    // released at its end, as its activation would be: where the copy
-    // may hold an observable value of its own or is given one
-    // (`holds_own`, `given_observable`, #2068).
-    // In a program without such a class that clear would only bring a
-    // std handle's release forward to where the call's would be (the gap
-    // left, #1940), and would keep `sroa` from replacing the callee's
-    // objects. Everything else here is every program's (#2128): a
-    // copied block's `return` or `break` releases and clears what it
-    // leaves whatever the table says.
-    let ends = observable.any_base;
+    // What an inlined callee's registers hold is released at its end,
+    // as its activation would be: where the copy may hold an observable
+    // value of its own or is given one (`holds_own`, `given_observable`,
+    // #2068), in every program (#1940: a std handle is observable with
+    // no `deinitialize` in the program). A copied block's `return` or
+    // `break` releases and clears what it leaves whatever the table
+    // says (#2128).
     let tables = Tables {
         methods,
         classes,
         observable: &observable.classes,
     };
     for _ in 0..passes {
-        inline_pass(functions, &tables, ends);
+        inline_pass(functions, &tables);
     }
 }
 
@@ -181,15 +175,13 @@ pub(crate) struct Tables<'a> {
     pub(crate) observable: &'a [bool],
 }
 
-fn inline_pass(functions: &mut [Function], tables: &Tables, ends: bool) {
+fn inline_pass(functions: &mut [Function], tables: &Tables) {
     let orig: Vec<Function> = functions.to_vec();
     let eligible: Vec<bool> = orig.iter().map(eligible_callee).collect();
     let yields: Vec<bool> = orig.iter().map(yield_callee).collect();
-    let own: Vec<bool> = (orig.iter())
-        .map(|f| ends && holds_own(f, tables))
-        .collect();
+    let own: Vec<bool> = (orig.iter()).map(|f| holds_own(f, tables)).collect();
     for g in functions.iter_mut() {
-        inline_into(g, &orig, &eligible, &yields, &own, tables, ends);
+        inline_into(g, &orig, &eligible, &yields, &own, tables);
     }
 }
 
@@ -1020,7 +1012,6 @@ fn inline_into(
     yields: &[bool],
     own: &[bool],
     tables: &Tables,
-    ends: bool,
 ) {
     // What the caller's registers may hold, for `given_observable`.
     let held = observable_regs(g, tables, true);
@@ -1095,7 +1086,7 @@ fn inline_into(
                 continue;
             };
             let f = &orig[s.fid as usize];
-            let clear_copy = own[s.fid as usize] || (ends && given_observable(&s, &held));
+            let clear_copy = own[s.fid as usize] || given_observable(&s, &held);
             // A literal block, made here and read by this call alone, which
             // can be copied at the callee's `yield`s (the module's doc).
             let literal = match s.block {

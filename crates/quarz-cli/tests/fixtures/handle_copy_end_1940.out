@@ -1,0 +1,26 @@
+own, copied: after: released
+own, called: after: released
+nested, copied: after: released
+nested, called: after: released
+two, copied: after: released, released
+two, called: after: released, released
+given, copied: after: open
+given, copied, after the caller: released
+given, called: after: open
+given, called, after the caller: released
+passed, copied: after: open
+passed, copied, after the caller: released
+passed, called: after: open
+passed, called, after the caller: released
+temp, copied: after: released
+temp, called: after: released
+field, copied: after: released
+field, called: after: released
+arr, copied: after: released
+arr, called: after: released
+with, copied: after: released
+with, called: after: released
+loop, copied: round 0: released; round 1: released; after: released
+loop, called: round 0: released; round 1: released; after: released
+top level, copied: after: released
+top level, called: after: released

@@ -1,0 +1,330 @@
+# #1940: a handle (an `IO`) held by a variable of a small method is
+# released at the method's end, also when the method was copied into
+# its caller and the program has no `deinitialize` and no cog's native
+# class (docs/03 §4: a variable lives to the end of its scope, where its
+# value is released). The copy's registers were cleared at its end only
+# in a program with such a class; in another the handle stayed open,
+# and unflushed, to the caller's end (compiled: `File.read` after the
+# call gave "").
+#
+# Each row writes "hello" through a handle that flushes only when it is
+# released, and reads the file after the call, where the rule says the
+# handle is released, or still open (the caller's). Each runs a method
+# of `K` (small: copied; it reads nothing itself, to stay under the
+# inliner's limit) beside the same method of `Called`, which `Sub`
+# overrides (always a call): the two print the same. Before the change
+# the compiled copied rows `own`, `nested`, `two`, `temp`, `arr`,
+# `with`, `loop` (in each round) and the top level's printed "open".
+# (The callers read the file themselves: a copy of a helper that reads
+# it takes the register the handle was left in, which released it by
+# accident.)
+#
+# Rows: the handle in a variable (`own`); in a variable of a method
+# copied into a copied method (`nested`); two handles through one
+# variable, reassigned (`two`); given by the caller, who still holds it
+# after the call (`given`: open after the call, released after the
+# caller); a method that returns the handle (`passed`: open after the
+# call, the caller's now); the handle as a temporary (`temp`), in a
+# field of an object the method makes (`field`), in an array it makes
+# (`arr`); a method that yields while it holds the handle (`with`); the
+# call in a loop of the caller (`loop`: released in each round); the
+# file's top level as the caller.
+# Skipped: exceptions and a block's jumps (`handle_jumps_2128`).
+
+def state(path: String) -> String
+  File.read(path) == "hello" ? "released" : "open"
+end
+
+def tmp(row: String) -> String
+  File.join(Dir.tmpdir, "quarz-1940-#{row}-#{Process.pid}")
+end
+
+class Holder
+  attr_reader :f
+  @f: IO
+  def initialize(@f: IO); end
+end
+
+class K
+  def own(path: String) -> Int
+    f = File.open(path, "w")
+    f.write("hello")
+  end
+  def nested(path: String) -> Int
+    own(path) + 1
+  end
+  def two(path: String, other: String) -> Int
+    f = File.open(path, "w")
+    f.write("hello")
+    f = File.open(other, "w")
+    f.write("hello")
+  end
+  def given(f: IO, path: String) -> Int
+    f.write("hello")
+  end
+  def temp(path: String) -> Int
+    File.open(path, "w").write("hello")
+  end
+  def field(path: String) -> Int
+    h = Holder.new(File.open(path, "w"))
+    h.f.write("hello")
+  end
+  def arr(path: String) -> Int
+    a = [File.open(path, "w")]
+    a[0].write("hello")
+  end
+  def with(path: String, &blk: () -> Int) -> Int
+    f = File.open(path, "w")
+    f.write("hello")
+    yield
+  end
+  def passed(path: String) -> IO
+    f = File.open(path, "w")
+    f.write("hello")
+    f
+  end
+end
+
+class Called
+  def own(path: String) -> Int
+    f = File.open(path, "w")
+    f.write("hello")
+  end
+  def nested(path: String) -> Int
+    own(path) + 1
+  end
+  def two(path: String, other: String) -> Int
+    f = File.open(path, "w")
+    f.write("hello")
+    f = File.open(other, "w")
+    f.write("hello")
+  end
+  def given(f: IO, path: String) -> Int
+    f.write("hello")
+  end
+  def temp(path: String) -> Int
+    File.open(path, "w").write("hello")
+  end
+  def field(path: String) -> Int
+    h = Holder.new(File.open(path, "w"))
+    h.f.write("hello")
+  end
+  def arr(path: String) -> Int
+    a = [File.open(path, "w")]
+    a[0].write("hello")
+  end
+  def with(path: String, &blk: () -> Int) -> Int
+    f = File.open(path, "w")
+    f.write("hello")
+    yield
+  end
+  def passed(path: String) -> IO
+    f = File.open(path, "w")
+    f.write("hello")
+    f
+  end
+end
+
+class Sub < Called
+  override def own(path: String) -> Int = 0
+  override def nested(path: String) -> Int = 0
+  override def two(path: String, other: String) -> Int = 0
+  override def given(f: IO, path: String) -> Int = 0
+  override def passed(path: String) -> IO = File.open(path, "w")
+  override def temp(path: String) -> Int = 0
+  override def field(path: String) -> Int = 0
+  override def arr(path: String) -> Int = 0
+  override def with(path: String, &blk: () -> Int) -> Int = 0
+end
+
+def own_copy(k: K, path: String)
+  k.own(path)
+  puts "after: #{File.read(path) == "hello" ? "released" : "open"}"
+end
+
+def own_call(k: Called, path: String)
+  k.own(path)
+  puts "after: #{File.read(path) == "hello" ? "released" : "open"}"
+end
+
+def nested_copy(k: K, path: String)
+  k.nested(path)
+  puts "after: #{File.read(path) == "hello" ? "released" : "open"}"
+end
+
+def nested_call(k: Called, path: String)
+  k.nested(path)
+  puts "after: #{File.read(path) == "hello" ? "released" : "open"}"
+end
+
+def two_copy(k: K, path: String, other: String)
+  k.two(path, other)
+  puts "after: #{File.read(path) == "hello" ? "released" : "open"}, #{File.read(other) == "hello" ? "released" : "open"}"
+end
+
+def two_call(k: Called, path: String, other: String)
+  k.two(path, other)
+  puts "after: #{File.read(path) == "hello" ? "released" : "open"}, #{File.read(other) == "hello" ? "released" : "open"}"
+end
+
+def given_copy(k: K, path: String)
+  f = File.open(path, "w")
+  k.given(f, path)
+  puts "after: #{File.read(path) == "hello" ? "released" : "open"}"
+end
+
+def given_call(k: Called, path: String)
+  f = File.open(path, "w")
+  k.given(f, path)
+  puts "after: #{File.read(path) == "hello" ? "released" : "open"}"
+end
+
+def passed_copy(k: K, path: String)
+  f = k.passed(path)
+  puts "after: #{File.read(path) == "hello" ? "released" : "open"}"
+end
+
+def passed_call(k: Called, path: String)
+  f = k.passed(path)
+  puts "after: #{File.read(path) == "hello" ? "released" : "open"}"
+end
+
+def temp_copy(k: K, path: String)
+  k.temp(path)
+  puts "after: #{File.read(path) == "hello" ? "released" : "open"}"
+end
+
+def temp_call(k: Called, path: String)
+  k.temp(path)
+  puts "after: #{File.read(path) == "hello" ? "released" : "open"}"
+end
+
+def field_copy(k: K, path: String)
+  k.field(path)
+  puts "after: #{File.read(path) == "hello" ? "released" : "open"}"
+end
+
+def field_call(k: Called, path: String)
+  k.field(path)
+  puts "after: #{File.read(path) == "hello" ? "released" : "open"}"
+end
+
+def arr_copy(k: K, path: String)
+  k.arr(path)
+  puts "after: #{File.read(path) == "hello" ? "released" : "open"}"
+end
+
+def arr_call(k: Called, path: String)
+  k.arr(path)
+  puts "after: #{File.read(path) == "hello" ? "released" : "open"}"
+end
+
+def with_copy(k: K, path: String)
+  k.with(path) { 1 }
+  puts "after: #{File.read(path) == "hello" ? "released" : "open"}"
+end
+
+def loop_copy(k: K, path: String)
+  i = 0
+  while i < 2
+    k.own(path)
+    print "round #{i}: #{File.read(path) == "hello" ? "released" : "open"}; "
+    i += 1
+  end
+  puts "after: #{File.read(path) == "hello" ? "released" : "open"}"
+end
+
+def with_call(k: Called, path: String)
+  k.with(path) { 1 }
+  puts "after: #{File.read(path) == "hello" ? "released" : "open"}"
+end
+
+def loop_call(k: Called, path: String)
+  i = 0
+  while i < 2
+    k.own(path)
+    print "round #{i}: #{File.read(path) == "hello" ? "released" : "open"}; "
+    i += 1
+  end
+  puts "after: #{File.read(path) == "hello" ? "released" : "open"}"
+end
+
+def clean(paths: Array[String])
+  paths.each { |x| File.delete(x) if File.exist?(x) }
+end
+
+k = K.new
+c = Called.new
+Sub.new
+a = tmp("a")
+b = tmp("b")
+print "own, copied: "
+own_copy(k, a)
+clean([a])
+print "own, called: "
+own_call(c, a)
+clean([a])
+print "nested, copied: "
+nested_copy(k, a)
+clean([a])
+print "nested, called: "
+nested_call(c, a)
+clean([a])
+print "two, copied: "
+two_copy(k, a, b)
+clean([a, b])
+print "two, called: "
+two_call(c, a, b)
+clean([a, b])
+print "given, copied: "
+given_copy(k, a)
+puts "given, copied, after the caller: #{state(a)}"
+clean([a])
+print "given, called: "
+given_call(c, a)
+puts "given, called, after the caller: #{state(a)}"
+clean([a])
+print "passed, copied: "
+passed_copy(k, a)
+puts "passed, copied, after the caller: #{state(a)}"
+clean([a])
+print "passed, called: "
+passed_call(c, a)
+puts "passed, called, after the caller: #{state(a)}"
+clean([a])
+print "temp, copied: "
+temp_copy(k, a)
+clean([a])
+print "temp, called: "
+temp_call(c, a)
+clean([a])
+print "field, copied: "
+field_copy(k, a)
+clean([a])
+print "field, called: "
+field_call(c, a)
+clean([a])
+print "arr, copied: "
+arr_copy(k, a)
+clean([a])
+print "arr, called: "
+arr_call(c, a)
+clean([a])
+print "with, copied: "
+with_copy(k, a)
+clean([a])
+print "with, called: "
+with_call(c, a)
+clean([a])
+print "loop, copied: "
+loop_copy(k, a)
+clean([a])
+print "loop, called: "
+loop_call(c, a)
+clean([a])
+k.own(a)
+puts "top level, copied: after: #{File.read(a) == "hello" ? "released" : "open"}"
+clean([a])
+c.own(a)
+puts "top level, called: after: #{File.read(a) == "hello" ? "released" : "open"}"
+clean([a])
