@@ -21,7 +21,7 @@
 //! the trials that have no hook yet: a `coerce` or `symbol_callable`
 //! between a bare `infer.save` and `restore`, the inherited
 //! constructors' check, and the last candidate of a call that none fits
-//! (#1999, step 2, gives them the one mechanism the hooks then sit in).
+//! (they undo the inference table alone and are not behind `Trial`).
 
 use std::fmt::Debug;
 use std::hash::{Hash, Hasher};
@@ -317,13 +317,6 @@ thread_local! {
 pub(super) fn lazy_body_kept() {
     if mode() != 0 {
         LAZY_KEPT.with(|n| n.set(n.get() + 1));
-    }
-}
-
-impl OracleMark {
-    /// Of no trial yet.
-    pub(super) fn none() -> OracleMark {
-        OracleMark(None, 0, 0)
     }
 }
 
@@ -773,11 +766,6 @@ const EXEMPT: &[(&str, Why, &str)] = &[
         "the same",
     ),
     (
-        "world.undecided_bound_seen",
-        Why::Leak(2165, TEXT_LEFT),
-        "`resolve_pretyped` may end with the text set (`probe_call` and `check_for` leave it too, #2146)",
-    ),
-    (
         "infer.bindings",
         Why::Leak(2166, &[Site::UnionPass]),
         "a union receiver's pass given up does not restore the table",
@@ -791,6 +779,11 @@ const EXEMPT: &[(&str, Why, &str)] = &[
         "infer.literals",
         Why::Leak(2166, &[Site::UnionPass]),
         "the count of those marks",
+    ),
+    (
+        "world.undecided_bound_seen",
+        Why::Leak(2165, TEXT_LEFT),
+        "`resolve_pretyped` may end with the text set (`probe_call` and `check_for` leave it too, #2146)",
     ),
     (
         "world.undecided_bound",
