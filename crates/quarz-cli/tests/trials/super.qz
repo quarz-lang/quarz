@@ -1,0 +1,125 @@
+# `super` tried and undone. In `Child`, a bare `super` (which passes
+# nothing) in a method with a parameter: `super(...)` is tried too, to
+# refuse a `super` that could be read both ways; it would take the
+# parent's other overload, which gives the block a String (or a pair)
+# and wants a String back, so it does not fit. In `Both`, two
+# extensions of one class in one module reach each other: the other's
+# method is tried among `super`'s candidates, and left out as the block
+# does not fit it.
+#
+# sites: forwarding_resolves; check_super
+#
+# What the trial writes: a variable declared in the block, assignments
+# narrowing `w` and `k`, `new`, a block parameter spread from a pair
+# (the kept candidate's block takes two parameters), empty literals of
+# the block and the method (`seen`), `push!` and `put!` rebinding, a
+# symbol given as a variant.
+#
+# Skipped: a variable declared in an argument. A bare `super` has no
+# argument, and `...` stands for the method's own variables.
+enum Color = Red | Green
+
+class Box[T]
+  @v: T
+  def initialize(@v: T); end
+  def v -> T = @v
+end
+
+def shade(c: Color) -> Int
+  case c
+  in Color::Red then 10
+  in Color::Green then 20
+  end
+end
+
+class Parent
+  def initialize; end
+  def n(&blk: (Int) -> Int) -> Int = blk.(2)
+  def n(x: String, &blk: (String) -> String) -> String = blk.(x)
+  def pair(&blk: (Int, Float) -> Int) -> Int = blk.(3, 0.5)
+  def pair(x: String, &blk: ([String, String]) -> String) -> String = blk.([x, x])
+end
+
+# A bare `super` passes nothing. `super(...)` is tried too: it would
+# give the block a String and want one back.
+class Child < Parent
+  override def n(x: String, &blk: (String) -> String) -> String
+    w: Int | String | Nil = nil
+    seen = []
+    k: Int? = x.size
+    total = super { |i|
+      y = i
+      w = i
+      seen.push!(i)
+      own = []
+      own.push!(y)
+      m = {}
+      m.put!(y, Box.new(i))
+      k = nil if i > 2
+      p y, own, m.keys, k
+      own.size + m.size + shade(:green) + Box.new(y).v
+    }
+    p total, seen.sum, w
+    blk.(x)
+  end
+  override def pair(x: String, &blk: ([String, String]) -> String) -> String
+    r = super { |a, b|
+      p a, b
+      1
+    }
+    p r
+    blk.([x, "t"])
+  end
+end
+
+class Target
+  def initialize; end
+  def f(x: Int, &blk: (Int) -> Int) -> Int = blk.(x)
+  def g(x: Int, &blk: (Int, Float) -> Int) -> Int = blk.(x, 0.5)
+end
+
+# Two extensions of one class in a module reach each other: the other's
+# method is tried for `super`, and left out as the call does not fit it.
+module Both
+  extension Target
+    def f(x: Int, &blk: (Int) -> Int) -> Int
+      w: Int | String | Nil = nil
+      seen = []
+      k: Int? = x
+      total = super(x) { |i|
+        y = i
+        w = i
+        seen.push!(i)
+        own = []
+        own.push!(y)
+        m = {}
+        m.put!(y, Box.new(i))
+        k = nil if i > 2
+        p y, own, m.keys, k
+        own.size + m.size + shade(:green) + Box.new(y).v
+      }
+      p total, seen.sum, w
+      blk.(total)
+    end
+    def g(x: Int, &blk: (Int, Float) -> Int) -> Int
+      super(x) { |a, b|
+        p a, b
+        blk.(a, b)
+      }
+    end
+  end
+  extension Target
+    def f(x: Int, &blk: (String) -> String) -> String = blk.("s")
+    def g(x: Int, &blk: ([String, String]) -> String) -> String = blk.(["s", "t"])
+  end
+  def self.go
+    t = Target.new
+    p t.f(4) { |i| i + 1 }
+    p t.g(5) { |a, b| a + b.to_i }
+  end
+end
+
+c = Child.new
+p c.n("ab") { |s| s + "!" }
+p c.pair("cd") { |a, b| a + b }
+Both.go

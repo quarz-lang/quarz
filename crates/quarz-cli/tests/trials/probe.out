@@ -1,0 +1,36 @@
+true
+true
+true
+false
+6
+10
+true
+false
+"5"
+"[] false false"
+[1]
+"{}false"
+{"k" => 1}
+"1 true 2 7c [\"5c\", \"5c\"]"
+3
+true
+3.5
+[1, 2.5]
+true
+true
+true
+false
+6
+10
+true
+false
+"5c"
+"[] false false"
+[1]
+"{}false"
+{"k" => 1}
+" false  7c [\"5c\", \"5c\"]"
+3
+true
+3.5
+[1, 2.5]

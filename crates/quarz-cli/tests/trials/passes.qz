@@ -1,0 +1,71 @@
+# A call whose choice depends on a type not known yet (the element type
+# of `b = []`, decided by the `push` after it) is chosen three times: as
+# it is, as if the type were known, and for good. The first two are
+# undone whole. The candidate declared first takes an Array[String] and
+# gives its block a String, wanting one back: it is discarded in each
+# pass, and `b` stays undecided until the other candidate takes it.
+#
+# sites: resolve_pretyped, first pass; resolve_pretyped, second pass
+#
+# What a pass undone writes: a variable declared in the block and one
+# in an argument (`z`), an assignment narrowing `w`, a narrowing by a
+# test, `new`, a block parameter spread from a pair (in the discarded
+# candidate of `pairs`), empty literals of the block and the method's
+# own (`b`, `c`, `d`), `push!` and `put!` rebinding, a symbol given as a
+# variant.
+enum Color = Red | Green
+
+class Box[T]
+  @v: T
+  def initialize(@v: T); end
+  def v -> T = @v
+end
+
+def shade(c: Color) -> Int
+  case c
+  in Color::Red then 10
+  in Color::Green then 20
+  end
+end
+
+def each_of(xs: Array[String], &blk: (String) -> String) -> String = xs.map(&blk).join
+def each_of(xs: Array[Int], &blk: (Int) -> Int) -> Int = xs.map(&blk).sum + blk.(7)
+
+def pairs(xs: Array[String], x: Int, &blk: ([String, String]) -> String) -> String = blk.(["s", "t"])
+def pairs(xs: Array[Int], x: Int, &blk: (Int, Float) -> Int) -> Int = blk.(x, 0.5)
+
+def run(n: Int?)
+  w: Int | String | Nil = nil
+  b = []
+  total = each_of(b) { |x|
+    y = x
+    w = x
+    own = []
+    own.push!(y)
+    m = {}
+    m.put!(y, Box.new(x))
+    k = n ? n + 1 : 0
+    p y, own, m.keys, Box.new(y).v
+    own.size + m.size + k + shade(:green)
+  }
+  b.push!(1)
+  p total, w, b
+  c = []
+  r = pairs(c, (z = 6)) { |i, j|
+    p i, j
+    1
+  }
+  c.push!(r)
+  p c, z + 1
+  # The receiver's element type is decided after the call.
+  d = []
+  u = d.map { |x|
+    t = x
+    [t]
+  }
+  d = d.push(2.5)
+  p u, d
+end
+
+run(5)
+run(nil)

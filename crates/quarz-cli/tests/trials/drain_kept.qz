@@ -1,0 +1,25 @@
+# check only
+#
+# A builder's record written by a discarded check (#1576's
+# `drain_locals`): the candidate tried first calls the `both` that
+# returns the builder itself, so the builder leaves its local; the one
+# that is kept calls the `both` that returns an Int. The builder never
+# left for the check that stands, and its last conversion is warned
+# about (before, the discarded candidate's escape stayed and hid it).
+#
+# sites: resolve_pretyped_once, a candidate
+extension Array::Builder[T]
+  def both(x: Int) -> Self = self
+  def both(x: String) -> Int = x.size
+end
+def pick(&blk: (Int) -> String) -> String = blk.(2)
+def pick(&blk: (String) -> Int) -> Int = blk.("s")
+def f -> Int
+  pick { |x|
+    b = Array::Builder[Int].new
+    b << 1
+    v = b.both(x)
+    b.to_a.size + v
+  }
+end
+p f

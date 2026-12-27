@@ -1,0 +1,78 @@
+# A `for` whose value is not used is checked as nested `each` calls
+# first; when that fails it is undone and the comprehension is checked.
+# In `body` the `each` form fails at the body's `next 0` (an `each`
+# block gives no value), after the body is checked; in `source` at the
+# first source, a Result, which has no `each`, after its expression is
+# checked.
+#
+# sites: check_for
+#
+# What the `each` form writes: variables declared in the body (`y`, `k`)
+# and in a source (`y` of `source`), an assignment narrowing `w`, a
+# narrowing by a test, `new`, block parameters spread from a pair (`for
+# k, v in`, `for a, b in`), empty literals of the body, the method
+# (`seen`) and a source, `push!` and `put!` rebinding (`own` of `source`
+# once: [1, 10]), a symbol given as a variant.
+enum Color = Red | Green
+
+class Box[T]
+  @v: T
+  def initialize(@v: T); end
+  def v -> T = @v
+end
+
+def shade(c: Color) -> Int
+  case c
+  in Color::Red then 10
+  in Color::Green then 20
+  end
+end
+
+def ok[T](x: T) -> Result[T, String] = Result::Ok.new(x)
+
+# A body with `next v` is refused in an `each` block, which gives no
+# value, once the whole body is checked.
+def body(xs: Array[Int], n: Int?)
+  w: Int | String | Nil = nil
+  seen = []
+  for x in xs
+    y = x
+    w = x
+    seen.push!(x)
+    own = []
+    own.push!(y)
+    m = {}
+    m.put!(y, Box.new(x))
+    k = n ? n + 1 : 0
+    next 0 if k == 0
+    p y + own.size + m.size + k + shade(:green) + Box.new(y).v
+  end
+  p seen.sum, w
+  for k, v in {"a" => 1, "b" => 2}
+    next 0 if v == 1
+    p k, v
+    v
+  end
+  p xs
+end
+
+# A `Result` has no `each`: its expression is checked for the `each`
+# call, then again for `flat_map` and `map`.
+def source(n: Int?)
+  own = [1]
+  for x in ok((y = 1)), z in ok([x, n ? n + 1 : 0])
+    p x, z
+  end
+  for b in ok(Box.new(y)), e in ok([]), s in ok(own.push!(shade(:red)))
+    p b.v, e.push(2.5), s
+  end
+  for a, b in ok([y, "s"])
+    p a, b
+  end
+  p y + 1, own
+end
+
+body([1, 2], 5)
+body([3], nil)
+source(4)
+source(nil)

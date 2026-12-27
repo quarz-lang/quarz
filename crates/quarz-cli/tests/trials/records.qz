@@ -1,0 +1,125 @@
+# The records a check keeps beside the types, written by a check that is
+# discarded: an overload's candidate (the one tried first gives its
+# block a String and wants a String back, and the block answers an Int),
+# a union receiver's pass given up (`1` is a Float for Ca's first
+# overload and an Int for Cb: the members are checked again with the
+# literal kept an Int, and Ca then takes its `Object` overload), and
+# the `each` form of a `for` (given up at the body's `next 0`). The
+# program runs as if only the kept checks had been made, and prints no
+# warning: each builder is used again after its conversion.
+#
+# sites: resolve_pretyped_once, a candidate; check_call_on, a union receiver's pass; check_for
+#
+# What the discarded check writes, the same six statements in each
+# method:
+#   - `self.class`: the `self` noted as naming the class only
+#     (`self_class_receivers`);
+#   - a block given as a `Quoted` that reads constants: a literal's
+#     (`LIMIT`) and a class (`Host`) noted as literals of the tree
+#     (`Output::quoted_lits`);
+#   - `&:name` on class objects (`symbol_on_class_object`);
+#   - builders in locals (#1576's records): each call's receiver
+#     (`drain_receivers`, `sb << ...`, `ab[0] = ...` and `ab[0] += ...`
+#     too), the local a receiver or a `Self` result stands for
+#     (`drain_roots`), and per local a fresh builder, its conversions
+#     (`sb.to_s`, `ab.to_a`) and a builder that leaves its local (`kept
+#     = ab`) (`drain_locals`).
+#
+# Skipped: `Output::usable_on_entry` for a written `initialize` (a
+# method's body is checked in no trial; the block of `def_initialize` is
+# in init_block.qz). An operator's probe, `super` and the kept fit: the
+# writers are the same, and a probe checks no expression.
+LIMIT = 3
+
+class Box
+  def initialize; end
+end
+
+def holds(n: Int, &c: Quoted[(Int) -> Bool]) -> Bool = c.proc.call(n)
+
+def pick(&blk: (String) -> String) -> String = blk.("s")
+def pick(&blk: (Int) -> Int) -> Int = blk.(2)
+
+class Ca
+  def initialize; end
+  def m(x: Float, y: Integer, &b: () -> Int) -> Int = b.call
+  def m(x: Object, y: Integer, &b: () -> Int) -> Int = b.call + 100
+end
+
+class Cb
+  def initialize; end
+  def m(x: Int, y: Integer, &b: () -> Int) -> Int = b.call + 200
+end
+
+class Host
+  def initialize; end
+
+  # An overload's candidate.
+  def cand -> Int
+    pick { |x|
+      a = self.class.name.size
+      b = holds(2) { |i| i < LIMIT && Host.name.size > i } ? 1 : 0
+      c = [Host, Box].map(&:name).join.size
+      sb = String::Builder.new
+      sb << "ab" << "c"
+      d = sb.to_s.size
+      sb << "!"
+      ab = Array::Builder[Int].new
+      ab << 1
+      ab[0] = 5
+      ab[0] += 2
+      e = ab.to_a.sum + ab.size
+      kept = ab
+      a + b + c + d + e + kept.size + sb.size + x
+    }
+  end
+
+  # A union receiver's pass given up.
+  def pass(u: Ca | Cb) -> Int
+    u.m(1, 2) {
+      a = self.class.name.size
+      b = holds(2) { |i| i < LIMIT && Host.name.size > i } ? 1 : 0
+      c = [Host, Box].map(&:name).join.size
+      sb = String::Builder.new
+      sb << "ab" << "c"
+      d = sb.to_s.size
+      sb << "!"
+      ab = Array::Builder[Int].new
+      ab << 1
+      ab[0] = 5
+      ab[0] += 2
+      e = ab.to_a.sum + ab.size
+      kept = ab
+      a + b + c + d + e + kept.size + sb.size
+    }
+  end
+
+  # The `each` form of a `for`.
+  def each_form(xs: Array[Int])
+    for x in xs
+      a = self.class.name.size
+      b = holds(2) { |i| i < LIMIT && Host.name.size > i } ? 1 : 0
+      c = [Host, Box].map(&:name).join.size
+      sb = String::Builder.new
+      sb << "ab" << "c"
+      d = sb.to_s.size
+      sb << "!"
+      ab = Array::Builder[Int].new
+      ab << 1
+      ab[0] = 5
+      ab[0] += 2
+      e = ab.to_a.sum + ab.size
+      kept = ab
+      next 0 if x > 5
+      p a + b + c + d + e + kept.size + sb.size + x
+      x
+    end
+    p xs.size
+  end
+end
+
+h = Host.new
+p h.cand
+p h.pass(Ca.new)
+p h.pass(Cb.new)
+h.each_form([1, 6, 2])

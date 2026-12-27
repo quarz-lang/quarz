@@ -1,0 +1,50 @@
+# An operator or a conversion written without a call is looked up by a
+# probe, a call of typed values that is undone whatever it finds: `==`
+# and `!=`, `!`, the `to_s` of an interpolation, a `&:name`.
+#
+# sites: probe_call
+#
+# What a probe writes: what the lookup infers for an operand not decided
+# yet (the empty literals `b` and `h`, decided after the probes by
+# `push!` and `put!`).
+#
+# Skipped: every other record. A probe checks no expression (its
+# operands are values typed before it, and it has no block), so it
+# declares no variable, narrows nothing, makes no `new`, spreads no
+# block parameter and rebinds nothing; a symbol compared with an enum's
+# value is not converted (it is warned about as never equal).
+class Money
+  @cents: Int
+  def initialize(@cents: Int); end
+  def cents -> Int = @cents
+  override def ==(other: Object) -> Bool = other.is_a?(Money) ? @cents == other.cents : other == @cents
+  override def hash -> Int = @cents.hash
+  def +(other: Money) -> Money = Money.new(@cents + other.cents)
+  def +(other: Int) -> Money = Money.new(@cents + other)
+  def ! -> Bool = @cents == 0
+  override def to_s -> String = "#{@cents}c"
+end
+
+def run(u: Int | Money, n: Int?)
+  m = Money.new(5)
+  # `==`, `!=`, `!` and `+` of a class with its own, and of a union.
+  p m == Money.new(5), m == 5, m != 6, !m, (m + 1).cents, (m + m).cents
+  p u == 5, u != 5, "#{u}"
+  # An empty literal not decided yet as an operand, decided after.
+  b = []
+  s = "#{b} #{b == [1]} #{b != []}"
+  b.push!(1)
+  p s, b
+  h = {}
+  t = "#{h}#{h == {"k" => 1}}"
+  h.put!("k", 1)
+  p t, h
+  # A nilable, narrowed or not, and a value made in the text.
+  p "#{n} #{n == 1} #{n ? n + 1 : n} #{Money.new(7)} #{[m, m].map(&:to_s)}"
+  v: Int | Float = 1
+  v += 2
+  p v, 1 < 2.5, 1 + 2.5, [1] + [2.5]
+end
+
+run(5, 1)
+run(Money.new(5), nil)

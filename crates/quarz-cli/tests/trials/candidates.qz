@@ -1,0 +1,70 @@
+# A call with a literal block whose candidate tried first is discarded
+# once its block is checked: the candidate gives the block a String (or
+# a pair of Strings) and wants a String back, and the block answers an
+# Int. The program runs as if the other candidate alone had been checked.
+#
+# sites: resolve_pretyped_once, a candidate
+#
+# What the discarded check writes: a variable declared in the block (`y`,
+# a String there) and one declared in an argument (`z`), an assignment
+# narrowing `w` to a String, a narrowing by a test (`n ? ...`), `new` at
+# String arguments, a block parameter spread from a pair (`|a, b|`:
+# the kept candidate's block takes two parameters and spreads nothing),
+# empty literals of the block (`own`, `m`) and of the method (`seen`,
+# decided an Array[String] there), `push!` and `put!` rebinding, and a
+# symbol given as a variant.
+#
+# Skipped: a nested pattern `|(a, b)|` is refused by the parser for any
+# block ("destructuring parameters are not supported"), so the spread of
+# a tuple over several parameters stands for it, here and in the other
+# files.
+enum Color = Red | Green
+
+class Box[T]
+  @v: T
+  def initialize(@v: T); end
+  def v -> T = @v
+end
+
+def shade(c: Color) -> Int
+  case c
+  in Color::Red then 10
+  in Color::Green then 20
+  end
+end
+
+# The candidate tried first gives its block a String (or a pair of
+# Strings) and wants a String back: the blocks below answer an Int, so it
+# is discarded once its block is checked.
+def pick(&blk: (String) -> String) -> String = blk.("s")
+def pick(&blk: (Int) -> Int) -> Int = blk.(2)
+
+def pair(&blk: ([String, String]) -> String) -> String = blk.(["s", "t"])
+def pair(&blk: (Int, Float) -> Int) -> Int = blk.(3, 0.5)
+
+def arg(x: Float, &blk: (String) -> String) -> String = blk.("s")
+def arg(x: Int, &blk: (Int) -> Int) -> Int = blk.(x)
+
+def run(n: Int?)
+  w: Int | String | Nil = nil
+  seen = []
+  total = pick { |x|
+    y = x
+    w = x
+    seen = seen.push(x)
+    own = []
+    own.push!(y)
+    m = {}
+    m.put!(y, Box.new(x))
+    k = n ? n + 1 : 0
+    y + own.size + m.size + k + shade(:green) + Box.new(y).v
+  }
+  p total, seen.sum, w
+  r = pair { |a, b| a + b.to_i }
+  p r
+  s = arg((z = 1)) { |x| z + x }
+  p s, z + 1
+end
+
+run(5)
+run(nil)

@@ -1,0 +1,64 @@
+# A fit whose checks are kept (the last one tried of a call with a
+# literal block) gives way to another winner: with an argument whose
+# type is not decided yet (`b = []`), every candidate is tried, the last
+# declared first, and the one that takes the integer literal as an Int
+# wins over the one declared first, which takes it as a Float (docs/01
+# §9, rule 1) and whose block is given a String (or a pair of Strings).
+#
+# sites: resolve_pretyped_once, the kept fit
+#
+# What the fit given up writes: a variable declared in the block (`y`, a
+# String there) and one in an argument (`z`), an assignment narrowing `w`
+# to a String, a narrowing by a test, `new` at String arguments, a block
+# parameter spread from a pair, empty literals (`own`, `m`: of Strings
+# there), `push!` and `put!` rebinding.
+#
+# Skipped: a symbol given as a variant. A literal converted in the block
+# counts today for the call's own level (rule 1) in every candidate, so
+# the two fits tie and the first declared takes the call (#2170): the
+# cell would pin that.
+class Box[T]
+  @v: T
+  def initialize(@v: T); end
+  def v -> T = @v
+end
+
+def pick(xs: Array[Int], x: Float, &blk: (String) -> Int) -> Int = blk.("s")
+def pick(xs: Array[Int], x: Int, &blk: (Int) -> Int) -> Int = blk.(x)
+
+def pair(xs: Array[Int], x: Float, &blk: ([String, String]) -> Int) -> Int = blk.(["s", "t"])
+def pair(xs: Array[Int], x: Int, &blk: (Int, Float) -> Int) -> Int = blk.(x, 0.5)
+
+def run(n: Int?)
+  w: Int | String | Nil = nil
+  b = []
+  total = pick(b, 2) { |x|
+    y = x
+    w = x
+    own = []
+    own.push!(y)
+    m = {}
+    m.put!(y, Box.new(x))
+    k = n ? n + 1 : 0
+    p y, own, m.keys, Box.new(y).v
+    own.size + m.size + k
+  }
+  b.push!(total)
+  p b, w
+  c = []
+  r = pair(c, 3) { |i, j|
+    p i, j
+    1
+  }
+  c.push!(r)
+  d = []
+  s = pick(d, (z = 4)) { |x|
+    p x
+    z
+  }
+  d.push!(s)
+  p c, d, z + 1
+end
+
+run(5)
+run(nil)

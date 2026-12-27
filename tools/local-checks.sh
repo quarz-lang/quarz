@@ -158,9 +158,9 @@ row() {
     crates/quarz-types/tests/* | crates/quarz-types/src/check/*_tests.rs) crate quarz-types ;;
     crates/quarz-syntax/src/parser_tests.rs) crate quarz-syntax ;;
     crates/quarz-types/src/witness_net.rs)
-      crate quarz-types; cli witness_net diagnostics; add check-diff - "$f" ;;
+      crate quarz-types; cli witness_net diagnostics trials; add check-diff - "$f" ;;
     crates/quarz-types/*)
-      crate quarz-types; cli diagnostics; add check-diff - "$f" ;;
+      crate quarz-types; cli diagnostics trials; add check-diff - "$f" ;;
     crates/quarz-syntax/src/doc.rs) crate quarz-syntax; cli doc ;;
     # (quarz-types' tests too: they parse the source strings they check,
     # which check-diff does not see, #2111.)
