@@ -2111,6 +2111,10 @@ pub struct Checker {
     /// The method an overloaded call chose, by the call's node
     /// (`resolve_pretyped`).
     last_winner: Option<(NodeId, MethodId)>,
+    /// With `last_winner`, the overloads that fitted that call as well
+    /// as the one chosen (a tie, whose first declared was taken): read
+    /// by `resolve_pretyped` for the choice made as if known (#2063).
+    last_tied: Option<(NodeId, Vec<MethodId>)>,
     /// How many calls `extension_ambiguity` reported (#577): a `for` whose
     /// `each` form is ambiguous keeps that error rather than its fallback.
     extension_ambiguities: usize,
@@ -2356,6 +2360,7 @@ impl Checker {
             checking_bound: false,
             bare_refused_call: false,
             last_winner: None,
+            last_tied: None,
             extension_ambiguities: 0,
             own_pair_refusals: 0,
             self_news: Vec::new(),
@@ -16299,7 +16304,7 @@ impl Checker {
         let saved = std::mem::replace(&mut self.op_values, values);
         let (mark, ndiag) = (trial.tables, trial.diags);
         let touched = self.touched.len();
-        let last = self.last_winner;
+        let last = (self.last_winner, self.last_tied.take());
         let own_pairs = self.own_pair_refusals;
         self.check_call_on(&probe, &call, recv, on_self, None);
         let found = match self.out.calls.remove(&id) {
@@ -16322,7 +16327,7 @@ impl Checker {
         self.trial_undo_records(&trial);
         self.touched.truncate(touched);
         self.op_values = saved;
-        self.last_winner = last;
+        (self.last_winner, self.last_tied) = last;
         for n in std::iter::once(id)
             .chain(std::iter::once(OP_VALUE_ID))
             .chain((0..args.len()).map(|i| OP_VALUE_ID - 1 - i as NodeId))
@@ -20725,6 +20730,7 @@ impl Checker {
         let bound_refusals = self.world.undecided_bound_refusals.get();
         self.world.undecided_bound_seen.take();
         self.last_winner = None;
+        self.last_tied = None;
         // (Each choice starts from the flow state the arguments run in.)
         let trial = self.trial_begin();
         let t = self.resolve_pretyped_once(
@@ -20744,6 +20750,10 @@ impl Checker {
         // (What this call refused, it deals with here: the count goes
         // back, so the calls around it do not choose again.)
         let winner = self.last_winner.filter(|w| w.0 == expr.id).map(|w| w.1);
+        // (What ties with it already: the call is ambiguous as it is,
+        // and no annotation changes that.)
+        let first_tied =
+            (self.last_tied.take().filter(|t| t.0 == expr.id)).map_or(Vec::new(), |t| t.1);
         // (A conditional extension's bound not known yet, rather than a
         // Shareable, #519: only when every refusal was such a bound.)
         let by_bounds = self.world.undecided_bound_refusals.get() - bound_refusals;
@@ -20755,6 +20765,7 @@ impl Checker {
         // As if known: what it chooses is all that is kept.
         self.world.undecided_passes.set(true);
         self.last_winner = None;
+        self.last_tied = None;
         self.trial_undo(&trial, trial_oracle::Site::FirstPass);
         self.resolve_pretyped_once(
             expr,
@@ -20768,6 +20779,9 @@ impl Checker {
         );
         self.world.undecided_passes.set(false);
         let known = self.last_winner.filter(|w| w.0 == expr.id).map(|w| w.1);
+        // (The overloads that tie with it there: which of a tie is
+        // "chosen" follows the order of the declarations, #2063.)
+        let tied = (self.last_tied.take().filter(|t| t.0 == expr.id)).map_or(Vec::new(), |t| t.1);
         self.trial_undo(&trial, trial_oracle::Site::SecondPass);
         let t = self.resolve_pretyped_once(
             expr,
@@ -20783,9 +20797,18 @@ impl Checker {
         self.world.undecided_bound_refusals.set(bound_refusals);
         self.oracle_counts_back(refusals, bound_refusals);
         if let (Some(w), Some(k)) = (winner, known) {
-            if w == k {
+            // The choice as if known is another method, or a tie that
+            // holds another: whichever of a tie is declared first, the
+            // call's method depends on the type not known here (decided
+            // on #2063: the error in every declaration order).
+            let other = if k != w {
+                Some(k)
+            } else {
+                (tied.into_iter()).find(|x| *x != w && !first_tied.contains(x))
+            };
+            let Some(k) = other else {
                 return t;
-            }
+            };
             let sig = self.world.method_signature(self.world.method(k));
             let message = match bound {
                 Some(b) => format!(
@@ -21384,6 +21407,7 @@ impl Checker {
                 }
             };
             self.last_winner = Some((expr.id, winner));
+            self.last_tied = Some((expr.id, rivals.clone()));
             self.note_lexical_class_call(expr, call, recv_ty, winner);
             // (The pair named: among the tied methods, those no other of
             // them overrides.)
@@ -27759,7 +27783,7 @@ impl Checker {
         let cands = if cands.iter().any(|(k, _)| in_cycle(self, *k)) {
             let trial = self.trial_begin();
             let reported = trial.diags;
-            let last = self.last_winner;
+            let last = (self.last_winner, self.last_tied.take());
             let initish = m.name == "initialize" || (m.name == "deinitialize" && !m.singleton);
             self.resolve_overloads_as(expr, &call, &self_ty, cands.clone(), true, None, initish);
             // (One candidate is the winner when the call fits it.)
@@ -27776,7 +27800,7 @@ impl Checker {
                 .filter(|(id, _)| *id == expr.id)
                 .map(|(_, w)| w)
                 .or_else(|| (cands.len() == 1 && fits).then(|| cands[0].0));
-            self.last_winner = last;
+            (self.last_winner, self.last_tied) = last;
             self.trial_undo(&trial, trial_oracle::Site::CheckSuper);
             // (An ambiguity among them, a cycle's candidate in it: no
             // order, the cycle's error too.)
@@ -27878,7 +27902,7 @@ impl Checker {
     ) -> bool {
         let trial = self.trial_begin();
         let reported = trial.diags;
-        let last = self.last_winner;
+        let last = (self.last_winner, self.last_tied.take());
         let fits = match self.forwarding(expr.id, expr.span, call.block.is_none()) {
             Some((args, vars)) => {
                 let forwarded = Call {
@@ -27895,7 +27919,7 @@ impl Checker {
             None => false,
         };
         self.out.forwards.remove(&expr.id);
-        self.last_winner = last;
+        (self.last_winner, self.last_tied) = last;
         self.trial_undo(&trial, trial_oracle::Site::ForwardingResolves);
         fits
     }
