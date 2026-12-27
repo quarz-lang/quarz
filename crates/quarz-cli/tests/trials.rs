@@ -23,7 +23,7 @@ use std::process::{Command, Output};
 
 /// The leaks the oracle knows and lists without failing, each an open
 /// issue; any other number is a leak that came back.
-const KNOWN_LEAKS: [u32; 4] = [
+const KNOWN_LEAKS: [u32; 3] = [
     // #2132: a discarded overload candidate leaves its block's `self`
     // slot behind.
     2132,
@@ -32,8 +32,7 @@ const KNOWN_LEAKS: [u32; 4] = [
     2146,
     // #2165: `resolve_pretyped` leaves the text of an undecided bound
     // for the calls around it.
-    2165, // #2166: a union receiver's pass given up leaves what it inferred.
-    2166,
+    2165,
 ];
 
 const ORACLE: &str = "trial oracle: ";
