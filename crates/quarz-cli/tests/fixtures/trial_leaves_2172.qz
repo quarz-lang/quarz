@@ -1,0 +1,62 @@
+# #2172: a check that is given up (an overload candidate's, a pass of a
+# union receiver's members) leaves the records of the leaves' rules and
+# of the enclosing blocks' `break`s as it found them. These programs are
+# valid; the trials' oracle (`QUARZ_VERIFY_TRIALS=1`) found a field left
+# changed in the first (`env.pending`) and the last (`env.blocks`) before.
+
+# A field assigned in a `for` given up, in a loop of `initialize`.
+class A
+  @x: Int
+  def initialize(xs: Array[Int])
+    @x = 0
+    i = 0
+    while i < 2
+      for v in xs
+        @x = v
+        next 0 if v == 0
+        p v
+      end
+      i += 1
+    end
+  end
+  def x -> Int = @x
+end
+
+p A.new([1, 2]).x
+
+# A `break` with a value in a `for` given up, inside a block.
+def g(xs: Array[Int], c: Bool)
+  r = [1, 2].each do |q|
+    for x in (c ? xs : (break []))
+      next 0 if x == 0
+      p x
+    end
+  end
+  if r
+    r2 = r.push("s")
+    p r2
+  end
+  p r
+end
+g([1], true)
+g([1], false)
+
+# A `break` with a value among the arguments of a call on a union whose
+# first pass is given up (the members convert `1` differently).
+class Ca
+  def initialize; end
+  def k(x: Float, y: Integer, z: Int) -> Int = z + 100
+  def k(x: Object, y: Integer, z: Int) -> Int = z + 200
+end
+class Cb
+  def initialize; end
+  def k(x: Int, y: Integer, z: Int) -> Int = z + 300
+end
+def f(u: Ca | Cb, xs: Array[Int])
+  r = xs.each do |q|
+    p u.k(1, 2, (q > 5 ? (break [q]) : q))
+  end
+  p r
+end
+f(Ca.new, [1, 9])
+f(Cb.new, [1])

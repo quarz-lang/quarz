@@ -4586,6 +4586,94 @@ fn initialize_reads_what_the_checker_recorded_of_its_object() {
     );
 }
 
+/// #2172: a check that is given up (an overload candidate's, the `each`
+/// form of a `for`, a pass of a union receiver's members) leaves the
+/// leaves' records as it found them, so the kept check reports what it
+/// reported. The matrix: where a use of the object stands in the block
+/// given to `super` (#1423: directly; in the block of a call with
+/// several candidates; in a `for`; in a lambda there; two such calls
+/// deep; in the block or an argument of a call on a union whose first
+/// pass is given up; the parent's `initialize` itself overloaded), each
+/// refused, and the same shapes without the use, accepted; and a closure
+/// kept for later whose block uses the object for one candidate only
+/// (the candidate kept: refused; the one given up: accepted). The rows
+/// marked `main` were accepted before. Skipped: a generated `initialize`
+/// (`def_initialize`, which needs a second file).
+#[test]
+fn a_discarded_check_keeps_the_leaves_records_2172() {
+    let before = "the block given to `super` may run before the parent's `initialize` has finished: it cannot use the object";
+    let parent = "class P\n  @n: Int | String | Nil\n  def initialize(&blk: () -> Int)\n    @n = 10\n    @n = yield\n  end\n  def n -> Int | String | Nil = @n\n  def ns -> Array[Int | String | Nil] = [@n]\nend\n\
+def ov(x: Int, &b: () -> Int) -> Int = b.() + x\ndef ov(x: String, &b: () -> String) -> String = b.() + x\n\
+class Ca\n  def initialize; end\n  def m(x: Float, y: Integer, &b: () -> Int) -> Int = b.() + 100\n  def m(x: Object, y: Integer, &b: () -> Int) -> Int = b.() + 200\n  def k(x: Float, y: Integer, z: Int) -> Int = z + 100\n  def k(x: Object, y: Integer, z: Int) -> Int = z + 200\nend\n\
+class Cb\n  def initialize; end\n  def m(x: Int, y: Integer, &b: () -> Int) -> Int = b.() + 300\n  def k(x: Int, y: Integer, z: Int) -> Int = z + 300\nend\n";
+    let child = |body: &str| {
+        format!("{parent}class C < P\n  def initialize(xs: Array[Int], u: Ca | Cb)\n    super() do\n{body}      1\n    end\n  end\nend\np C.new([1, 2], Ca.new).n\n")
+    };
+    for body in [
+        "      w = n\n",
+        // main
+        "      xs.each { |v| w = n }\n",
+        "      xs.each_with_index { |v, i| w = n }\n",
+        "      for v in ns\n        p v\n      end\n",
+        // main
+        "      for v in xs\n        w = n\n      end\n",
+        // main
+        "      fs = xs.map { |v| -> { n.is_a?(Int) ? v : 2 } }\n",
+        // main
+        "      t = 0\n      xs.each { |v| xs.each { |q| t += ov(q) { n.is_a?(Int) ? v : q } } }\n",
+        // main
+        "      u.m(1, 2) { n.is_a?(Int) ? 1 : 2 }\n",
+        // main
+        "      u.k(1, 2, n.is_a?(Int) ? 1 : 2)\n",
+    ] {
+        let errors = diagnostics(&child(body));
+        assert!(
+            errors.iter().any(|e| e.contains(before)),
+            "{body}{errors:?}"
+        );
+    }
+    // Reported once where the call has one candidate.
+    let errors = diagnostics(&child("      w = n\n"));
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    for body in [
+        "",
+        "      xs.each { |v| w = v }\n",
+        "      for v in xs\n        p v\n      end\n",
+        "      fs = xs.map { |v| -> { v } }\n",
+        "      t = 0\n      xs.each { |v| xs.each { |q| t += ov(q) { v + q } } }\n",
+        "      u.m(1, 2) { 2 }\n",
+        "      u.k(1, 2, 2)\n",
+    ] {
+        ok(&child(body));
+    }
+    // The parent's `initialize` overloaded: the block is checked once
+    // for each candidate. (main: refused by another rule's message.)
+    let two = |block: &str| {
+        format!("class P\n  @n: Int | String | Nil\n  def initialize(x: Int, &blk: () -> Int)\n    @n = 10\n    @n = yield\n  end\n  def initialize(x: Object, &blk: () -> Int)\n    @n = 20\n    @n = yield\n  end\n  def n -> Int | String | Nil = @n\nend\nclass C < P\n  def initialize\n    super(1) {block}\n  end\nend\np C.new.n\n")
+    };
+    let errors = diagnostics(&two("{ n.is_a?(Int) ? 1 : 2 }"));
+    assert!(errors.iter().any(|e| e.contains(before)), "{errors:?}");
+    ok(&two("{ 3 }"));
+    // A closure kept for later (`late_uses`): its block's `self` is the
+    // object for one candidate of `with` and another object for the
+    // other. Whether the closure uses the object is the kept
+    // candidate's to say.
+    let with = |ret: &str, field: &str, zero: &str| {
+        format!("class Rcv\n  def initialize; end\n  def a -> {ret}\nend\n\
+def with(&b: Rcv.() -> Int) -> Int = Rcv.new.instance_exec(&b)\ndef with(&b: () -> String) -> String = b.()\n\
+class D\n  @a: {field}\n  @z: {field}\n  def initialize\n    @a = {zero}\n    @z = {zero}\n    g = -> {{ with {{ self.a }} }}\n    @z = g.()\n  end\n  def a -> {field} = @a\n  def z -> {field} = @z\nend\np D.new.z\n")
+    };
+    // (main: refused, by the record the candidate given up left.)
+    ok(&with("Int = 7", "Int", "1"));
+    err(
+        &with("String = \"r\"", "String", "\"x\""),
+        "is assigned after the object may have left `initialize`",
+    );
+    // A field assigned in a discarded check, in code that runs again:
+    // one record of it, and no error.
+    ok("class A\n  @x: Int\n  def initialize(xs: Array[Int])\n    @x = 0\n    i = 0\n    while i < 2\n      for v in xs\n        @x = v\n        next 0 if v == 0\n        p v\n      end\n      xs.each { |v| @x = v }\n      i += 1\n    end\n  end\n  def x -> Int = @x\nend\np A.new([1, 2]).x\n");
+}
+
 #[test]
 fn initialize_only_from_new() {
     // `initialize` runs only from `new` and from `super` in an
