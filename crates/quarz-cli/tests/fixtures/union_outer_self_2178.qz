@@ -1,0 +1,159 @@
+# A call on a union receiver whose block has a receiver for one member
+# (`Recv.() -> Int`) and none for another: an implicit call the receiver
+# does not answer goes to the enclosing `self`, which the method keeps
+# in a hidden variable. The member's check that binds it is kept, so the
+# variable outlives the next member's check (#2178): every block reads
+# the slot the method stores `self` in, whatever the members' order,
+# with two such calls in one method, in a loop, and with locals declared
+# after the call (one of them captured by a lambda); with the hidden
+# variable in a block's or a lambda's frame; where a pass is given up
+# for a literal and the kept one binds the variable; in a class method.
+#
+# Skipped: a union call inside the block of another union call (#2182).
+class Recv
+  def initialize; end
+  def v -> Int = 1
+end
+class P
+  def initialize; end
+  def m(&blk: () -> Int) -> Int = blk.call
+end
+class PR
+  def initialize; end
+  def m(&blk: Recv.() -> Int) -> Int = Recv.new.instance_exec(&blk)
+end
+class PR2
+  def initialize; end
+  def m(&blk: Recv.() -> Int) -> Int = Recv.new.instance_exec(&blk) + 10
+end
+def keep(f: () -> Int) -> () -> Int = f
+class R2
+  def initialize; end
+  def w2 -> Int = 20
+end
+# `1` is a Float for LitA's first `m` and an Int for LitB's: the pass is
+# given up, and with `1` an Int LitA's block has a receiver.
+class LitA
+  def initialize; end
+  def m(x: Float, &blk: () -> Int) -> Int = blk.call + 100
+  def m(x: Object, &blk: Recv.() -> Int) -> Int = Recv.new.instance_exec(&blk) + 200
+end
+class LitB
+  def initialize; end
+  def m(x: Int, &blk: () -> Int) -> Int = blk.call + x
+end
+
+class Creator
+  @k: Int = 3
+  def initialize; end
+  def w -> Int = @k
+
+  # Two calls: the plain member last, then first.
+  def twice_a(u: PR | P) -> Int
+    a = u.m { w }
+    b = u.m { w + v_or(1) }
+    a + b
+  end
+  def twice_b(u: P | PR) -> Int
+    a = u.m { w }
+    b = u.m { w + v_or(1) }
+    a + b
+  end
+  def v_or(n: Int) -> Int = n
+
+  # Three members, the plain one in the middle.
+  def three(u: PR | P | PR2) -> Int
+    a = u.m { w }
+    b = u.m { w * 2 }
+    a + b
+  end
+
+  # In a loop, with locals declared after the call.
+  def looped(u: PR | P) -> Int
+    i = 0
+    r = 0
+    while i < 2
+      r = r + u.m { w }
+      q = 100
+      f = keep(-> { q + 1 })
+      r = r + f.call
+      i += 1
+    end
+    r
+  end
+
+  # The block calls both the receiver's method and the enclosing one.
+  def both(u: PR | PR2) -> Int
+    s = u.m { v + w }
+    t = 1000
+    s + t
+  end
+
+  # The hidden variable in a block's frame, in the frame of a block
+  # with a receiver, and in a lambda's.
+  def in_block(u: PR | P) -> Int
+    x = 0
+    [1, 2].each do |i|
+      a = u.m { w + i }
+      q = 100
+      b = u.m { w + q }
+      f = keep(-> { q + i })
+      x = x + a + b + f.call
+    end
+    y = 7
+    x + y
+  end
+  def in_receiver_block(u: PR | P) -> Int
+    R2.new.instance_exec do
+      a = u.m { w2 }
+      t = 500
+      b = u.m { w2 + t }
+      g = keep(-> { t + 1 })
+      a + b + g.call
+    end
+  end
+  def in_lambda(u: PR | PR2 | P) -> Int
+    l = -> {
+      a = u.m { w }
+      t = 500
+      b = u.m { w + t }
+      a + b + t
+    }
+    l.call
+  end
+
+  # A pass given up for the literal.
+  def literal_a(u: LitA | LitB) -> Int
+    a = u.m(1) { w }
+    z = 5
+    b = u.m(1) { w * z }
+    a + b + z
+  end
+  def literal_b(u: LitB | LitA) -> Int
+    a = u.m(1) { w }
+    z = 5
+    b = u.m(1) { w * z }
+    a + b + z
+  end
+end
+
+class Klass
+  def self.w -> Int = 3
+  def self.go(u: PR | P) -> Int
+    a = u.m { w }
+    z = 9
+    b = u.m { w + z }
+    a + b + z
+  end
+end
+
+c = Creator.new
+p c.twice_a(P.new), c.twice_a(PR.new), c.twice_b(P.new), c.twice_b(PR.new)
+p c.three(PR.new), c.three(P.new), c.three(PR2.new)
+p c.looped(P.new), c.looped(PR.new)
+p c.both(PR.new), c.both(PR2.new)
+p c.in_block(PR.new), c.in_block(P.new)
+p c.in_receiver_block(PR.new), c.in_receiver_block(P.new)
+p c.in_lambda(PR.new), c.in_lambda(PR2.new), c.in_lambda(P.new)
+p c.literal_a(LitA.new), c.literal_a(LitB.new), c.literal_b(LitA.new), c.literal_b(LitB.new)
+p Klass.go(P.new), Klass.go(PR.new)

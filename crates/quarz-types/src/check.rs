@@ -462,6 +462,8 @@ struct DrainLocal {
 
 /// The name of the hidden frame variable holding a function's `self`.
 const SELF_SLOT: &str = "%self";
+/// A slot `restore_member` leaves unused under a kept `SELF_SLOT`.
+const CUT_SLOT: &str = "%cut";
 
 /// A function whose frame may hold its `self` in a hidden slot.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
@@ -9071,7 +9073,10 @@ impl Checker {
     /// caller intersects the members'); the records every path adds to
     /// are left as they are, since every member may run (the closure
     /// facts, a loop's exits, the ensure and task records).
-    fn restore_member(&mut self, state: &TrialState) {
+    ///
+    /// `keep_self`: between the members of one pass. Where a pass is
+    /// given up its records go, and the variable with them.
+    fn restore_member(&mut self, state: &TrialState, keep_self: bool) {
         let (reassigned, late, never) = (
             self.env.reassigned.clone(),
             self.env.late_assigned.clone(),
@@ -9087,7 +9092,33 @@ impl Checker {
         // trial's rewind would cut them to their lengths at its start.)
         let log = std::mem::take(&mut self.env.leave_log);
         let init = self.env.init.clone();
+        // (So does the hidden variable of the enclosing `self`, which a
+        // member whose block has a receiver binds (`bind_outer_self_slot`):
+        // the records of that member's check name its slot
+        // (`Output::var_refs`, `self_slots`), and they are kept, #2178.)
+        let self_slots: Vec<Option<usize>> = if keep_self {
+            let slot = |f: &Frame| f.vars.iter().position(|v| v.name == SELF_SLOT);
+            self.env.frames.iter().map(slot).collect()
+        } else {
+            Vec::new()
+        };
         self.restore_trial_flow(state);
+        for (f, slot) in self.env.frames.iter_mut().zip(self_slots) {
+            let Some(slot) = slot.filter(|&slot| slot >= f.vars.len()) else {
+                continue;
+            };
+            // (The slots under it, of variables the member declared in the
+            // call before it, are left unused: the next member's variables
+            // come after.)
+            for name in std::iter::repeat_n(CUT_SLOT, slot - f.vars.len()).chain([SELF_SLOT]) {
+                f.vars.push(VarInfo {
+                    name: name.to_string(),
+                    declared: Type::Nothing,
+                    narrowed: None,
+                    listed: false,
+                });
+            }
+        }
         self.env.leave_log = log;
         self.env.init = init;
         let e = &mut self.env;
@@ -16555,7 +16586,7 @@ impl Checker {
                     let mut refused = false;
                     for (i, m) in members.iter().enumerate() {
                         if i > 0 || pass > 0 {
-                            self.restore_member(&member_state);
+                            self.restore_member(&member_state, i > 0);
                         }
                         if i == 0 && pass > 0 {
                             // (The pass before is given up.)
