@@ -84,6 +84,12 @@ jobs:
       - name: Check the standard library's docs
         if: ${{ !cancelled() }}
         run: target/debug/quarz doc --std --check
+      # The checker's trials under their oracle (#1999), only for a change
+      # to `crates/quarz-types/src/check.rs` or `check/`: the script
+      # decides, on a pull request and on main's push alike.
+      - name: The trials' oracle
+        if: ${{ !cancelled() }}
+        run: tools/ci-trial-oracle.sh
 
       # Stage two: the minimum supported Rust.
       - name: Check (Rust 1.96)
