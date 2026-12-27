@@ -491,7 +491,24 @@ fn a_read_of_what_a_blocks_copy_drops_is_found() {
             quarz_lower::verify::check(&module.functions, &module.world, Stage::Moves)
         }));
         let err = r.expect_err("the read is found");
-        (err.downcast_ref::<String>().cloned()).unwrap_or_default()
+        // With the verifier off, as in a release `quarz`, the read is
+        // found all the same (#793).
+        let alone = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            quarz_lower::verify::check_from_with(
+                &module.functions,
+                0,
+                &module.world,
+                Stage::Moves,
+                false,
+            )
+        }));
+        let alone = alone.expect_err("found by the check of every build");
+        let text = |e: Box<dyn std::any::Any + Send>| {
+            (e.downcast_ref::<String>().cloned()).unwrap_or_default()
+        };
+        let (err, alone) = (text(err), text(alone));
+        assert_eq!(err, alone);
+        err
     };
     let err = found(|dst| Inst::SelfRef { dst });
     assert!(
@@ -500,6 +517,25 @@ fn a_read_of_what_a_blocks_copy_drops_is_found() {
     );
     let err = found(|dst| Inst::BlockParam { dst });
     assert!(err.contains("reads the method's block"), "{err}");
+    // (Off, the verifier's other checks do not run: a register out of
+    // range, which it reports when on, passes.)
+    let mut module = common::lower(SRC);
+    let f = &mut module.functions[0];
+    let dst = f.nregs + 7;
+    f.blocks[0].insts.insert(0, Inst::SelfRef { dst });
+    let line = f.blocks[0].lines.first().copied().unwrap_or(0);
+    f.blocks[0].lines.insert(0, line);
+    quarz_lower::verify::check_from_with(&module.functions, 0, &module.world, Stage::Moves, false);
+    let on = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        quarz_lower::verify::check_from_with(
+            &module.functions,
+            0,
+            &module.world,
+            Stage::Moves,
+            true,
+        )
+    }));
+    assert!(on.is_err(), "the verifier, on, refuses the register");
 }
 
 /// #1285: a method whose frame `demote` dropped reads no frame of its

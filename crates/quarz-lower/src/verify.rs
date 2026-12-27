@@ -6,7 +6,8 @@
 //! run code whose meaning is lost.
 //!
 //! On by default in a debug build, off in a release one; `QUARZ_VERIFY_IR`
-//! (`0` or `1`) overrides either.
+//! (`0` or `1`) overrides either. One check runs whatever that says,
+//! `check_unused_reads` (#793).
 
 use std::sync::OnceLock;
 
@@ -1070,7 +1071,8 @@ fn handler_entries_in(f: &Function, t: &crate::inline::Tables) -> Vec<Violation>
     out
 }
 
-/// Whether the checks run (`QUARZ_VERIFY_IR`, read once).
+/// Whether the verifier is on (`QUARZ_VERIFY_IR`, read once). (Off, one
+/// check still runs: `check_unused_reads`.)
 pub fn enabled() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| match std::env::var("QUARZ_VERIFY_IR").as_deref() {
@@ -1088,8 +1090,25 @@ pub fn check(functions: &[Function], world: &RtWorld, stage: Stage) {
 
 /// `check` for functions numbered from `base` (a REPL round's, after
 /// the functions of the rounds before it).
+///
+/// `check_unused_reads` runs first, whether the verifier is on or not.
 pub fn check_from(functions: &[Function], base: FuncId, world: &RtWorld, stage: Stage) {
-    if !enabled() {
+    check_from_with(functions, base, world, stage, enabled());
+}
+
+/// `check_from` with the verifier's switch given (`on`: `enabled()`, or
+/// a test's own).
+pub fn check_from_with(
+    functions: &[Function],
+    base: FuncId,
+    world: &RtWorld,
+    stage: Stage,
+    on: bool,
+) {
+    if stage == Stage::Moves {
+        check_unused_reads(functions, base, world);
+    }
+    if !on {
         return;
     }
     let nfuncs = base as usize + functions.len();
@@ -1130,15 +1149,36 @@ pub fn check_from(functions: &[Function], base: FuncId, world: &RtWorld, stage: 
                     stage.name(),
                 );
             }
-            if let Some((g, block, inst, what)) = unused_read(functions, base, f, world) {
-                let mut dump = String::new();
-                quarz_ir::dump::dump_function(&mut dump, id as u32, f);
-                panic!(
-                    "QIR verifier: {} after {}: {g} block {block} inst {inst} reads {what}, which the copy of this block drops (`Function::unused`: a use the checker's `proc_uses` missed)\n{dump}",
-                    f.name,
-                    stage.name(),
-                );
-            }
+        }
+    }
+}
+
+/// The one check of every build, a release one and `QUARZ_VERIFY_IR=0`
+/// included (#793, decided 2026-12-28): after the last pass, no function
+/// whose copy drops its creator's `self` or the method's block reads
+/// what it drops (`unused_read`). The rest of the verifier guards the
+/// passes, which the tests exercise in debug builds; this one guards the
+/// checker's record (`proc_uses`), and a use it missed is, in compiled
+/// code, a method entered with `nil` for an object: invalid memory
+/// access (seen with the record forced wrong, on a statically bound
+/// call that is not inlined). It reads only the functions with a flag
+/// of `Function::unused` set and the blocks they make.
+///
+/// Where it does not run, as before: a REPL input's functions and those
+/// a compile-time `static` statement runs (`mark_moves` alone, no
+/// `Stage::Moves` check before they run). Both run on the interpreter
+/// only, where every read of a dropped `self` tests the value and
+/// raises.
+pub fn check_unused_reads(functions: &[Function], base: FuncId, world: &RtWorld) {
+    for (i, f) in functions.iter().enumerate() {
+        if let Some((g, block, inst, what)) = unused_read(functions, base, f, world) {
+            let mut dump = String::new();
+            quarz_ir::dump::dump_function(&mut dump, base + i as u32, f);
+            panic!(
+                "QIR verifier: {} after {}: {g} block {block} inst {inst} reads {what}, which the copy of this block drops (`Function::unused`: a use the checker's `proc_uses` missed)\n{dump}",
+                f.name,
+                Stage::Moves.name(),
+            );
         }
     }
 }

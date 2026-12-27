@@ -156,7 +156,8 @@ request updating it, opened beside this one.
 - `QUARZ_VERIFY=moves` makes the interpreter check the facts compiled
   code trusts and the moves; a debug build checks the facts by default
   (`QUARZ_VERIFY=0` turns that off) and runs the QIR verifier after each
-  lowering pass (`QUARZ_VERIFY_IR=0` turns it off): a violation is a bug
+  lowering pass (`QUARZ_VERIFY_IR=0` turns it off, but for the check of a
+  copied block's dropped `self`, which every build runs): a violation is a bug
   in the checker or a pass, to fix there, not by loosening the check
   (docs/05 §3).
 - `tests/copies.rs`: loops meant to update collections in place must
