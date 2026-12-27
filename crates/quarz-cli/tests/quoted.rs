@@ -326,6 +326,77 @@ fn where_a_quoted_block_and_a_procedure_meet() {
     }
 }
 
+/// One tree is built for a block, with the `self`, the captures and the
+/// implicit calls' receivers of one check: a call on a union receiver
+/// whose members take the block as `Quoted`s one with a receiver and
+/// another without is refused, whatever the members' order (#2179).
+/// Receivers of different types are one shape of tree and accepted
+/// (a class-side `where` of a base class called on two class objects
+/// among them), as is the receiver narrowed with `case`.
+#[test]
+fn a_union_call_gives_one_quoted_tree_2179() {
+    let d = dir();
+    let pre = "class Recv\n  def initialize; end\n  def flag -> Bool = true\nend\nclass Other\n  def initialize; end\n  def flag -> Bool = true\nend\n";
+    let member = |name: &str, p: &str| {
+        format!("class {name}\n  def initialize; end\n  def w(&c: Quoted[{p}]) -> Int = c.captures.size\nend\n")
+    };
+    let classes = format!(
+        "{pre}{}{}{}{}",
+        member("QA", "() -> Bool"),
+        member("QB", "Recv.() -> Bool"),
+        member("QB2", "Recv.() -> Bool"),
+        member("QC", "Other.() -> Bool")
+    );
+    let call = |u: &str| {
+        format!("{classes}class Creator\n  def initialize; end\n  def flag -> Bool = false\n  def go(u: {u}) -> Int = u.w {{ flag }}\nend\n")
+    };
+    let message = ": error: the methods this call may run take its `Quoted` block differently, one with a receiver, another without: one tree is built for the block, so they must read it alike; narrow the receiver with `case` and give the block to each apart";
+    for u in [
+        "QA | QB",
+        "QB | QA",
+        "QB | QB2 | QA",
+        "QA | QB | QC",
+        "QC | QA",
+    ] {
+        write(&d.0, "u.qz", &call(u));
+        let (ok, _, err) = quarz(&d.0, &["check", "u.qz"], &[]);
+        assert!(!ok, "{u}");
+        assert!(err.contains(message), "{u}\n{err}");
+        assert_eq!(err.matches(": error: ").count(), 1, "{u}\n{err}");
+    }
+    // A receiver for every member, of one type or of two: one shape.
+    for u in ["QB | QB2", "QB | QC", "QC | QB | QB2"] {
+        write(&d.0, "u.qz", &call(u));
+        let (ok, _, err) = quarz(&d.0, &["check", "u.qz"], &[]);
+        assert!(ok, "{u}\n{err}");
+    }
+    // A class-side method of a base class on two class objects: the
+    // receiver is `Self`, each member's own class; the tree lists both
+    // classes' methods.
+    let class_side = "class Model\n  def self.where(&c: Quoted[Self.() -> Bool]) -> Int\n    case c.expr\n    in Meta::Expr::Block(body: [Meta::Expr::Call(methods: ms)]) then ms.size\n    else -1\n    end\n  end\nend\nclass HA < Model\n  def initialize; end\n  def flag -> Bool = true\nend\nclass HC < Model\n  def initialize; end\n  def flag -> Bool = false\nend\ndef go(t: Type[HA] | Type[HC]) -> Int = t.where { flag }\np go(HA), go(HC)\np [HA, HC].map { |k| k.where { flag } }\n";
+    write(&d.0, "c.qz", class_side);
+    let (ok, out, err) = quarz(&d.0, &["run", "c.qz"], &[]);
+    assert!(ok, "{err}");
+    assert_eq!(out, "2\n2\n[2, 2]\n");
+    // Narrowed: each member's block is a call of its own.
+    let narrowed = format!(
+        "{classes}class Creator\n  def initialize; end\n  def flag -> Bool = false\n  def go(u: QA | QB) -> Int\n    case u\n    in QA then u.w {{ flag }}\n    in QB then u.w {{ flag }}\n    end\n  end\nend\nc = Creator.new\np c.go(QA.new), c.go(QB.new)\n"
+    );
+    write(&d.0, "n.qz", &narrowed);
+    let (ok, out, err) = quarz(&d.0, &["run", "n.qz"], &[]);
+    assert!(ok, "{err}");
+    // (QA's tree captures the enclosing `self`; QB's calls its receiver.)
+    assert_eq!(out, "1\n0\n");
+    // A `for` in the quoted block that one member reads as a loop and
+    // another as a comprehension would be one member's tree too: the
+    // call is refused by the rule of every block (#2177).
+    let looped = "def ok[T](x: T) -> Result[T, String] = Result::Ok.new(x)\nclass FA\n  def initialize; end\n  def w(&c: Quoted[(Array[Int]) -> Int]) -> Int = c.proc.call([1])\nend\nclass FR\n  def initialize; end\n  def w(&c: Quoted[(Result[Int, String]) -> Int]) -> Int = c.proc.call(ok(1))\nend\ndef go(u: FA | FR) -> Int\n  u.w { |xs|\n    for j in xs\n      j + 1\n    end\n    1\n  }\nend\n";
+    write(&d.0, "f.qz", looped);
+    let (ok, _, err) = quarz(&d.0, &["check", "f.qz"], &[]);
+    assert!(!ok);
+    assert!(err.contains("the `for` is a loop for FA"), "{err}");
+}
+
 #[test]
 fn overloads_by_block_kind() {
     // The overload chosen decides whether the block is quoted, whatever

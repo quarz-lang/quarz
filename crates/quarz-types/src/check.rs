@@ -465,6 +465,24 @@ const SELF_SLOT: &str = "%self";
 /// A slot `restore_member` leaves unused under a kept `SELF_SLOT`.
 const CUT_SLOT: &str = "%cut";
 
+/// The error of a call whose checks (a union receiver's members) take
+/// its block as a `Quoted`, one of a procedure with a receiver and
+/// another of one without: the tree is built once, and its `self`, what
+/// it captures and where an implicit call goes are one check's (#2179).
+const QUOTED_RECEIVERS: &str = "the methods this call may run take its `Quoted` block differently, one with a receiver, another without: one tree is built for the block, so they must read it alike; narrow the receiver with `case` and give the block to each apart";
+
+/// How a check of a call takes its block (`Checker::quoted_seen`).
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+enum QuotedAs {
+    /// As a procedure.
+    Procedure,
+    /// As a `Quoted[P]`, and whether `P` has a receiver. (The receiver's
+    /// type is not kept: with a receiver for every check the tree has
+    /// one shape, and what differs by the receiver's class goes through
+    /// the union tables, decided on #2179.)
+    Quoted(bool),
+}
+
 /// A function whose frame may hold its `self` in a hidden slot.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum SelfOwner {
@@ -1159,7 +1177,12 @@ enum TableUndo {
     SafeNav(NodeId, Option<(u32, Span, bool)>),
     /// A call's `Output::quoted_blocks` entry and `Checker::quoted_seen`
     /// before a check changed them (docs/14 §6).
-    Quoted(NodeId, Option<bool>, Option<bool>, Option<(u32, Span)>),
+    Quoted(
+        NodeId,
+        Option<bool>,
+        Option<QuotedAs>,
+        Option<(u32, Span, Option<String>)>,
+    ),
     /// A call's `Output::receiver_blocks` membership before a check
     /// changed it.
     ReceiverBlock(NodeId, bool),
@@ -1823,10 +1846,12 @@ pub struct Checker {
     /// 2026-12-06 for #1550, (a)); after the call, another `get`'s is
     /// noted after all.
     field_get_self: Option<(NodeId, Span, bool)>,
-    /// Whether each check of a call (a union receiver's members, a block
-    /// checked once per type) found its block parameter a `Quoted`: they
-    /// must agree, the call passing one value (docs/14 §6).
-    quoted_seen: HashMap<NodeId, bool>,
+    /// How each check of a call (a union receiver's members, a block
+    /// checked once per type) found its block parameter, a `Quoted` and
+    /// whether with a receiver, or a procedure: they must agree, the call
+    /// passing one value (docs/14 §6) and one tree being built for the
+    /// block (#2179).
+    quoted_seen: HashMap<NodeId, QuotedAs>,
     /// The call of the `static(...)` being checked: it runs at compile
     /// time, so it may be compile-time only (docs/14 §8).
     static_expr_call: Option<NodeId>,
@@ -1835,8 +1860,11 @@ pub struct Checker {
     block_callee: Option<String>,
     /// The calls whose checks disagreed on that, with where they are:
     /// reported once the check ends (`flush_ambiguous`), so that the
-    /// order the checks ran in (a union's members) does not matter.
-    quoted_conflicts: HashMap<NodeId, (u32, Span)>,
+    /// order the checks ran in (a union's members) does not matter for
+    /// whether the call is refused. (With the message where they
+    /// disagree on the `Quoted`'s receiver; of three members that
+    /// disagree both ways, the first disagreement's is the one shown.)
+    quoted_conflicts: HashMap<NodeId, (u32, Span, Option<String>)>,
     /// Whether every check of an `&.` (a union's members, a block checked
     /// once per type) found a receiver that cannot be nil
     /// (`safe_nav_may_skip`), with where it is (#1553): an error once the
@@ -4538,16 +4566,16 @@ impl Checker {
     fn flush_ambiguous(&mut self) {
         self.table_journal.clear();
         // The calls whose kept checks disagreed on taking a `Quoted`.
-        let mut conflicts: Vec<(u32, Span)> = std::mem::take(&mut self.quoted_conflicts)
-            .into_values()
-            .collect();
-        conflicts.sort_by_key(|(f, s)| (*f, s.start));
-        for (file, span) in conflicts {
-            self.error_in(
-                file,
-                "the methods this call may run take its block differently, one as a `Quoted`, another as a procedure: call them apart",
-                span,
-            );
+        let mut conflicts: Vec<(u32, Span, Option<String>)> =
+            std::mem::take(&mut self.quoted_conflicts)
+                .into_values()
+                .collect();
+        conflicts.sort_by_key(|(f, s, _)| (*f, s.start));
+        for (file, span, receivers) in conflicts {
+            let message = receivers.unwrap_or_else(|| {
+                "the methods this call may run take its block differently, one as a `Quoted`, another as a procedure: call them apart".to_string()
+            });
+            self.error_in(file, message, span);
         }
         self.body_diagnostics.clear();
         self.diagnostics.append(&mut self.rescued);
@@ -10635,6 +10663,10 @@ impl Checker {
     /// (a check thrown away took its own back). One is reported: of the
     /// first member that reads any, the outermost that another member
     /// reads differently, a call refused for itself apart.
+    ///
+    /// An approximation for a `for`: a member that never reaches it (its
+    /// source is `Nothing` there) still notes a loop, and is compared.
+    /// It refuses more than the exact rule, never less (#2181).
     fn block_reading_disagreement(
         &self,
         members: &[Type],
@@ -23697,29 +23729,39 @@ impl Checker {
                 let before = (
                     self.out.quoted_blocks.get(&expr.id).copied(),
                     self.quoted_seen.get(&expr.id).copied(),
-                    self.quoted_conflicts.get(&expr.id).copied(),
+                    self.quoted_conflicts.get(&expr.id).cloned(),
                 );
                 self.table_journal
                     .push(TableUndo::Quoted(expr.id, before.0, before.1, before.2));
-                let (resolved, quoted) = match self.world.quoted_procedure(&resolved) {
+                let (resolved, quoted_as) = match self.world.quoted_procedure(&resolved) {
                     Some(p) => {
                         let p = self.infer.resolve(p);
                         let receiver = matches!(&p, Type::Proc(Some(_), ..));
                         self.out.quoted_blocks.insert(expr.id, receiver);
-                        (p, true)
+                        (p, QuotedAs::Quoted(receiver))
                     }
                     _ => {
                         self.out.quoted_blocks.remove(&expr.id);
-                        (resolved, false)
+                        (resolved, QuotedAs::Procedure)
                     }
                 };
-                if self
-                    .quoted_seen
-                    .insert(expr.id, quoted)
-                    .is_some_and(|q| q != quoted)
-                {
-                    self.quoted_conflicts
-                        .insert(expr.id, (self.env.file, expr.span));
+                let quoted = quoted_as != QuotedAs::Procedure;
+                let conflict = match self.quoted_seen.insert(expr.id, quoted_as) {
+                    Some(before) if before != quoted_as => Some(match (before, quoted_as) {
+                        (QuotedAs::Quoted(_), QuotedAs::Quoted(_)) => {
+                            Some(QUOTED_RECEIVERS.to_string())
+                        }
+                        _ => None,
+                    }),
+                    _ => None,
+                };
+                // (The first disagreement of a call is the one reported.)
+                if let Some(receivers) = conflict {
+                    self.quoted_conflicts.entry(expr.id).or_insert((
+                        self.env.file,
+                        expr.span,
+                        receivers,
+                    ));
                 }
                 let was = self.out.receiver_blocks.contains(&expr.id);
                 self.table_journal
