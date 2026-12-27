@@ -718,6 +718,29 @@ struct TrialState {
     breaks: Vec<Vec<Type>>,
 }
 
+/// Where everything a check may write stood before it
+/// (`Checker::trial_begin`): the inference table, the diagnostics, the
+/// records (`TableMark`) and the flow state (`TrialState`).
+/// `Checker::trial_undo` goes back to it, and is the one definition of
+/// "the check never ran" (#1999); `QUARZ_VERIFY_TRIALS` compares what it
+/// leaves (`trial_oracle`).
+struct Trial {
+    infer: InferSaved,
+    diags: usize,
+    tables: TableMark,
+    /// `None` for a trial that checks no expression
+    /// (`Checker::trial_begin_records`).
+    flow: Option<TrialState>,
+    oracle: trial_oracle::OracleMark,
+}
+
+impl Trial {
+    /// The flow state the trial began in.
+    fn flow(&self) -> &TrialState {
+        (self.flow.as_ref()).expect("a trial that saved the flow state")
+    }
+}
+
 /// The state an overload's check left, to go back to after another's
 /// (`Checker::restore_trial_end`): `TrialState` and, as that keeps them by
 /// their length only, what the check added to the variables, the leave log
@@ -1098,9 +1121,10 @@ enum AmbiguousKey {
 /// the class, the `initialize` called, the method, where, and its file.
 pub type SelfNew = (ClassId, Option<MethodId>, MethodId, Span, u32);
 
-/// The last overload that fitted a call, its result and the marks to undo
-/// its checks, kept until another is checked (`resolve_pretyped_once`).
-type KeptFit = (MethodId, Type, InferSaved, usize, TableMark);
+/// The last overload that fitted a call and its result, its checks kept
+/// until another is checked (`resolve_pretyped_once`): undone as every
+/// candidate's, back to the call's `Trial`.
+type KeptFit = (MethodId, Type);
 
 /// What `Checker::refused_unchecked` refuses a candidate for.
 #[derive(Clone, Copy)]
@@ -9176,6 +9200,72 @@ impl Checker {
         }
     }
 
+    /// Where a check that may be given up starts (`Trial`).
+    fn trial_begin(&mut self) -> Trial {
+        let mut trial = self.trial_begin_records();
+        trial.flow = Some(self.trial_state());
+        trial
+    }
+
+    /// Where a check that checks no expression starts (`probe_call`: its
+    /// operands are values typed already and it has no block): the flow
+    /// state cannot change, and is not saved, which a probe per operator
+    /// would pay for (measured, +0.1 to +0.2 % instructions of `quarz
+    /// check`). Undone by `trial_undo_records`; the oracle compares the
+    /// flow state as every field.
+    fn trial_begin_records(&mut self) -> Trial {
+        let oracle = self.oracle_mark();
+        Trial {
+            infer: self.infer.save(),
+            diags: self.diagnostics.len(),
+            tables: self.table_mark(),
+            flow: None,
+            oracle,
+        }
+    }
+
+    /// The check that began at `t` never ran: what it inferred, reported,
+    /// recorded and left in the flow state is taken back. `site` names
+    /// the caller for the oracle. (`t` is borrowed: a call's candidates
+    /// and passes each start from the one state.)
+    fn trial_undo(&mut self, t: &Trial, site: trial_oracle::Site) {
+        self.trial_undo_records(t);
+        self.trial_undo_flow(t, site);
+    }
+
+    /// The first half of `trial_undo`: what the check inferred, reported
+    /// and recorded. Apart for the three sites whose flow state goes back
+    /// later or not at all, each saying why:
+    /// `resolve_pretyped_once` (a candidate's stays until the next one
+    /// starts: when none fits, the state the first one left stands,
+    /// `restore_trial_end`), `widen_from_args` (once, after the last
+    /// literal) and `probe_call` (it checks no expression). (A union
+    /// receiver's pass given up has its own, `trial_undo_union_pass`.)
+    fn trial_undo_records(&mut self, t: &Trial) {
+        self.infer.restore(t.infer.clone());
+        self.truncate_diagnostics(t.diags);
+        self.discard_tables(t.tables);
+    }
+
+    /// A union receiver's pass given up: what it reported and recorded
+    /// goes; what it inferred stays (#2166). The members' checks are
+    /// kept between them (`restore_member`), so the records every
+    /// member's path adds to (`loop_exits`, `ensure_assigns`, ...) hold
+    /// the given-up pass's types: cutting its inference variables under
+    /// them would leave types that name none (a pass given up should
+    /// leave nothing there either: that is #2166's to fix, with those
+    /// records).
+    fn trial_undo_union_pass(&mut self, t: &Trial) {
+        self.truncate_diagnostics(t.diags);
+        self.discard_tables(t.tables);
+    }
+
+    /// The second half of `trial_undo`, after the first: the flow state.
+    fn trial_undo_flow(&mut self, t: &Trial, site: trial_oracle::Site) {
+        self.restore_trial(t.flow());
+        self.oracle_undone(&t.oracle, site);
+    }
+
     /// Before a union receiver's next member's check (#1548): the flow
     /// state as `state` had it (the variables declared since cut, the
     /// narrowings, the fields' narrowings, the flags a block's check
@@ -11248,11 +11338,8 @@ impl Checker {
         unused: bool,
     ) -> Type {
         if unused {
-            let oracle = self.oracle_mark();
-            let infer = self.infer.save();
-            let env = self.env.clone();
-            let reported = self.diagnostics.len();
-            let reported_tables = self.table_mark();
+            let trial = self.trial_begin();
+            let reported = trial.diags;
             let ambiguities = self.extension_ambiguities;
             self.check_expr(&f.each, None);
             let failed = self.diagnostics[reported..]
@@ -11266,11 +11353,7 @@ impl Checker {
                 self.note_reading(expr.id, expr.span, Reading::For { each: true });
                 return self.world.nil();
             }
-            self.truncate_diagnostics(reported);
-            self.discard_tables(reported_tables);
-            self.infer.restore(infer);
-            self.env = env;
-            self.oracle_undone(&oracle, trial_oracle::Site::CheckFor);
+            self.trial_undo(&trial, trial_oracle::Site::CheckFor);
         }
         if self.out.for_loops.remove(&expr.id) {
             self.table_journal.push(TableUndo::ForLoop(expr.id, true));
@@ -16167,11 +16250,9 @@ impl Checker {
         let values = std::iter::once(recv.clone())
             .chain(args.iter().cloned())
             .collect();
-        let oracle = self.oracle_mark();
+        let trial = self.trial_begin_records();
         let saved = std::mem::replace(&mut self.op_values, values);
-        let mark = self.table_mark();
-        let ndiag = self.diagnostics.len();
-        let infer = self.infer.save();
+        let (mark, ndiag) = (trial.tables, trial.diags);
         let touched = self.touched.len();
         let last = self.last_winner;
         let own_pairs = self.own_pair_refusals;
@@ -16188,14 +16269,12 @@ impl Checker {
         // (Whether the resolution decided a type not decided yet, an
         // extension's bound met by binding `Array[?]`'s element: the
         // binding is undone with the trial, `Probe::decided`.)
-        let decided = self.infer.decided_since(&infer);
+        let decided = self.infer.decided_since(&trial.infer);
         let ambiguities = self.table_journal[mark.journal..]
             .iter()
             .filter(|u| matches!(u, TableUndo::ExtensionAmbiguity))
             .count();
-        self.discard_tables(mark);
-        self.truncate_diagnostics(ndiag);
-        self.infer.restore(infer);
+        self.trial_undo_records(&trial);
         self.touched.truncate(touched);
         self.op_values = saved;
         self.last_winner = last;
@@ -16210,7 +16289,10 @@ impl Checker {
             self.out.type_args.remove(&n);
             self.out.call_type_args.remove(&n);
         }
-        self.oracle_undone(&oracle, trial_oracle::Site::ProbeCall);
+        // (No flow state to put back: the operands are values typed
+        // already (`op_values`) and a probe has no block, so no
+        // expression is checked; the oracle compares the flow state too.)
+        self.oracle_undone(&trial.oracle, trial_oracle::Site::ProbeCall);
         Probe {
             found: if errors.is_empty() { found } else { None },
             errors,
@@ -16653,8 +16735,6 @@ impl Checker {
                 let saved_symbols = std::mem::take(&mut self.out.symbol_variants);
                 let mut lazy_symbols: FxHashMap<NodeId, ClassId> = FxHashMap::default();
                 let mut member_symbols: Vec<Option<FxHashMap<NodeId, ClassId>>> = Vec::new();
-                let ndiag = self.diagnostics.len();
-                let ndiag_tables = self.table_mark();
                 let mut per_member = Vec::new();
                 // (A block's: which `self` each implicit call in it goes
                 // to, per member, `self_uses`.)
@@ -16684,7 +16764,6 @@ impl Checker {
                 // the join of the members' (`merge_with`) and the fields
                 // `initialize` has assigned their intersection: one member
                 // runs.
-                let member_state = self.trial_state();
                 // (No variable is declared in the arguments while two or
                 // more members type them, #1548.)
                 let union_args = self.env.union_args.take();
@@ -16720,24 +16799,28 @@ impl Checker {
                 let mut pinned: Vec<NodeId> = Vec::new();
                 let mut seen: rustc_hash::FxHashSet<NodeId> = Default::default();
                 let mut pass = 0usize;
-                let oracle = self.oracle_mark();
+                // (And where a pass given up goes back to: what the
+                // members' checks inferred, reported and recorded is
+                // undone, and the next pass starts as the first did.)
+                let start = self.trial_begin();
+                let ndiag = start.diags;
                 loop {
                     let mut ends: Option<Snapshot> = None;
                     let mut refused = false;
                     for (i, m) in members.iter().enumerate() {
                         if i > 0 || pass > 0 {
-                            self.restore_member(&member_state, i > 0);
+                            self.restore_member(start.flow(), i > 0);
                         }
                         if i == 0 && pass > 0 {
                             // (The pass before is given up.)
-                            self.restore_trial_leaves(&member_state);
-                            self.oracle_undone(&oracle, trial_oracle::Site::UnionPass);
+                            self.restore_trial_leaves(start.flow());
+                            self.oracle_undone(&start.oracle, trial_oracle::Site::UnionPass);
                         }
                         let warned = self.diagnostics.len();
                         if let (Some(k), Some(saved)) = (&bang, &bang_saved) {
                             self.narrow_subject(k, saved.clone());
                         }
-                        let start = self.self_uses.len();
+                        let used_from = self.self_uses.len();
                         let read_from = self.block_readings.len();
                         if on_union_self {
                             self.out.outer_self_calls.remove(&expr.id);
@@ -16760,7 +16843,7 @@ impl Checker {
                         if on_union_self {
                             falls.push(self.fell_through(expr));
                         }
-                        uses.push((start, self.self_uses.len()));
+                        uses.push((used_from, self.self_uses.len()));
                         readings.push((read_from, self.block_readings.len()));
                         targets.push(match self.out.calls.get(&expr.id) {
                             Some(CallTarget::Method { method }) => Some(*method),
@@ -16822,8 +16905,7 @@ impl Checker {
                     }
                     pass += 1;
                     debug_assert!(pass <= seen.len() + 1, "union call passes: {pass}");
-                    self.truncate_diagnostics(ndiag);
-                    self.discard_tables(ndiag_tables);
+                    self.trial_undo_union_pass(&start);
                     result = Type::Nothing;
                     targets.clear();
                     uses.clear();
@@ -20591,14 +20673,12 @@ impl Checker {
                 pre,
             );
         }
-        let (infer, diags, tables) = (self.infer.save(), self.diagnostics.len(), self.table_mark());
-        // (Each choice starts from the flow state the arguments run in.)
-        let env = self.trial_state();
         let refusals = self.world.undecided_refusals.get();
         let bound_refusals = self.world.undecided_bound_refusals.get();
         self.world.undecided_bound_seen.take();
         self.last_winner = None;
-        let oracle = self.oracle_mark();
+        // (Each choice starts from the flow state the arguments run in.)
+        let trial = self.trial_begin();
         let t = self.resolve_pretyped_once(
             expr,
             call,
@@ -20625,13 +20705,9 @@ impl Checker {
             .take()
             .filter(|_| by_bounds == self.world.undecided_refusals.get() - refusals);
         // As if known: what it chooses is all that is kept.
-        self.infer.restore(infer.clone());
-        self.truncate_diagnostics(diags);
-        self.discard_tables(tables);
-        self.restore_trial(&env);
         self.world.undecided_passes.set(true);
         self.last_winner = None;
-        self.oracle_undone(&oracle, trial_oracle::Site::FirstPass);
+        self.trial_undo(&trial, trial_oracle::Site::FirstPass);
         self.resolve_pretyped_once(
             expr,
             call,
@@ -20644,11 +20720,7 @@ impl Checker {
         );
         self.world.undecided_passes.set(false);
         let known = self.last_winner.filter(|w| w.0 == expr.id).map(|w| w.1);
-        self.infer.restore(infer);
-        self.truncate_diagnostics(diags);
-        self.discard_tables(tables);
-        self.restore_trial(&env);
-        self.oracle_undone(&oracle, trial_oracle::Site::SecondPass);
+        self.trial_undo(&trial, trial_oracle::Site::SecondPass);
         let t = self.resolve_pretyped_once(
             expr,
             call,
@@ -20809,8 +20881,7 @@ impl Checker {
         // (7): a candidate's assignment in an argument or its block is not
         // the next one's state). What the last one checked leaves stands,
         // if it is the winner; another winner is checked again from it.
-        let mut env_at_entry: Option<TrialState> = None;
-        let mut oracle = trial_oracle::OracleMark::none();
+        let mut entry: Option<Trial> = None;
         let order = if single
             || inferring
             || open_receiver
@@ -20850,7 +20921,7 @@ impl Checker {
                 continue;
             }
             if open_receiver {
-                self.undo_kept(kept.take());
+                self.undo_kept(kept.take(), entry.as_ref());
             }
             if !single
                 && !inferring
@@ -20873,34 +20944,34 @@ impl Checker {
                 continue;
             }
             // (Before the marks below: they are of the state without it.)
-            self.undo_kept(kept.take());
+            self.undo_kept(kept.take(), entry.as_ref());
             if last_checked < index
                 && fits.is_empty()
                 && env_of_first
                     .as_ref()
                     .is_none_or(|(i, ..)| last_checked < *i)
             {
-                if let Some(entry) = &env_at_entry {
-                    env_of_first = Some((last_checked, self.trial_end(entry)));
+                if let Some(entry) = &entry {
+                    env_of_first = Some((last_checked, self.trial_end(entry.flow())));
                 }
             }
             last_checked = index;
             if !single {
-                match env_at_entry.take() {
-                    None => {
-                        env_at_entry = Some(self.trial_state());
-                        oracle = self.oracle_mark();
-                    }
-                    Some(state) => {
-                        self.restore_trial(&state);
-                        env_at_entry = Some(state);
-                        self.oracle_undone(&oracle, trial_oracle::Site::Candidate);
-                    }
+                match &entry {
+                    None => entry = Some(self.trial_begin()),
+                    // (The records of the candidate before are undone
+                    // already, where it failed or as the kept fit.)
+                    Some(t) => self.trial_undo_flow(t, trial_oracle::Site::Candidate),
                 }
             }
-            let saved_infer = self.infer.save();
-            let saved_diags = self.diagnostics.len();
-            let saved_diags_tables = self.table_mark();
+            // (Every candidate starts from the one state: the marks are
+            // the first one's.)
+            let (saved_diags, saved_diags_tables) = match &entry {
+                Some(t) => (t.diags, t.tables),
+                None => (self.diagnostics.len(), self.table_mark()),
+            };
+            debug_assert_eq!(saved_diags, self.diagnostics.len());
+            debug_assert_eq!(saved_diags_tables.journal, self.table_journal.len());
             // Instantiate.
             let mut subst = class_subst.clone();
             // A call on `self` in a method body keeps `Self` opaque
@@ -20971,9 +21042,7 @@ impl Checker {
                             .find(|(i, (_, d))| d.is_error() && !self.init_block_errors.contains(i))
                             .map(|(_, (_, d))| d.message.clone());
                         if let Some(message) = block_error {
-                            self.infer.restore(saved_infer);
-                            self.truncate_diagnostics(saved_diags);
-                            self.discard_tables(saved_diags_tables);
+                            self.undo_candidate(entry.as_ref());
                             failures
                                 .push(format!("{}: {message}", self.world.method_signature(&m)));
                             block_failed.push((*mid, class_subst.clone()));
@@ -21160,9 +21229,7 @@ impl Checker {
                         }
                     }
                     if !ok && !single {
-                        self.infer.restore(saved_infer);
-                        self.truncate_diagnostics(saved_diags);
-                        self.discard_tables(saved_diags_tables);
+                        self.undo_candidate(entry.as_ref());
                         // (Its arguments fit: the bound is why, said in
                         // full and listed first, #960.)
                         let why = if bound_why.is_empty() {
@@ -21200,19 +21267,15 @@ impl Checker {
                     // what a check among several does not, #2003's
                     // review.)
                     if index == 0 || call.block.is_some() {
-                        kept = Some((*mid, ret, saved_infer, saved_diags, saved_diags_tables));
+                        kept = Some((*mid, ret));
                     } else {
-                        self.infer.restore(saved_infer);
-                        self.truncate_diagnostics(saved_diags);
-                        self.discard_tables(saved_diags_tables);
+                        self.undo_candidate(entry.as_ref());
                     }
                     continue;
                 }
                 Err(reason) => {
                     if !single {
-                        self.infer.restore(saved_infer);
-                        self.truncate_diagnostics(saved_diags);
-                        self.discard_tables(saved_diags_tables);
+                        self.undo_candidate(entry.as_ref());
                     }
                     failures.push(reason);
                 }
@@ -21228,9 +21291,9 @@ impl Checker {
             // comparisons are made that way too.)
             // (Only the bindings are set aside, and put back: the kept
             // fit stands if it is the one chosen.)
-            let with_kept = match &kept {
-                Some((_, _, before, ..)) if open_receiver && fits.len() > 1 => Some(
-                    std::mem::replace(&mut self.infer.bindings, before.0.clone()),
+            let with_kept = match (&kept, &entry) {
+                (Some(_), Some(before)) if open_receiver && fits.len() > 1 => Some(
+                    std::mem::replace(&mut self.infer.bindings, before.infer.0.clone()),
                 ),
                 _ => None,
             };
@@ -21254,12 +21317,10 @@ impl Checker {
                     let m = self.world.method(winner).clone();
                     self.finish_call(expr, call, &m, ret)
                 }
-                kept => {
+                _ => {
                     // Another candidate's checks, kept, give way.
-                    self.undo_kept(kept);
-                    if let Some(state) = env_at_entry.take() {
-                        self.restore_trial(&state);
-                        self.oracle_undone(&oracle, trial_oracle::Site::KeptFit);
+                    if let Some(t) = entry.take() {
+                        self.trial_undo(&t, trial_oracle::Site::KeptFit);
                     }
                     let cand = cands.iter().find(|(m, _)| *m == winner).cloned().unwrap();
                     self.resolve_pretyped_once(
@@ -21404,11 +21465,10 @@ impl Checker {
         if let Some(prev) = last_tried {
             failure_of.resize(failures.len(), prev);
         }
-        if let (Some((_, end)), Some(entry)) = (
-            env_of_first.filter(|(i, _)| *i < last_checked),
-            &env_at_entry,
-        ) {
-            self.restore_trial_end(entry, end);
+        if let (Some((_, end)), Some(entry)) =
+            (env_of_first.filter(|(i, _)| *i < last_checked), &entry)
+        {
+            self.restore_trial_end(entry.flow(), end);
         }
         // From the last candidate to the first, whatever order they were
         // tried in.
@@ -22497,13 +22557,20 @@ impl Checker {
         order
     }
 
-    /// Undo the checks of a fit kept so far (`KeptFit`), if any.
-    fn undo_kept(&mut self, kept: Option<KeptFit>) {
-        if let Some((_, _, infer, diags, tables)) = kept {
-            self.infer.restore(infer);
-            self.truncate_diagnostics(diags);
-            self.discard_tables(tables);
+    /// Undo the checks of a fit kept so far (`KeptFit`), if any: a
+    /// candidate's, back to the call's `Trial`.
+    fn undo_kept(&mut self, kept: Option<KeptFit>, entry: Option<&Trial>) {
+        if kept.is_some() {
+            self.undo_candidate(entry);
         }
+    }
+
+    /// A candidate of `resolve_pretyped_once` does not fit: what its check
+    /// inferred, reported and recorded goes (`trial_undo_records`); the
+    /// flow state where the next candidate starts.
+    fn undo_candidate(&mut self, entry: Option<&Trial>) {
+        let entry = entry.expect("a candidate among several is checked in a trial");
+        self.trial_undo_records(entry);
     }
 
     /// The classes whose chains dispatch walks for a call on `recv`, each
@@ -22687,11 +22754,13 @@ impl Checker {
         let mut next = 0;
         let mut result = lower.clone();
         // The literals are typed here in their order, each after the
-        // earlier ones' effects, and the candidate's check types them again
-        // from the state before them: theirs are undone once, after the
-        // last (#1490's case (7)).
-        let mut state: Option<TrialState> = None;
-        let mut oracle = trial_oracle::OracleMark::none();
+        // earlier ones' effects on the flow state (a later one may read a
+        // variable an earlier one declares), and the candidate's check
+        // types them again from the state before them: the flow state
+        // goes back once, after the last, to where the first began
+        // (#1490's case (7)); what each inferred, reported and recorded
+        // is undone at once.
+        let mut first: Option<Trial> = None;
         for a in &call.args {
             let (param_ty, e) = match a {
                 Arg::Positional(e) => {
@@ -22734,18 +22803,16 @@ impl Checker {
                 // A literal typed against its parameter: typed here on
                 // its own, as overloads try arguments.
                 _ => {
-                    let saved = self.infer.save();
-                    let saved_diags = self.diagnostics.len();
-                    let saved_diags_tables = self.table_mark();
-                    if state.is_none() {
-                        state = Some(self.trial_state());
-                        oracle = self.oracle_mark();
-                    }
+                    // (The flow state is saved by the first alone, which
+                    // is where it goes back to.)
+                    let trial = match first {
+                        None => self.trial_begin(),
+                        Some(_) => self.trial_begin_records(),
+                    };
                     let t = self.check_expr(e, None);
                     let t = self.infer.resolve(&t);
-                    self.infer.restore(saved);
-                    self.truncate_diagnostics(saved_diags);
-                    self.discard_tables(saved_diags_tables);
+                    self.trial_undo_records(&trial);
+                    first.get_or_insert(trial);
                     if t.has_vars() {
                         continue;
                     }
@@ -22761,9 +22828,8 @@ impl Checker {
                 }
             }
         }
-        if let Some(state) = state {
-            self.restore_trial(&state);
-            self.oracle_undone(&oracle, trial_oracle::Site::WidenFromArgs);
+        if let Some(first) = &first {
+            self.trial_undo_flow(first, trial_oracle::Site::WidenFromArgs);
         }
         result
     }
@@ -27630,11 +27696,8 @@ impl Checker {
                 .is_some_and(|x| cycle_exts.contains(&x))
         };
         let cands = if cands.iter().any(|(k, _)| in_cycle(self, *k)) {
-            let oracle = self.oracle_mark();
-            let infer = self.infer.save();
-            let env = self.env.clone();
-            let reported = self.diagnostics.len();
-            let tables = self.table_mark();
+            let trial = self.trial_begin();
+            let reported = trial.diags;
             let last = self.last_winner;
             let initish = m.name == "initialize" || (m.name == "deinitialize" && !m.singleton);
             self.resolve_overloads_as(expr, &call, &self_ty, cands.clone(), true, None, initish);
@@ -27652,12 +27715,8 @@ impl Checker {
                 .filter(|(id, _)| *id == expr.id)
                 .map(|(_, w)| w)
                 .or_else(|| (cands.len() == 1 && fits).then(|| cands[0].0));
-            self.truncate_diagnostics(reported);
-            self.discard_tables(tables);
-            self.infer.restore(infer);
-            self.env = env;
             self.last_winner = last;
-            self.oracle_undone(&oracle, trial_oracle::Site::CheckSuper);
+            self.trial_undo(&trial, trial_oracle::Site::CheckSuper);
             // (An ambiguity among them, a cycle's candidate in it: no
             // order, the cycle's error too.)
             let ambiguous = trial_errors.iter().any(|m| m.contains("is ambiguous"));
@@ -27756,20 +27815,17 @@ impl Checker {
         cands: Vec<(MethodId, HashMap<TypeParamId, Type>)>,
         initish: bool,
     ) -> bool {
-        let oracle = self.oracle_mark();
-        let infer = self.infer.save();
-        let env = self.env.clone();
-        let reported = self.diagnostics.len();
-        let tables = self.table_mark();
+        let trial = self.trial_begin();
+        let reported = trial.diags;
         let last = self.last_winner;
         let fits = match self.forwarding(expr.id, expr.span, call.block.is_none()) {
             Some((args, vars)) => {
-                let trial = Call {
+                let forwarded = Call {
                     args,
                     ..call.clone()
                 };
                 let saved = self.forward_vars.replace(vars);
-                self.resolve_overloads_as(expr, &trial, self_ty, cands, true, None, initish);
+                self.resolve_overloads_as(expr, &forwarded, self_ty, cands, true, None, initish);
                 self.forward_vars = saved;
                 !self.diagnostics[reported..]
                     .iter()
@@ -27778,12 +27834,8 @@ impl Checker {
             None => false,
         };
         self.out.forwards.remove(&expr.id);
-        self.truncate_diagnostics(reported);
-        self.discard_tables(tables);
-        self.infer.restore(infer);
-        self.env = env;
         self.last_winner = last;
-        self.oracle_undone(&oracle, trial_oracle::Site::ForwardingResolves);
+        self.trial_undo(&trial, trial_oracle::Site::ForwardingResolves);
         fits
     }
 
