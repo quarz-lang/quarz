@@ -1244,6 +1244,8 @@ enum TableUndo {
     /// One more `Checker::extension_ambiguities` (#577): a discarded
     /// trial's does not count.
     ExtensionAmbiguity,
+    /// One more `Checker::own_pair_refusals`: the same.
+    OwnPairRefusal,
     /// A call marked in `Output::lexical_class_calls` (#580).
     LexicalClassCall(NodeId),
     /// A node's type before a check in a block recorded another.
@@ -4568,6 +4570,9 @@ impl Checker {
                 }
                 TableUndo::ExtensionAmbiguity => {
                     self.extension_ambiguities -= 1;
+                }
+                TableUndo::OwnPairRefusal => {
+                    self.own_pair_refusals -= 1;
                 }
                 TableUndo::LexicalClassCall(id) => {
                     self.out.lexical_class_calls.remove(&id);
@@ -11876,6 +11881,45 @@ impl Checker {
                         return Type::Nothing;
                     }
                 }
+                // (Another active extension's own method, as specific as
+                // the one named each way: every call that passes what
+                // the named method takes would be ambiguous between the
+                // two, and so is the reference, #2091. Not for a name that needs
+                // a block, refused below. A rival that differs in its
+                // parameters is none: the reference names the first.)
+                if !needs_block {
+                    // (A rival the call's own ranking puts before or
+                    // after the one named is none (a subclass's
+                    // extension, the class's before `Object`'s:
+                    // `beats`), nor one the other overrides. Nor is one
+                    // whose extension does not apply to this receiver:
+                    // its requirement is the error, below.)
+                    let ext_src = self.extension_sources(&rt);
+                    let at = cands.iter().position(|(m, _)| *m == mid).unwrap_or(0);
+                    let rival = if self.requirement_holds_undone(mid, &subst) {
+                        (0..cands.len()).find_map(|i| {
+                            let (y, sy) = cands[i].clone();
+                            let (ea, eb) = self.own_extension_pair(mid, &subst, y, &sy)?;
+                            let ranked = self.beats((at, mid), (i, y), &cands, None, &ext_src, &rt)
+                                || self.beats((i, y), (at, mid), &cands, None, &ext_src, &rt)
+                                || self.overridden_for(mid, &rt).contains(&y)
+                                || self.overridden_for(y, &rt).contains(&mid);
+                            (!ranked && self.requirement_holds_undone(y, &sy))
+                                .then_some((ea, eb, y))
+                        })
+                    } else {
+                        None
+                    };
+                    if let Some((ea, eb, y)) = rival {
+                        let what = format!("`.:{name}`");
+                        // (Kept with the check, as a requirement's below:
+                        // reported inside an overload's search it would
+                        // make the method given the block around fail to
+                        // match, and be lost with that candidate.)
+                        let text = self.own_pair_ambiguity(&what, &rt, ea, eb, mid, y);
+                        self.refuse_table(expr.id, text, expr.span);
+                    }
+                }
                 self.refuse_std_private(mid, expr.span);
                 // (A conditional extension's method: its requirement, as
                 // a call's and `&:m`'s, #1535.)
@@ -16305,7 +16349,6 @@ impl Checker {
         let (mark, ndiag) = (trial.tables, trial.diags);
         let touched = self.touched.len();
         let last = (self.last_winner, self.last_tied.take());
-        let own_pairs = self.own_pair_refusals;
         self.check_call_on(&probe, &call, recv, on_self, None);
         let found = match self.out.calls.remove(&id) {
             Some(CallTarget::Method { method }) => Some(method),
@@ -16320,10 +16363,18 @@ impl Checker {
         // extension's bound met by binding `Array[?]`'s element: the
         // binding is undone with the trial, `Probe::decided`.)
         let decided = self.infer.decided_since(&trial.infer);
-        let ambiguities = self.table_journal[mark.journal..]
-            .iter()
-            .filter(|u| matches!(u, TableUndo::ExtensionAmbiguity))
-            .count();
+        // (Counted apart, as the call counts them: the first alone is
+        // replayed where the probe's errors are reported.)
+        let count = |c: &Checker, own: bool| {
+            (c.table_journal[mark.journal..].iter())
+                .filter(|u| match u {
+                    TableUndo::ExtensionAmbiguity => !own,
+                    TableUndo::OwnPairRefusal => own,
+                    _ => false,
+                })
+                .count()
+        };
+        let (ambiguities, own_pairs) = (count(self, false), count(self, true));
         self.trial_undo_records(&trial);
         self.touched.truncate(touched);
         self.op_values = saved;
@@ -16347,7 +16398,7 @@ impl Checker {
             found: if errors.is_empty() { found } else { None },
             errors,
             ambiguities,
-            extension_conflicts: ambiguities + (self.own_pair_refusals - own_pairs),
+            extension_conflicts: ambiguities + own_pairs,
             decided,
         }
     }
@@ -21414,15 +21465,7 @@ impl Checker {
             let tied: Vec<MethodId> = std::iter::once(winner)
                 .chain(rivals.iter().copied())
                 .collect();
-            let open: Vec<MethodId> = tied
-                .iter()
-                .copied()
-                .filter(|t| {
-                    !tied
-                        .iter()
-                        .any(|u| u != t && self.overridden_for(*u, recv_ty).contains(t))
-                })
-                .collect();
+            let open = self.tied_unoverridden(&tied, recv_ty);
             let ext_pair = open.iter().enumerate().find_map(|(i, x)| {
                 open[i + 1..]
                     .iter()
@@ -21438,83 +21481,17 @@ impl Checker {
                     .unwrap_or_default()
             };
             let own_pair = open.iter().enumerate().find_map(|(i, x)| {
-                let ex = self.world.method(*x).extension?;
                 open[i + 1..].iter().find_map(|y| {
-                    let ey = self.world.method(*y).extension?;
-                    let (a, b) = (self.world.method(*x), self.world.method(*y));
-                    let (sa, sb) = (subst_of(*x), subst_of(*y));
-                    (ex != ey
-                        && self.as_specific(a, &sa, b, &sb)
-                        && self.as_specific(b, &sb, a, &sa))
-                    .then_some((ex, ey, *x, *y))
+                    let (ex, ey) = self.own_extension_pair(*x, &subst_of(*x), *y, &subst_of(*y))?;
+                    Some((ex, ey, *x, *y))
                 })
             });
             if let Some((x, y, (ea, eb))) = ext_pair {
                 self.extension_ambiguity(recv_ty, &call.name, x, y, ea, eb, expr.span);
             } else if let Some((ea, eb, xa, xb)) = own_pair {
-                self.own_pair_refusals += 1;
-                let (na, nb) = (self.extension_name(ea), self.extension_name(eb));
-                // (A standard module's beside the program's, named, since
-                // the program wrote only one of them, #936.)
-                let std_of = |e: ExtensionId| self.world.std_module_of_extension(e);
-                // (Two in one place have the same name; the `using` hint
-                // only where both are scoped.)
-                let who = if let Some((m, other)) = std_of(ea)
-                    .map(|m| (m, eb))
-                    .or_else(|| std_of(eb).map(|m| (m, ea)))
-                    .filter(|_| std_of(ea).is_none() || std_of(eb).is_none())
-                {
-                    let target = self
-                        .world
-                        .class(self.world.extensions[other as usize].target)
-                        .name
-                        .clone();
-                    let theirs = self.extension_name(other).replacen(
-                        "the top-level extension",
-                        "this program's top-level extension",
-                        1,
-                    );
-                    format!("the standard module `{m}`'s `extension {target}` and {theirs}")
-                } else if na == nb {
-                    format!(
-                        "two {}",
-                        na.replacen("the extension", "extensions", 1).replacen(
-                            "the top-level extension",
-                            "top-level extensions",
-                            1
-                        )
-                    )
-                } else {
-                    format!("{na} and {nb}")
-                };
-                let scoped = |e: ExtensionId| self.world.extensions[e as usize].module.is_some();
-                let mut hint = if scoped(ea) && scoped(eb) {
-                    "; leave out one `using`".to_string()
-                } else {
-                    String::new()
-                };
-                // (On a type parameter, R1: the bounds that give the two,
-                // which order neither.)
-                if let Some(b) = self.param_tie_bounds(recv_ty, xa, xb) {
-                    hint.push_str(&b);
-                }
-                // (Equally specific is not equal: a generic `gen[T](x: T)`
-                // beside `gen(x: Object)`, #1876's review.)
-                let same = if self
-                    .world
-                    .same_signature(self.world.method(xa), self.world.method(xb))
-                {
-                    "each define it with the same parameters"
-                } else {
-                    "each define it, neither more specific than the other"
-                };
-                self.error(
-                    format!(
-                        "the call of `{}` is ambiguous: {who}, both active here, {same}{hint}",
-                        call.name
-                    ),
-                    expr.span,
-                );
+                let what = format!("the call of `{}`", call.name);
+                let text = self.own_pair_ambiguity(&what, recv_ty, ea, eb, xa, xb);
+                self.error(text, expr.span);
             } else if !rivals.is_empty() {
                 let tied: Vec<MethodId> = std::iter::once(winner).chain(rivals).collect();
                 let mut names: Vec<String> = tied
@@ -22319,6 +22296,133 @@ impl Checker {
         let (ea, eb) = (of(a)?, of(b)?);
         let target = |e: ExtensionId| self.world.extensions[e as usize].target;
         (ea != eb && target(ea) == target(eb)).then_some((ea, eb))
+    }
+
+    /// Whether the requirement of `m`'s extension (its bounds) holds with
+    /// the receiver's arguments `subst`, asked without a trace
+    /// (`coerces_undone`'s way: what the question binds or counts is
+    /// taken back), each question from the same state.
+    fn requirement_holds_undone(
+        &mut self,
+        m: MethodId,
+        subst: &HashMap<TypeParamId, Type>,
+    ) -> bool {
+        let saved = self.infer.save();
+        let refusals = self.world.undecided_refusals.get();
+        let bound_refusals = self.world.undecided_bound_refusals.get();
+        let seen = self.world.undecided_bound_seen.borrow().clone();
+        let info = self.world.method(m).clone();
+        let holds = self.extension_requirement_faults(&info, subst).is_empty();
+        self.infer.restore(saved);
+        self.infer.refused.take();
+        self.world.undecided_refusals.set(refusals);
+        self.world.undecided_bound_refusals.set(bound_refusals);
+        self.world.undecided_bound.take();
+        *self.world.undecided_bound_seen.borrow_mut() = seen;
+        holds
+    }
+
+    /// Among the methods that tie for a call (`pick_overload`'s winner
+    /// and its rivals), those no other of them overrides: the ones an
+    /// ambiguity names.
+    fn tied_unoverridden(&self, tied: &[MethodId], recv: &Type) -> Vec<MethodId> {
+        (tied.iter().copied())
+            .filter(|t| {
+                !tied
+                    .iter()
+                    .any(|u| u != t && self.overridden_for(*u, recv).contains(t))
+            })
+            .collect()
+    }
+
+    /// Whether `x` and `y` are two extensions' own methods that no call
+    /// can choose between (#585): each as specific as the other, in
+    /// their parameters as the receiver instantiates them (`sx`, `sy`).
+    /// The extensions, if so. The one test for a call's tied overloads
+    /// and for a reference's candidates (#2091).
+    fn own_extension_pair(
+        &self,
+        x: MethodId,
+        sx: &HashMap<TypeParamId, Type>,
+        y: MethodId,
+        sy: &HashMap<TypeParamId, Type>,
+    ) -> Option<(ExtensionId, ExtensionId)> {
+        let (a, b) = (self.world.method(x), self.world.method(y));
+        let (ex, ey) = (a.extension?, b.extension?);
+        (ex != ey && self.as_specific(a, sx, b, sy) && self.as_specific(b, sy, a, sx))
+            .then_some((ex, ey))
+    }
+
+    /// The error's text for `own_extension_pair`'s methods `xa` and `xb`, of the
+    /// extensions `ea` and `eb`: `what` is ambiguous ("the call of
+    /// `name`", "`.:name`").
+    fn own_pair_ambiguity(
+        &mut self,
+        what: &str,
+        recv_ty: &Type,
+        ea: ExtensionId,
+        eb: ExtensionId,
+        xa: MethodId,
+        xb: MethodId,
+    ) -> String {
+        self.own_pair_refusals += 1;
+        self.table_journal.push(TableUndo::OwnPairRefusal);
+        let (na, nb) = (self.extension_name(ea), self.extension_name(eb));
+        // (A standard module's beside the program's, named, since
+        // the program wrote only one of them, #936.)
+        let std_of = |e: ExtensionId| self.world.std_module_of_extension(e);
+        // (Two in one place have the same name; the `using` hint
+        // only where both are scoped.)
+        let who = if let Some((m, other)) = std_of(ea)
+            .map(|m| (m, eb))
+            .or_else(|| std_of(eb).map(|m| (m, ea)))
+            .filter(|_| std_of(ea).is_none() || std_of(eb).is_none())
+        {
+            let target = self
+                .world
+                .class(self.world.extensions[other as usize].target)
+                .name
+                .clone();
+            let theirs = self.extension_name(other).replacen(
+                "the top-level extension",
+                "this program's top-level extension",
+                1,
+            );
+            format!("the standard module `{m}`'s `extension {target}` and {theirs}")
+        } else if na == nb {
+            format!(
+                "two {}",
+                na.replacen("the extension", "extensions", 1).replacen(
+                    "the top-level extension",
+                    "top-level extensions",
+                    1
+                )
+            )
+        } else {
+            format!("{na} and {nb}")
+        };
+        let scoped = |e: ExtensionId| self.world.extensions[e as usize].module.is_some();
+        let mut hint = if scoped(ea) && scoped(eb) {
+            "; leave out one `using`".to_string()
+        } else {
+            String::new()
+        };
+        // (On a type parameter, R1: the bounds that give the two,
+        // which order neither.)
+        if let Some(b) = self.param_tie_bounds(recv_ty, xa, xb) {
+            hint.push_str(&b);
+        }
+        // (Equally specific is not equal: a generic `gen[T](x: T)`
+        // beside `gen(x: Object)`, #1876's review.)
+        let same = if self
+            .world
+            .same_signature(self.world.method(xa), self.world.method(xb))
+        {
+            "each define it with the same parameters"
+        } else {
+            "each define it, neither more specific than the other"
+        };
+        format!("{what} is ambiguous: {who}, both active here, {same}{hint}")
     }
 
     /// The error for a call that two active extensions' modules both answer
