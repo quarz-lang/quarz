@@ -9220,6 +9220,182 @@ fn a_reference_names_a_method_that_needs_no_block_2081() {
     );
 }
 
+/// #2091: a reference is refused when the method it names (the first of
+/// the name that requires no block) has a rival among the name's other
+/// block-less candidates that is another active extension's own method
+/// and equally specific each way: every call that passes what the named
+/// method takes would be ambiguous between the two (a pair that differs
+/// in a default value too: `3.m(1)` is). One test and one message for the
+/// call and the reference (`own_extension_pair`, `own_pair_ambiguity`).
+/// Rows: the pair (same parameters; equally specific and not the same;
+/// different parameters; one needing a block; one the class's own; three
+/// extensions), where the extensions are active (both `using`; one;
+/// top-level), the form (a call, the reference, the reference given
+/// with `&`).
+#[test]
+fn a_reference_two_active_extensions_tie_over_is_ambiguous_2091() {
+    let two = |a: &str, b: &str| {
+        format!("module X1\n  extension Int\n{a}\n  end\nend\nmodule X2\n  extension Int\n{b}\n  end\nend\n")
+    };
+    let same = two("    def tied -> Int = 1", "    def tied -> String = \"x2\"");
+    let who = "the extension of `Int` in `X1` and the extension of `Int` in `X2`, both active here, each define it with the same parameters; leave out one `using`";
+    // Both active: the call and the reference, the one message.
+    err(
+        &format!("{same}using X1\nusing X2\np 3.tied"),
+        &format!("the call of `tied` is ambiguous: {who}"),
+    );
+    err(
+        &format!("{same}using X1\nusing X2\np 3.:tied.call"),
+        &format!("`.:tied` is ambiguous: {who}"),
+    );
+    err(
+        &format!("{same}using X1\nusing X2\nf = 3.:tied\np f.call"),
+        &format!("`.:tied` is ambiguous: {who}"),
+    );
+    // In either order of the `using`s, one error.
+    let errors = diagnostics(&format!("{same}using X2\nusing X1\np 3.:tied.call"));
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(errors[0].contains("`.:tied` is ambiguous"), "{errors:?}");
+    // One active: no rival.
+    ok(&format!("{same}using X1\np 3.:tied.call\np 3.tied"));
+    ok(&format!("{same}using X2\np 3.:tied.call\np 3.tied"));
+    // With a parameter, given with `&`: refused as the call in the block
+    // would be.
+    let unary = two(
+        "    def twice(x: Int) -> Int = x * 2",
+        "    def twice(x: Int) -> Int = x * 3",
+    );
+    err(
+        &format!("{unary}using X1\nusing X2\np [1].map(&3.:twice)"),
+        "`.:twice` is ambiguous: the extension of `Int` in `X1` and the extension of `Int` in `X2`, both active here, each define it with the same parameters",
+    );
+    err(
+        &format!("{unary}using X1\nusing X2\np [1].map {{ |x| 3.twice(x) }}"),
+        "the call of `twice` is ambiguous",
+    );
+    // Equally specific each way and not the same signature (a generic
+    // beside `Object`): the call's other wording, the reference's too.
+    let generic = two(
+        "    def gen[T](x: T) -> Int = 1",
+        "    def gen(x: Object) -> Int = 2",
+    );
+    err(
+        &format!("{generic}using X1\nusing X2\np 3.gen(1)"),
+        "the call of `gen` is ambiguous: the extension of `Int` in `X1` and the extension of `Int` in `X2`, both active here, each define it, neither more specific than the other",
+    );
+    // (The reference names the first: with the generic one first, what
+    // refuses it is that one's own type parameter, as before.)
+    err(
+        &format!("{generic}using X1\nusing X2\nf = 3.:gen"),
+        "`gen` has a type parameter of its own (`T`), which a reference cannot decide (in `.:gen`)",
+    );
+    let generic_second = two(
+        "    def gen(x: Object) -> Int = 2",
+        "    def gen[T](x: T) -> Int = 1",
+    );
+    err(
+        &format!("{generic_second}using X1\nusing X2\nf = 3.:gen"),
+        "`.:gen` is ambiguous: the extension of `Int` in `X1` and the extension of `Int` in `X2`, both active here, each define it, neither more specific than the other",
+    );
+    // Inside the block of an overloaded call: the reference's error, not
+    // the call's around it.
+    let errors = diagnostics(&format!(
+        "{same}using X1\nusing X2\np [1].map {{ |x| x.:tied.call }}"
+    ));
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(errors[0].contains("`.:tied` is ambiguous"), "{errors:?}");
+    // A receiver whose argument is not decided: both bounded extensions
+    // may apply, as for the call.
+    let bounds = two("    def tied -> Int = 1", "    def tied -> Int = 2")
+        .replacen("extension Int", "extension Array[T <: Int]", 1)
+        .replacen("extension Int", "extension Array[T <: String]", 1);
+    err(
+        &format!("{bounds}using X1\nusing X2\np [].tied"),
+        "the call of `tied` is ambiguous",
+    );
+    err(
+        &format!("{bounds}using X1\nusing X2\nf = [].:tied"),
+        "`.:tied` is ambiguous",
+    );
+    // A third extension's more specific method does not hide the pair:
+    // the named `m(x: Object)` and the other `m(x: Object)`.
+    let masked = format!(
+        "{}module X3\n  extension Int\n    def m(x: Object) -> Int = 3\n  end\nend\nusing X1\nusing X2\nusing X3\n",
+        two("    def m(x: Object) -> Int = 1", "    def m(x: Int) -> Int = 2")
+    );
+    err(
+        &format!("{masked}p 3.m(\"s\")"),
+        "the call of `m` is ambiguous",
+    );
+    err(&format!("{masked}f = 3.:m"), "`.:m` is ambiguous");
+    // Different parameters: a call chooses by its argument, and the
+    // reference names the first, as before.
+    let apart = two(
+        "    def apart(x: Int) -> Int = 1",
+        "    def apart(x: String) -> String = \"s\"",
+    );
+    ok(&format!(
+        "{apart}using X1\nusing X2\np 3.:apart.call(1)\np 3.apart(1), 3.apart(\"s\")"
+    ));
+    // The rival needs a block: it is no candidate of the reference
+    // (#2081), which names the other.
+    let block = two(
+        "    def each_one(&b: (Int) -> Void)\n      b.call(1)\n    end",
+        "    def each_one -> Int = 2",
+    );
+    ok(&format!("{block}using X1\nusing X2\np 3.:each_one.call"));
+    // The class's own method beside one extension's: the extension's
+    // is chosen, by the call and the reference (no pair of extensions).
+    let own = "class C\n  def initialize; end\n  def m -> Int = 1\nend\nmodule X1\n  extension C\n    def m -> Int = 2\n  end\nend\nusing X1\n";
+    ok(&format!("{own}p C.new.:m.call\np C.new.m"));
+    // A rival the call ranks below the one named is none: a subclass's
+    // extension before its superclass's, the class's before `Object`'s.
+    // The call and the reference take the same one.
+    let sub = "class C\n  def initialize; end\nend\nclass D < C\n  def initialize; end\nend\nmodule X1\n  extension C\n    def m -> Int = 1\n  end\nend\nmodule X2\n  extension D\n    def m -> Int = 2\n  end\nend\nusing X1\nusing X2\n";
+    ok(&format!("{sub}p D.new.m\np D.new.:m.call\np C.new.:m.call"));
+    let object = "class C\n  def initialize; end\nend\nmodule X1\n  extension Object\n    def m -> Int = 1\n  end\nend\nmodule X2\n  extension C\n    def m -> Int = 2\n  end\nend\nusing X1\nusing X2\n";
+    ok(&format!("{object}p C.new.m\np C.new.:m.call"));
+    // The class side.
+    let class_side = "class C\n  def initialize; end\nend\nmodule X1\n  extension C\n    def self.m -> Int = 1\n  end\nend\nmodule X2\n  extension C\n    def self.m -> Int = 2\n  end\nend\nusing X1\nusing X2\n";
+    err(
+        &format!("{class_side}p C.m"),
+        "the call of `m` is ambiguous",
+    );
+    err(&format!("{class_side}f = C.:m"), "`.:m` is ambiguous");
+    // A bounded extension beside an unbounded one: a pair where the
+    // bound holds; where it does not, the bounded one's requirement is
+    // the reference's error as before (#2200), and no ambiguity.
+    let bounded = two("    def tied -> Int = 1", "    def tied -> Int = 2")
+        .replace("extension Int", "extension Array[T]")
+        .replacen("extension Array[T]", "extension Array[T <: Int]", 1);
+    err(
+        &format!("{bounded}using X1\nusing X2\nf = [1].:tied"),
+        "`.:tied` is ambiguous",
+    );
+    let errors = diagnostics(&format!("{bounded}using X1\nusing X2\nf = [\"a\"].:tied"));
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(
+        errors[0].contains("`tied` requires T to be Int"),
+        "{errors:?}"
+    );
+    // Three extensions: one error.
+    let three = format!(
+        "{same}module X3\n  extension Int\n    def tied -> Float = 1.0\n  end\nend\nusing X1\nusing X2\nusing X3\n"
+    );
+    let errors = diagnostics(&format!("{three}p 3.:tied.call"));
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(errors[0].contains("`.:tied` is ambiguous"), "{errors:?}");
+    // Two top-level extensions: no `using` to leave out.
+    let top = "extension Int\n  def tied -> Int = 1\nend\nextension Int\n  def tied -> String = \"s\"\nend\n";
+    let errors = diagnostics(&format!("{top}p 3.:tied.call"));
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(
+        errors[0].contains("`.:tied` is ambiguous: two top-level extensions of `Int`, both active here, each define it with the same parameters")
+            && !errors[0].contains("using"),
+        "{errors:?}"
+    );
+}
+
 /// #2088: a method with a type parameter of its own has no reference: a
 /// procedure value is not generic, and the parameter stayed in the
 /// reference's type, where no call could meet it. Rows: the receiver (an

@@ -748,16 +748,6 @@ const EXEMPT: &[(&str, Why, &str)] = &[
         "the same signal's text, which `resolve_pretyped` takes",
     ),
     (
-        "own_pair_refusals",
-        Why::Meant(&[
-            Site::FirstPass,
-            Site::SecondPass,
-            Site::ProbeCall,
-            Site::CheckSuper,
-        ]),
-        "counted for good: only its rise across one check is read",
-    ),
-    (
         "int_literals",
         Why::Meant(&[Site::UnionPass]),
         "the literals the next pass keeps `Int`: the passes' own state",
