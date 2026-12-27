@@ -658,11 +658,12 @@ struct LeaveFrame {
 /// path adds to (`loop_exits`, the states a `break` leaves with,
 /// `ensure_assigns`, `task_procs`): a losing check's would widen the state
 /// after a loop beyond any run, its types holding the undone check's
-/// inference variables (#1527). The rest of `Env` is the method's or the
-/// block's own (`self_type` to `file`, `scope`, `task_shareable_proc`), or
-/// kept balanced by the expression that changes it (`receivers`, `blocks`,
-/// the depths, `pattern_base`, `arm_local`, `decl_scope`, whose slots are
-/// cut with the variables, the frames pushed).
+/// inference variables (#1527), and what the leaves' rules and the
+/// enclosing blocks' `break`s keep (#2172). The rest of `Env` is the
+/// method's or the block's own, or kept balanced by the expression that
+/// changes it: `Checker::trial_state` names every field of `Env` with
+/// which of these it is, so that a new field does not compile until it
+/// is placed there.
 struct TrialState {
     snap: Snapshot,
     assigned_fields: HashSet<String>,
@@ -680,6 +681,21 @@ struct TrialState {
     /// The definite-assignment records (`Env::init`, #1560), as the
     /// leave log's: a trial given up leaves nothing in them.
     init: Option<InitMark>,
+    /// What the leaves' rules keep while an `initialize` is checked
+    /// (#2172): a check given up reported a use of the object by the
+    /// block given to `super` and took the record that reports it
+    /// (`super_block`), so that the kept check reported nothing.
+    late_uses: Vec<(Span, bool)>,
+    pending: Vec<Vec<(String, Span)>>,
+    super_call: Option<NodeId>,
+    super_block: Option<Span>,
+    init_next_left: LeftAt,
+    /// The types the `break`s of each enclosing block left with
+    /// (`BlockCtx::breaks`): a check given up leaves none of its own,
+    /// whose inference variables the undo cut. (A candidate's check
+    /// reaches only its own blocks; a union receiver's pass checks the
+    /// call's arguments again, a `break` among them.)
+    breaks: Vec<Vec<Type>>,
 }
 
 /// The state an overload's check left, to go back to after another's
@@ -8926,35 +8942,104 @@ impl Checker {
     /// What an overload's check may change of the flow state, to start
     /// the next candidate's from (#1490's case (7)), `TrialState`.
     fn trial_state(&mut self) -> TrialState {
-        let e = &self.env;
-        let flags = (
-            e.next_block_lifted,
-            e.next_block_init,
-            e.next_block_keywords,
-            e.next_block_foreign,
-            e.next_block_escapes,
-            e.next_block_within_call,
-            e.next_block_elsewhere.clone(),
-        );
-        let (assigned_fields, reassigned) = (e.assigned_fields.clone(), e.reassigned.clone());
-        let (late_assigned, never_narrow) = (e.late_assigned.clone(), e.never_narrow.clone());
-        let (loop_exits, ensure_assigns, task_procs) = (
-            e.loop_exits.clone(),
-            e.ensure_assigns.clone(),
-            e.task_procs.clone(),
-        );
-        TrialState {
-            snap: self.snapshot(),
+        // Every field of `Env`: a new one is placed here, as saved or as
+        // one of the two kinds that need no saving.
+        let snap = self.snapshot();
+        let Env {
+            // Saved: by `snapshot` (the variables' lengths and narrowings,
+            // `ivar_narrow`, `left`, `init_st`), by their lengths (`init`,
+            // `leave_log`), of `blocks` each one's `breaks` (nothing else
+            // of a block's is written after it is entered), the rest
+            // whole.
+            frames: _,
+            ivar_narrow: _,
+            left: _,
+            init_st: _,
+            init,
+            leave_log,
             assigned_fields,
             reassigned,
             late_assigned,
             never_narrow,
-            flags,
             loop_exits,
             ensure_assigns,
             task_procs,
-            leave_log: self.env.leave_log.len(),
-            init: self.env.init.as_ref().map(InitScope::mark),
+            late_uses,
+            pending,
+            super_call,
+            super_block,
+            init_next_left,
+            blocks,
+            next_block_lifted,
+            next_block_init,
+            next_block_keywords,
+            next_block_foreign,
+            next_block_escapes,
+            next_block_within_call,
+            next_block_elsewhere,
+            // The method's or the block's own: set where its check begins,
+            // which is outside any check given up inside it.
+            self_type: _,
+            self_opaque: _,
+            self_is_self: _,
+            class_id: _,
+            lexical_class: _,
+            method: _,
+            scope: _,
+            ret_expected: _,
+            block_type: _,
+            block_optional: _,
+            in_initialize: _,
+            is_static: _,
+            file: _,
+            task_frame: _,
+            task_shareable_proc: _,
+            leave_scope: _,
+            lifted_frame: _,
+            static_frame: _,
+            lifted_foreign: _,
+            in_param_default: _,
+            // Balanced: put back by the expression that changes it, on
+            // every path (`decl_scope`'s slots are cut with the variables).
+            receivers: _,
+            in_receiver_block: _,
+            union_args: _,
+            union_member_call: _,
+            loop_depth: _,
+            applying_facts: _,
+            in_rescue: _,
+            pattern_base: _,
+            arm_local: _,
+            in_alternative: _,
+            decl_scope: _,
+            implicit_call: _,
+        } = &self.env;
+        TrialState {
+            snap,
+            assigned_fields: assigned_fields.clone(),
+            reassigned: reassigned.clone(),
+            late_assigned: late_assigned.clone(),
+            never_narrow: never_narrow.clone(),
+            flags: (
+                *next_block_lifted,
+                *next_block_init,
+                *next_block_keywords,
+                *next_block_foreign,
+                *next_block_escapes,
+                *next_block_within_call,
+                next_block_elsewhere.clone(),
+            ),
+            loop_exits: loop_exits.clone(),
+            ensure_assigns: ensure_assigns.clone(),
+            task_procs: task_procs.clone(),
+            leave_log: leave_log.len(),
+            init: init.as_ref().map(InitScope::mark),
+            late_uses: late_uses.clone(),
+            pending: pending.clone(),
+            super_call: *super_call,
+            super_block: *super_block,
+            init_next_left: init_next_left.clone(),
+            breaks: blocks.iter().map(|b| b.breaks.clone()).collect(),
         }
     }
 
@@ -8981,7 +9066,7 @@ impl Checker {
         // trial's rewind would cut them to their lengths at its start.)
         let log = std::mem::take(&mut self.env.leave_log);
         let init = self.env.init.clone();
-        self.restore_trial(state);
+        self.restore_trial_flow(state);
         self.env.leave_log = log;
         self.env.init = init;
         let e = &mut self.env;
@@ -8994,6 +9079,27 @@ impl Checker {
     }
 
     fn restore_trial(&mut self, state: &TrialState) {
+        self.restore_trial_flow(state);
+        self.restore_trial_leaves(state);
+    }
+
+    /// What the leaves' rules and the enclosing blocks' `break`s keep, as
+    /// `state` had it (#2172): a check given up leaves nothing of its own
+    /// there. (Apart from the rest: a union receiver's member's check is
+    /// kept, and the next member's starts with what it left here.)
+    fn restore_trial_leaves(&mut self, state: &TrialState) {
+        let e = &mut self.env;
+        e.late_uses = state.late_uses.clone();
+        e.pending = state.pending.clone();
+        e.super_call = state.super_call;
+        e.super_block = state.super_block;
+        e.init_next_left = state.init_next_left.clone();
+        for (b, breaks) in e.blocks.iter_mut().zip(&state.breaks) {
+            b.breaks = breaks.clone();
+        }
+    }
+
+    fn restore_trial_flow(&mut self, state: &TrialState) {
         for (i, (f, saved)) in self
             .env
             .frames
@@ -16381,6 +16487,8 @@ impl Checker {
                             self.restore_member(&member_state);
                         }
                         if i == 0 && pass > 0 {
+                            // (The pass before is given up.)
+                            self.restore_trial_leaves(&member_state);
                             self.oracle_undone(&oracle, trial_oracle::Site::UnionPass);
                         }
                         let warned = self.diagnostics.len();
