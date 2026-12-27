@@ -397,6 +397,100 @@ fn a_union_call_gives_one_quoted_tree_2179() {
     assert!(err.contains("the `for` is a loop for FA"), "{err}");
 }
 
+/// A block given to a call inside a quoted block is a node of the
+/// tree, built once: where the members of a union receiver give the
+/// quoted block's parameter types whose methods take that inner block
+/// with a receiver for one and without for another, the `self`, the
+/// captures and the implicit calls in it would be one member's, and the
+/// call is refused (#2187). Alike for every member (a receiver for
+/// both, of whatever types, or for none), outside a quoted block, and
+/// narrowed with `case`: accepted.
+#[test]
+fn a_block_in_a_quoted_block_is_read_alike_2187() {
+    let d = dir();
+    let classes = "class R\n  def initialize; end\n  def mine -> Int = 1\nend\nclass Inner\n  def initialize; end\nend\nclass Inner2\n  def initialize; end\nend\nclass Tk\n  def initialize; end\n  def with(&b: Inner.() -> Int) -> Int = Inner.new.instance_exec(&b)\nend\nclass Tg\n  def initialize; end\n  def with(&b: Inner2.() -> Int) -> Int = Inner2.new.instance_exec(&b)\nend\nclass Tf\n  def initialize; end\n  def with(&b: () -> Int) -> Int = b.call\nend\nclass Tf2\n  def initialize; end\n  def with(&b: () -> Int) -> Int = b.call + 1\nend\n";
+    let quoting = |name: &str, t: &str| {
+        format!("class {name}\n  def initialize; end\n  def w(&c: Quoted[R.({t}) -> Int]) -> Int = R.new.instance_exec({t}.new, &c.proc)\nend\n")
+    };
+    let plain = |name: &str, t: &str| {
+        format!("class {name}\n  def initialize; end\n  def w(&c: R.({t}) -> Int) -> Int = R.new.instance_exec({t}.new, &c)\nend\n")
+    };
+    let pre = format!(
+        "{classes}{}{}{}{}{}{}",
+        quoting("QK", "Tk"),
+        quoting("QG", "Tg"),
+        quoting("QF", "Tf"),
+        quoting("QF2", "Tf2"),
+        plain("PK", "Tk"),
+        plain("PF", "Tf")
+    );
+    let call = |u: &str, body: &str| format!("{pre}def go(u: {u}) -> Int = u.w {{ |x| {body} }}\n");
+    let message = |w: &str, n: &str| {
+        format!(": error: the block inside the `Quoted` block has a receiver for {w} and none for {n}: one tree is built for the quoted block, so the members must read the blocks in it alike; quote a block for each member apart")
+    };
+    for body in [
+        "x.with { mine }",
+        "x.with { self.hash }",
+        "x.with { 1 }",
+        "[1].map { |i| x.with { i } }.sum",
+    ] {
+        for (u, w, n) in [
+            ("QK | QF", "QK", "QF"),
+            ("QF | QK", "QK", "QF"),
+            ("QF | QF2 | QG", "QG", "QF"),
+        ] {
+            write(&d.0, "u.qz", &call(u, body));
+            let (ok, _, err) = quarz(&d.0, &["check", "u.qz"], &[]);
+            assert!(!ok, "{u} {body}");
+            assert!(err.contains(&message(w, n)), "{u} {body}\n{err}");
+            assert_eq!(err.matches(": error: ").count(), 1, "{u} {body}\n{err}");
+        }
+    }
+    // One inside another: the outer one is reported.
+    write(&d.0, "u.qz", &call("QK | QF", "x.with { x.with { 1 } }"));
+    let (_, _, err) = quarz(&d.0, &["check", "u.qz"], &[]);
+    assert_eq!(err.matches(": error: ").count(), 1, "{err}");
+    assert!(err.contains("^^^^^^^^^^^^^^^^^^^^^^^\n"), "{err}");
+    // The quoted block's parameter a union, on a receiver that is none:
+    // the call inside is the union receiver's.
+    let inner = format!(
+        "{pre}class QU\n  def initialize; end\n  def w(&c: Quoted[R.(Tk | Tf) -> Int]) -> Int = 0\nend\ndef go(u: QU) -> Int = u.w {{ |x| x.with {{ mine }} }}\n"
+    );
+    write(&d.0, "u.qz", &inner);
+    let (ok, _, err) = quarz(&d.0, &["check", "u.qz"], &[]);
+    assert!(!ok);
+    // (Nothing inside the quoted block narrows `x`: the advice is the
+    // receiver's type.)
+    assert!(
+        err.contains("has a receiver for Tk and none for Tf: one tree is built for the quoted block, so the members must read the blocks in it alike; give the call on the union a receiver of one type\n"),
+        "{err}"
+    );
+    // Alike: a receiver for both (of two types), or for none.
+    for u in ["QK | QG", "QG | QK", "QF | QF2"] {
+        write(&d.0, "u.qz", &call(u, "x.with { 1 }"));
+        let (ok, _, err) = quarz(&d.0, &["check", "u.qz"], &[]);
+        assert!(ok, "{u}\n{err}");
+    }
+    // Not quoted: the block is a procedure, run with each member's own
+    // receiver.
+    let run = format!(
+        "{}p go(PK.new), go(PF.new)\n",
+        call("PK | PF", "x.with { 5 }")
+    );
+    write(&d.0, "p.qz", &run);
+    let (ok, out, err) = quarz(&d.0, &["run", "p.qz"], &[]);
+    assert!(ok, "{err}");
+    assert_eq!(out, "5\n5\n");
+    // Narrowed.
+    let narrowed = format!(
+        "{pre}def go(u: QK | QF) -> Int\n  case u\n  in QK then u.w {{ |x| x.with {{ mine }} }}\n  in QF then u.w {{ |x| x.with {{ mine }} }}\n  end\nend\np go(QK.new), go(QF.new)\n"
+    );
+    write(&d.0, "n.qz", &narrowed);
+    let (ok, out, err) = quarz(&d.0, &["run", "n.qz"], &[]);
+    assert!(ok, "{err}");
+    assert_eq!(out, "1\n1\n");
+}
+
 #[test]
 fn overloads_by_block_kind() {
     // The overload chosen decides whether the block is quoted, whatever

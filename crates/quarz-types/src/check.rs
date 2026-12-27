@@ -934,6 +934,9 @@ struct Env {
     /// checked once per type does (#1333). Not a call nested in its
     /// arguments, nor one in a block or a default value: their own id.
     union_member_call: Option<NodeId>,
+    /// How many blocks taken as a `Quoted` the check is inside: a block
+    /// given there is a node of a tree built once (#2187).
+    in_quoted: usize,
     loop_depth: u32,
     /// Whether a `break`, and a `next`, of the innermost loop has been
     /// checked.
@@ -1104,6 +1107,15 @@ enum Reading {
     /// A `for`: whether as nested `each` calls (`Output::for_loops`),
     /// or else as the comprehension.
     For { each: bool },
+    /// A block given to a call inside a quoted block: whether its
+    /// procedure type has a receiver (`Output::receiver_blocks`, which
+    /// the tree's nodes in the block are built from, #2187).
+    /// An approximation that refuses more than the exact rule, never
+    /// less: the tree differs only where that block holds a `self`, an
+    /// implicit call or a block that does, and a disagreement is refused
+    /// whatever the block holds (decided on #2187; the exact rule is
+    /// #2194).
+    Receiver { has: bool },
 }
 
 /// What an error reported when checking is done (`Checker::ambiguous`) is
@@ -2237,6 +2249,7 @@ impl Checker {
             loop_exits: LoopExits::default(),
             union_args: None,
             union_member_call: None,
+            in_quoted: 0,
             ensure_assigns: None,
             applying_facts: false,
             blocks: Vec::new(),
@@ -5431,6 +5444,7 @@ impl Checker {
             loop_exits: LoopExits::default(),
             union_args: None,
             union_member_call: None,
+            in_quoted: 0,
             ensure_assigns: None,
             applying_facts: false,
             blocks: Vec::new(),
@@ -9162,6 +9176,7 @@ impl Checker {
             in_receiver_block: _,
             union_args: _,
             union_member_call: _,
+            in_quoted: _,
             loop_depth: _,
             applying_facts: _,
             in_rescue: _,
@@ -10847,14 +10862,20 @@ impl Checker {
         let parts: Vec<&[(NodeId, Span, Reading)]> = (readings.iter())
             .map(|&(from, to)| self.block_readings.get(from..to).unwrap_or(&[]))
             .collect();
-        let last = |i: usize, id: NodeId| parts[i].iter().rev().find(|r| r.0 == id);
+        // (A node has a reading of each kind it can have: a call with a
+        // block inside a quoted block has its block's and its
+        // receiver's.)
+        let kind = |r: &Reading| std::mem::discriminant(r);
+        let last = |i: usize, id: NodeId, of: &Reading| {
+            (parts[i].iter().rev()).find(|r| r.0 == id && kind(&r.2) == kind(of))
+        };
         let name = |i: usize| self.world.type_name(&members[i]);
         let mut seen = HashSet::default();
         for (a, part) in parts.iter().enumerate() {
             // (A block's reading is noted after those of the blocks inside
             // it: the outermost first.)
-            for &(id, span, ..) in part.iter().rev() {
-                if !seen.insert(id) {
+            for &(id, span, noted) in part.iter().rev() {
+                if !seen.insert((id, kind(&noted))) {
                     continue;
                 }
                 // (A call refused for itself keeps its own error alone.)
@@ -10863,11 +10884,12 @@ impl Checker {
                 {
                     continue;
                 }
-                let Some(&(_, _, reading)) = last(a, id) else {
+                let Some(&(_, _, reading)) = last(a, id, &noted) else {
                     continue;
                 };
                 let alike = " a call on a union gives one block to every member, so the members must read it alike; narrow the receiver with `case` and";
-                let others = || (a + 1..parts.len()).filter_map(|b| Some((b, last(b, id)?.2)));
+                let others =
+                    || (a + 1..parts.len()).filter_map(|b| Some((b, last(b, id, &noted)?.2)));
                 let other = |differs: &dyn Fn(Reading) -> bool| {
                     others().find(|&(_, r)| differs(r)).map(|(b, _)| b)
                 };
@@ -10908,6 +10930,29 @@ impl Checker {
                                     "the `for` is a loop for {} (`each` calls, its value unused) and a comprehension for {} (`map` calls):{alike} write the `for` for each member apart",
                                     name(l),
                                     name(c)
+                                ),
+                                span,
+                            ));
+                        }
+                    }
+                    Reading::Receiver { has } => {
+                        let differs = |r| matches!(r, Reading::Receiver { has: h } if h != has);
+                        if let Some(b) = other(&differs) {
+                            let (w, n) = if has { (a, b) } else { (b, a) };
+                            return Some((
+                                // (A call that is itself inside the quoted
+                                // block, its receiver the quoted block's
+                                // parameter or a variable: nothing there
+                                // narrows it, `case` is not quoted.)
+                                format!(
+                                    "the block inside the `Quoted` block has a receiver for {} and none for {}: one tree is built for the quoted block, so the members must read the blocks in it alike; {}",
+                                    name(w),
+                                    name(n),
+                                    if self.env.in_quoted > 0 {
+                                        "give the call on the union a receiver of one type"
+                                    } else {
+                                        "quote a block for each member apart"
+                                    }
                                 ),
                                 span,
                             ));
@@ -16800,8 +16845,11 @@ impl Checker {
                 let mut seen: rustc_hash::FxHashSet<NodeId> = Default::default();
                 let mut pass = 0usize;
                 // (And where a pass given up goes back to: what the
-                // members' checks inferred, reported and recorded is
-                // undone, and the next pass starts as the first did.)
+                // members' checks reported and recorded is undone
+                // (`trial_undo_union_pass`), and the next pass's first
+                // member starts from this flow state but for the records
+                // every member's path adds to (`restore_member`); what
+                // the pass inferred stays (#2166).)
                 let start = self.trial_begin();
                 let ndiag = start.diags;
                 loop {
@@ -23940,11 +23988,13 @@ impl Checker {
                 let was = self.out.receiver_blocks.contains(&expr.id);
                 self.table_journal
                     .push(TableUndo::ReceiverBlock(expr.id, was));
-                if matches!(self.infer.resolve(&resolved), Type::Proc(Some(_), ..)) {
+                let receiver = matches!(self.infer.resolve(&resolved), Type::Proc(Some(_), ..));
+                if receiver {
                     self.out.receiver_blocks.insert(expr.id);
                 } else {
                     self.out.receiver_blocks.remove(&expr.id);
                 }
+
                 self.block_callee = Some(call.name.clone());
                 // (An implicit call of a method that uses `self` uses the
                 // object before its block runs, #1560.)
@@ -23956,7 +24006,18 @@ impl Checker {
                         self.init_self_use(span);
                     }
                 }
+                self.env.in_quoted += quoted as usize;
                 self.check_block_as(expr.id, b, &resolved, is_task);
+                self.env.in_quoted -= quoted as usize;
+                // (Inside a quoted block the tree's nodes in this block
+                // follow from its having a receiver, and the tree is
+                // built once: the members of a union receiver's call
+                // around it must agree, #2187. Noted after the blocks
+                // inside it, as a block's reading is: the outermost is
+                // reported.)
+                if self.env.in_quoted > 0 {
+                    self.note_reading(expr.id, expr.span, Reading::Receiver { has: receiver });
+                }
                 if quoted {
                     self.check_quotable_block(b);
                 }
