@@ -12968,6 +12968,104 @@ fn an_overload_is_not_dropped_for_a_type_not_yet_known() {
     ok("def g(x: Int) -> Int\n  1\nend\ndef g(x: Object) -> Int\n  2\nend\na = []\np g(a)");
 }
 
+/// Chosen again as if the type were known, two overloads may tie, and
+/// which of a tie is "chosen" is the first declared: compared with the
+/// first choice's winner, the verdict followed the order of the
+/// declarations (#2063). A tie that holds another method than the first
+/// choice's is the annotation error, in every order (decided there).
+#[test]
+fn a_tie_as_if_known_is_the_annotation_error_in_every_order_2063() {
+    let class = |defs: &[&str], new: &str, call: &str| {
+        format!(
+            "class G[T]\n  var @v: T? = nil\n  def initialize; end\n  def set(x: T) -> Void\n    @v = x\n  end\n{}\nend\ng = {new}\n{call}\ng.set(3)\n",
+            defs.join("\n")
+        )
+    };
+    let blocks = [
+        "  def go(a: Array[T] | Shareable, &b: (Int) -> T) -> String = \"K\"",
+        "  def go(a: Shareable, &b: (Int) -> Object) -> String = \"C\"",
+    ];
+    let plain = [
+        "  def go(a: Array[T] | Shareable) -> String = \"K\"",
+        "  def go(a: Shareable) -> String = \"C\"",
+    ];
+    let annotate = "which overload this call takes depends on a type not yet known here, which must be Shareable for go(a: Array[T] | Shareable";
+    for (defs, call) in [(blocks, "p(g.go([1]) { |x| 2 })"), (plain, "p(g.go([1]))")] {
+        for order in [[0, 1], [1, 0]] {
+            let defs = [defs[order[0]], defs[order[1]]];
+            // The receiver's argument not known: the first choice
+            // refuses `K` for it, and as if known the two tie.
+            err(&class(&defs, "G.new", call), annotate);
+            // Known: the tie itself, as before.
+            err(
+                &class(&defs, "G[Int].new", call),
+                "the call of `go` is ambiguous",
+            );
+        }
+    }
+    // A third overload, in its six places: one that fits less well
+    // (`Object`) and one that does not fit (`Int`).
+    for third in [
+        "  def go(a: Object) -> String = \"O\"",
+        "  def go(a: Int) -> String = \"I\"",
+    ] {
+        let defs = [plain[0], plain[1], third];
+        for order in [
+            [0, 1, 2],
+            [0, 2, 1],
+            [1, 0, 2],
+            [1, 2, 0],
+            [2, 0, 1],
+            [2, 1, 0],
+        ] {
+            let defs = [defs[order[0]], defs[order[1]], defs[order[2]]];
+            err(&class(&defs, "G.new", "p(g.go([1]))"), annotate);
+            err(
+                &class(&defs, "G[Int].new", "p(g.go([1]))"),
+                "the call of `go` is ambiguous",
+            );
+        }
+    }
+    // The choice is made again and gives the same winner alone: accepted
+    // as before, in both orders (`K` is refused for the undecided `T`
+    // first; as if known an `Int` still takes `at(a: Int)`).
+    let apart = [
+        "  def at(a: Int) -> String = \"S\"",
+        "  def at(a: Array[T] | Shareable) -> String = \"K\"",
+    ];
+    for order in [[0, 1], [1, 0]] {
+        let defs = [apart[order[0]], apart[order[1]]];
+        ok(&class(&defs, "G.new", "p(g.at(1))"));
+    }
+    // A call whose first choice ties already is ambiguous as it is: no
+    // annotation error beside it for the methods of that tie (with
+    // `G[Int].new` it is ambiguous still).
+    let tie = [
+        "  def go(a: Array[Int] | String) -> String = \"S\"",
+        "  def go(a: Array[Int] | Symbol) -> String = \"Y\"",
+        "  def go(a: Array[T] | Shareable) -> String = \"K\"",
+    ];
+    for order in [
+        [0, 1, 2],
+        [0, 2, 1],
+        [1, 0, 2],
+        [1, 2, 0],
+        [2, 0, 1],
+        [2, 1, 0],
+    ] {
+        let defs = [tie[order[0]], tie[order[1]], tie[order[2]]];
+        let errors = diagnostics(&class(&defs, "G.new", "p(g.go([1]))"));
+        assert_eq!(errors.len(), 1, "{order:?}: {errors:?}");
+        assert!(
+            errors[0].contains("the call of `go` is ambiguous"),
+            "{errors:?}"
+        );
+    }
+    // (Not covered by the decision, and order-dependent still: an
+    // argument still being inferred takes the first declared that fits,
+    // docs/01 §9 rule 4, #2198; a tie in the first choice, #2199.)
+}
+
 #[test]
 fn clamp_gives_the_receiver_or_a_bound() {
     // `clamp` returns `min` or `max`, a `T`, which need not be `Self`.

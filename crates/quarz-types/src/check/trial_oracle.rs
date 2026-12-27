@@ -121,6 +121,7 @@ impl Checker {
             checking_bound,
             bare_refused_call,
             last_winner,
+            last_tied,
             extension_ambiguities,
             own_pair_refusals,
             self_news,
@@ -264,6 +265,7 @@ impl Checker {
         d.push(("checking_bound".into(), ordered(checking_bound)));
         d.push(("bare_refused_call".into(), ordered(bare_refused_call)));
         d.push(("last_winner".into(), ordered(last_winner)));
+        d.push(("last_tied".into(), ordered(last_tied)));
         d.push((
             "extension_ambiguities".into(),
             ordered(extension_ambiguities),
@@ -706,6 +708,17 @@ const EXEMPT: &[(&str, Why, &str)] = &[
             Site::SecondPass,
         ]),
         "`resolve_pretyped_once`'s result, read by the expression's id and reset by each pass",
+    ),
+    (
+        "last_tied",
+        Why::Meant(&[
+            Site::Candidate,
+            Site::KeptFit,
+            Site::CheckFor,
+            Site::UnionPass,
+            Site::SecondPass,
+        ]),
+        "set with `last_winner`, read by the expression's id",
     ),
     // What an enclosing check reads.
     (
