@@ -1,0 +1,135 @@
+#
+# A call on a union receiver whose members convert an integer literal
+# differently, where the second pass is accepted (Ca has an overload
+# that takes the literal kept an Int): the pass given up is undone as
+# every trial is (#2166), the records every member's path adds to
+# included, which only the members of the pass that is kept accumulate.
+#
+# sites: check_call_on, a union receiver's pass
+#
+# What the pass given up writes, beside the inference variables of its
+# empty literals: in `exits`, `empties` and `shared`, a loop's exits (a
+# `break []` in an argument, whose element type the kept pass alone
+# decides: #2166's third reproducer, where cutting the table under the
+# exits the given-up pass left was a panic); in `ensured`, an assignment
+# an `ensure` sees and a `return` in an argument; in `closed`, an
+# assignment in a lambda given as an argument (the closure fact: `w` is
+# not narrowed after it, in either pass).
+#
+# A fact only the pass given up recorded does not count: in `yielded`,
+# Da's Float overload keeps its block and the one the kept pass chooses
+# only yields, so `w`, assigned in the block, is narrowed after the
+# call; in `element`, Ea's Float overload gives its block a String and
+# the kept one an Int, so `seen` is an Array[Int]. (Both were refused
+# while the pass given up left its records and its inference, #2166.)
+#
+# Skipped: a task's block (a union of classes is not Shareable).
+
+class Ca
+  def initialize; end
+  def m[B](x: Float, y: Integer, z: B) -> Int = 1
+  def m(x: Object, y: Integer, z: Object) -> Int = 2
+end
+
+class Cb
+  def initialize; end
+  def m(x: Int, y: Integer, z: Object) -> Int = 3
+end
+
+class Da
+  def initialize; end
+  def m(x: Float, y: Integer, &blk: () -> Int) -> Int = blk.()
+  def m(x: Object, y: Integer, &: () -> Int) -> Int = yield
+end
+
+class Db
+  def initialize; end
+  def m(x: Int, y: Integer, &: () -> Int) -> Int = yield
+end
+
+class Ea
+  def initialize; end
+  def m(x: Float, y: Integer, &blk: (String) -> Int) -> Int = blk.("a")
+  def m(x: Object, y: Integer, &blk: (Int) -> Int) -> Int = blk.(5)
+end
+
+class Eb
+  def initialize; end
+  def m(x: Int, y: Integer, &blk: (Int) -> Int) -> Int = blk.(x)
+end
+
+def exits(u: Ca | Cb, stop: Bool) -> Int
+  n = 0
+  r = while true
+    n += u.m(1, 2, stop ? (break []) : 4)
+    break [n] if n > 0
+  end
+  r.sum
+end
+
+def empties(u: Ca | Cb, stop: Bool) -> Array[String]
+  r = while true
+    n = u.m(1, 2, stop ? (break []) : 4)
+    break ["a"] if n > 5
+    break [] if n > 0
+  end
+  r.push("x")
+end
+
+def shared(u: Ca | Cb, stop: Bool) -> Int
+  seen = []
+  r = while true
+    n = u.m(1, 2, stop ? (break seen) : 4)
+    break seen if n > 0
+  end
+  seen.push!("s")
+  r.size + seen.size
+end
+
+def ensured(u: Ca | Cb, stop: Bool) -> Int
+  n = 0
+  begin
+    n = u.m(1, 2, stop ? (return 7) : 4)
+  ensure
+    n += 1
+  end
+  n
+end
+
+def closed(u: Ca | Cb) -> String
+  w: Int | String = "s"
+  n = u.m(1, 2, -> { w = 5; 1 })
+  "#{n} #{w}"
+end
+
+def yielded(u: Da | Db) -> Int
+  w: Int | String = "s"
+  n = u.m(1, 2) { w = 2; 1 }
+  if w.is_a?(String)
+    n += w.size
+  else
+    n += w
+  end
+  n
+end
+
+def element(u: Ea | Eb) -> Int
+  seen = []
+  n = u.m(1, 2) { |v| seen.push!(v); 1 }
+  n + seen.sum
+end
+
+p exits(Ca.new, false)
+p exits(Cb.new, true)
+p empties(Ca.new, false)
+p empties(Cb.new, true)
+p shared(Ca.new, false)
+p shared(Cb.new, true)
+p ensured(Ca.new, false)
+p ensured(Cb.new, true)
+p closed(Ca.new)
+p closed(Cb.new)
+p yielded(Da.new)
+p yielded(Db.new)
+p element(Ea.new)
+p element(Eb.new)

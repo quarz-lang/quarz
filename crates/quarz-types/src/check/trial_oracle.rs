@@ -123,7 +123,6 @@ impl Checker {
             last_winner,
             last_tied,
             extension_ambiguities,
-            own_pair_refusals,
             self_news,
             generated_news,
             repl_ctor_marks,
@@ -270,7 +269,6 @@ impl Checker {
             "extension_ambiguities".into(),
             ordered(extension_ambiguities),
         ));
-        d.push(("own_pair_refusals".into(), ordered(own_pair_refusals)));
         d.push(("self_news".into(), ordered(self_news)));
         d.push(("generated_news".into(), ordered(generated_news)));
         d.push(("repl_ctor_marks".into(), ordered(repl_ctor_marks)));
@@ -306,9 +304,9 @@ impl Checker {
 }
 
 /// Where a trial started (`Checker::oracle_mark`): nothing when the oracle
-/// is off. With the digest, the inference table's length and how many
-/// lazily checked bodies had been kept.
-pub(super) struct OracleMark(Option<Digest>, usize, u64);
+/// is off. With the digest, how many lazily checked bodies had been
+/// kept.
+pub(super) struct OracleMark(Option<Digest>, u64);
 
 thread_local! {
     /// How many lazily checked bodies were kept (`Checker::keep_lazy_body`).
@@ -338,7 +336,6 @@ impl Checker {
     pub(super) fn oracle_mark(&self) -> OracleMark {
         OracleMark(
             (mode() != 0).then(|| self.oracle_digest()),
-            self.infer.bindings.len(),
             LAZY_KEPT.with(|n| n.get()),
         )
     }
@@ -382,7 +379,7 @@ impl Checker {
     /// is as it was, but for those `EXEMPT` lists for the site.
     pub(super) fn oracle_undone(&self, mark: &OracleMark, site: Site) {
         let Some(before) = &mark.0 else { return };
-        if LAZY_KEPT.with(|n| n.get()) != mark.2 {
+        if LAZY_KEPT.with(|n| n.get()) != mark.1 {
             // (A lazily checked body, a constant's initializer or a
             // method's, was checked for the first time inside the trial:
             // what it recorded is kept on purpose whatever asked for it
@@ -396,29 +393,7 @@ impl Checker {
             }
             return;
         }
-        let mut after = self.oracle_digest();
-        if site == Site::UnionPass {
-            // (The pass given up made inference variables of its own, which
-            // stay in the table and which nothing names any more: the table
-            // is compared up to its length where the passes began. Their
-            // literal marks stay counted, which `no_literals` reads: the
-            // count is compared as it is.)
-            let mut t = self.infer.clone();
-            t.bindings.truncate(mark.1);
-            t.class_only.truncate(mark.1);
-            t.origin.truncate(mark.1);
-            t.valued_by.truncate(mark.1);
-            t.literal.truncate(mark.1);
-            let marked = t.literal.iter().rposition(|l| *l).map_or(0, |i| i + 1);
-            t.literal.truncate(marked);
-            let mut cut = Digest::new();
-            ser::fields("infer", &t, &mut cut);
-            for (name, n) in cut {
-                if let Some(e) = after.iter_mut().find(|e| e.0 == name) {
-                    e.1 = n;
-                }
-            }
-        }
+        let after = self.oracle_digest();
         let mut diff = differing(before, &after);
         let mut leaks = false;
         if mode() == 2 {
@@ -769,21 +744,6 @@ const EXEMPT: &[(&str, Why, &str)] = &[
         "the same",
     ),
     (
-        "infer.bindings",
-        Why::Leak(2166, &[Site::UnionPass]),
-        "a union receiver's pass given up does not restore the table",
-    ),
-    (
-        "infer.literal",
-        Why::Leak(2166, &[Site::UnionPass]),
-        "the same: the literal marks the pass cleared stay cleared",
-    ),
-    (
-        "infer.literals",
-        Why::Leak(2166, &[Site::UnionPass]),
-        "the count of those marks",
-    ),
-    (
         "world.undecided_bound_seen",
         Why::Leak(2165, TEXT_LEFT),
         "`resolve_pretyped` may end with the text set (`probe_call` and `check_for` leave it too, #2146)",
@@ -803,40 +763,6 @@ const EXEMPT: &[(&str, Why, &str)] = &[
         "world.undecided_passes",
         Why::Meant(&[Site::FirstPass]),
         "`resolve_pretyped`'s own switch, set for the pass that follows",
-    ),
-    // What a union receiver's members add for every path, kept by
-    // `restore_member` since every member may run.
-    (
-        "env.reassigned",
-        Why::Meant(&[Site::UnionPass]),
-        "the closure facts of every member's check",
-    ),
-    ("env.late_assigned", Why::Meant(&[Site::UnionPass]), "the same"),
-    ("env.never_narrow", Why::Meant(&[Site::UnionPass]), "the same"),
-    (
-        "env.loop_exits",
-        Why::Meant(&[Site::UnionPass]),
-        "a loop's exits, of every member's check",
-    ),
-    (
-        "env.ensure_assigns",
-        Why::Meant(&[Site::UnionPass]),
-        "the ensure records, the same",
-    ),
-    (
-        "env.task_procs",
-        Why::Meant(&[Site::UnionPass]),
-        "the task records, the same",
-    ),
-    (
-        "env.leave_log",
-        Why::Meant(&[Site::UnionPass]),
-        "the leaves a member's check logged",
-    ),
-    (
-        "env.init",
-        Why::Meant(&[Site::UnionPass]),
-        "the definite-assignment records of a member's check (#1560)",
     ),
 ];
 

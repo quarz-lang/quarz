@@ -1244,7 +1244,8 @@ enum TableUndo {
     /// One more `Checker::extension_ambiguities` (#577): a discarded
     /// trial's does not count.
     ExtensionAmbiguity,
-    /// One more `Checker::own_pair_refusals`: the same.
+    /// One refusal of two extensions' own methods (#585,
+    /// `own_pair_ambiguity`): the same.
     OwnPairRefusal,
     /// A call marked in `Output::lexical_class_calls` (#580).
     LexicalClassCall(NodeId),
@@ -2120,10 +2121,6 @@ pub struct Checker {
     /// How many calls `extension_ambiguity` reported (#577): a `for` whose
     /// `each` form is ambiguous keeps that error rather than its fallback.
     extension_ambiguities: usize,
-    /// How many calls were refused for two active extensions' own methods
-    /// of the same parameters (#585), ever: only a difference across one
-    /// check is read (`probe_call`), so a trial does not undo it.
-    own_pair_refusals: usize,
     self_news: Vec<SelfNew>,
     /// The generated methods building their receiver's class
     /// (`StaticHost::generated_new`): class generated into, the class
@@ -2364,7 +2361,6 @@ impl Checker {
             last_winner: None,
             last_tied: None,
             extension_ambiguities: 0,
-            own_pair_refusals: 0,
             self_news: Vec::new(),
             generated_news: Vec::new(),
             repl_ctor_marks: (0, 0, 0, 0),
@@ -4571,9 +4567,9 @@ impl Checker {
                 TableUndo::ExtensionAmbiguity => {
                     self.extension_ambiguities -= 1;
                 }
-                TableUndo::OwnPairRefusal => {
-                    self.own_pair_refusals -= 1;
-                }
+                // (Counted from the journal by `probe_call`: nothing
+                // else to take back.)
+                TableUndo::OwnPairRefusal => {}
                 TableUndo::LexicalClassCall(id) => {
                     self.out.lexical_class_calls.remove(&id);
                 }
@@ -9264,23 +9260,9 @@ impl Checker {
     /// `resolve_pretyped_once` (a candidate's stays until the next one
     /// starts: when none fits, the state the first one left stands,
     /// `restore_trial_end`), `widen_from_args` (once, after the last
-    /// literal) and `probe_call` (it checks no expression). (A union
-    /// receiver's pass given up has its own, `trial_undo_union_pass`.)
+    /// literal) and `probe_call` (it checks no expression).
     fn trial_undo_records(&mut self, t: &Trial) {
         self.infer.restore(t.infer.clone());
-        self.truncate_diagnostics(t.diags);
-        self.discard_tables(t.tables);
-    }
-
-    /// A union receiver's pass given up: what it reported and recorded
-    /// goes; what it inferred stays (#2166). The members' checks are
-    /// kept between them (`restore_member`), so the records every
-    /// member's path adds to (`loop_exits`, `ensure_assigns`, ...) hold
-    /// the given-up pass's types: cutting its inference variables under
-    /// them would leave types that name none (a pass given up should
-    /// leave nothing there either: that is #2166's to fix, with those
-    /// records).
-    fn trial_undo_union_pass(&mut self, t: &Trial) {
         self.truncate_diagnostics(t.diags);
         self.discard_tables(t.tables);
     }
@@ -9297,11 +9279,10 @@ impl Checker {
     /// takes) and the fields `initialize` has assigned as at the start (the
     /// caller intersects the members'); the records every path adds to
     /// are left as they are, since every member may run (the closure
-    /// facts, a loop's exits, the ensure and task records).
-    ///
-    /// `keep_self`: between the members of one pass. Where a pass is
-    /// given up its records go, and the variable with them.
-    fn restore_member(&mut self, state: &TrialState, keep_self: bool) {
+    /// facts, a loop's exits, the ensure and task records). Between the
+    /// members of one pass only: a pass given up is undone whole
+    /// (`trial_undo`, #2166).
+    fn restore_member(&mut self, state: &TrialState) {
         let (reassigned, late, never) = (
             self.env.reassigned.clone(),
             self.env.late_assigned.clone(),
@@ -9321,12 +9302,8 @@ impl Checker {
         // member whose block has a receiver binds (`bind_outer_self_slot`):
         // the records of that member's check name its slot
         // (`Output::var_refs`, `self_slots`), and they are kept, #2178.)
-        let self_slots: Vec<Option<usize>> = if keep_self {
-            let slot = |f: &Frame| f.vars.iter().position(|v| v.name == SELF_SLOT);
-            self.env.frames.iter().map(slot).collect()
-        } else {
-            Vec::new()
-        };
+        let slot = |f: &Frame| f.vars.iter().position(|v| v.name == SELF_SLOT);
+        let self_slots: Vec<Option<usize>> = self.env.frames.iter().map(slot).collect();
         self.restore_trial_flow(state);
         for (f, slot) in self.env.frames.iter_mut().zip(self_slots) {
             let Some(slot) = slot.filter(|&slot| slot >= f.vars.len()) else {
@@ -16900,25 +16877,20 @@ impl Checker {
                 let mut pinned: Vec<NodeId> = Vec::new();
                 let mut seen: rustc_hash::FxHashSet<NodeId> = Default::default();
                 let mut pass = 0usize;
-                // (And where a pass given up goes back to: what the
-                // members' checks reported and recorded is undone
-                // (`trial_undo_union_pass`), and the next pass's first
-                // member starts from this flow state but for the records
-                // every member's path adds to (`restore_member`); what
-                // the pass inferred stays (#2166).)
+                // (And where a pass given up goes back to, undone as
+                // every trial is (`trial_undo`, #2166): what its members'
+                // checks inferred, reported and recorded, and the whole
+                // flow state, the records every member's path adds to
+                // included, which only the members of the pass that is
+                // kept accumulate (`restore_member`).)
                 let start = self.trial_begin();
                 let ndiag = start.diags;
                 loop {
                     let mut ends: Option<Snapshot> = None;
                     let mut refused = false;
                     for (i, m) in members.iter().enumerate() {
-                        if i > 0 || pass > 0 {
-                            self.restore_member(start.flow(), i > 0);
-                        }
-                        if i == 0 && pass > 0 {
-                            // (The pass before is given up.)
-                            self.restore_trial_leaves(start.flow());
-                            self.oracle_undone(&start.oracle, trial_oracle::Site::UnionPass);
+                        if i > 0 {
+                            self.restore_member(start.flow());
                         }
                         let warned = self.diagnostics.len();
                         if let (Some(k), Some(saved)) = (&bang, &bang_saved) {
@@ -17009,7 +16981,7 @@ impl Checker {
                     }
                     pass += 1;
                     debug_assert!(pass <= seen.len() + 1, "union call passes: {pass}");
-                    self.trial_undo_union_pass(&start);
+                    self.trial_undo(&start, trial_oracle::Site::UnionPass);
                     result = Type::Nothing;
                     targets.clear();
                     uses.clear();
@@ -22365,7 +22337,6 @@ impl Checker {
         xa: MethodId,
         xb: MethodId,
     ) -> String {
-        self.own_pair_refusals += 1;
         self.table_journal.push(TableUndo::OwnPairRefusal);
         let (na, nb) = (self.extension_name(ea), self.extension_name(eb));
         // (A standard module's beside the program's, named, since
