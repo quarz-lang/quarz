@@ -1051,6 +1051,18 @@ impl ErrorMark {
     }
 }
 
+/// How one check read a node that is lowered once
+/// (`Checker::block_readings`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+enum Reading {
+    /// A block, a lambda or a `&:name`: whether as a procedure that
+    /// copies what it captures, and whether as returning `Void`.
+    Block { copied: bool, void: bool },
+    /// A `for`: whether as nested `each` calls (`Output::for_loops`),
+    /// or else as the comprehension.
+    For { each: bool },
+}
+
 /// What an error reported when checking is done (`Checker::ambiguous`) is
 /// about, for reporting it once.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
@@ -1978,8 +1990,10 @@ pub struct Checker {
     /// an argument's lambda, a block inside either, must agree (#2149,
     /// #2151, #2157). A check thrown away takes its entries back
     /// (`TableUndo::BlockReading`); a lazily checked body notes none (it
-    /// is not the call's, and is checked once, `lazy_body_mark`).
-    block_readings: Vec<(NodeId, Span, bool, bool)>,
+    /// is not the call's, and is checked once, `lazy_body_mark`). The
+    /// same for a `for` among them, lowered as a loop or as a
+    /// comprehension (`Output::for_loops`, #2177).
+    block_readings: Vec<(NodeId, Span, Reading)>,
     union_readings: usize,
     /// Classes whose field defaults have been checked.
     defaults_checked: HashSet<ClassId>,
@@ -10575,9 +10589,11 @@ impl Checker {
         }
     }
 
-    /// Whether two members of a union receiver read a block of the call
-    /// differently, with the message and where: the call's own block (its
-    /// literal block, by the call's node, or a lambda or a `&:name`
+    /// Whether two members of a union receiver read a `for` in the call
+    /// differently (one as the loop, another as the comprehension,
+    /// #2177), or a block of the call, with the message and where: the
+    /// call's own block (its literal block, by the call's node, or a
+    /// lambda or a `&:name`
     /// written as its block argument), a lambda among its arguments, or
     /// a block or lambda inside any of them (#2157). One reads it as a
     /// procedure that copies what it captures (a `shareable` procedure,
@@ -10593,7 +10609,7 @@ impl Checker {
         members: &[Type],
         readings: &[(usize, usize)],
     ) -> Option<(String, Span)> {
-        let parts: Vec<&[(NodeId, Span, bool, bool)]> = (readings.iter())
+        let parts: Vec<&[(NodeId, Span, Reading)]> = (readings.iter())
             .map(|&(from, to)| self.block_readings.get(from..to).unwrap_or(&[]))
             .collect();
         let last = |i: usize, id: NodeId| parts[i].iter().rev().find(|r| r.0 == id);
@@ -10612,31 +10628,56 @@ impl Checker {
                 {
                     continue;
                 }
-                let Some(&(_, _, copied, void)) = last(a, id) else {
+                let Some(&(_, _, reading)) = last(a, id) else {
                     continue;
                 };
-                let others = || (a + 1..parts.len()).filter_map(|b| Some((b, last(b, id)?)));
-                if let Some((b, _)) = others().find(|(_, r)| r.2 != copied) {
-                    let (c, p) = if copied { (a, b) } else { (b, a) };
-                    return Some((
-                        format!(
-                            "the block is a procedure that copies what it captures for {} (a `shareable` procedure or a task's block) and a plain one for {}: a call on a union gives one block to every member, so the members must read it alike; narrow the receiver with `case` and give the block to each member apart",
-                            name(c),
-                            name(p)
-                        ),
-                        span,
-                    ));
-                }
-                if let Some((b, _)) = others().find(|(_, r)| r.3 != void) {
-                    let (v, u) = if void { (a, b) } else { (b, a) };
-                    return Some((
-                        format!(
-                            "the block returns `Void` for {} and a value for {}: a call on a union gives one block to every member, so the members must read it alike; narrow the receiver with `case` and give the block to each member apart",
-                            name(v),
-                            name(u)
-                        ),
-                        span,
-                    ));
+                let alike = " a call on a union gives one block to every member, so the members must read it alike; narrow the receiver with `case` and";
+                let others = || (a + 1..parts.len()).filter_map(|b| Some((b, last(b, id)?.2)));
+                let other = |differs: &dyn Fn(Reading) -> bool| {
+                    others().find(|&(_, r)| differs(r)).map(|(b, _)| b)
+                };
+                match reading {
+                    Reading::Block { copied, void } => {
+                        let copies =
+                            |r| matches!(r, Reading::Block { copied: c, .. } if c != copied);
+                        if let Some(b) = other(&copies) {
+                            let (c, p) = if copied { (a, b) } else { (b, a) };
+                            return Some((
+                                format!(
+                                    "the block is a procedure that copies what it captures for {} (a `shareable` procedure or a task's block) and a plain one for {}:{alike} give the block to each member apart",
+                                    name(c),
+                                    name(p)
+                                ),
+                                span,
+                            ));
+                        }
+                        let voids = |r| matches!(r, Reading::Block { void: v, .. } if v != void);
+                        if let Some(b) = other(&voids) {
+                            let (v, u) = if void { (a, b) } else { (b, a) };
+                            return Some((
+                                format!(
+                                    "the block returns `Void` for {} and a value for {}:{alike} give the block to each member apart",
+                                    name(v),
+                                    name(u)
+                                ),
+                                span,
+                            ));
+                        }
+                    }
+                    Reading::For { each } => {
+                        let forms = |r| matches!(r, Reading::For { each: e } if e != each);
+                        if let Some(b) = other(&forms) {
+                            let (l, c) = if each { (a, b) } else { (b, a) };
+                            return Some((
+                                format!(
+                                    "the `for` is a loop for {} (`each` calls, its value unused) and a comprehension for {} (`map` calls):{alike} write the `for` for each member apart",
+                                    name(l),
+                                    name(c)
+                                ),
+                                span,
+                            ));
+                        }
+                    }
                 }
             }
         }
@@ -10647,10 +10688,17 @@ impl Checker {
     /// at `id` (`block_readings`), while a call on a union receiver is
     /// checked once per member.
     fn note_block_reading(&mut self, id: NodeId, span: Span, copied: bool, void: bool) {
+        self.note_reading(id, span, Reading::Block { copied, void });
+    }
+
+    /// Note how this check reads the node at `id`, which is lowered
+    /// once, while a call on a union receiver is checked once per
+    /// member (`block_readings`).
+    fn note_reading(&mut self, id: NodeId, span: Span, reading: Reading) {
         if self.union_readings > 0 {
             self.table_journal
                 .push(TableUndo::BlockReading(self.block_readings.len()));
-            self.block_readings.push((id, span, copied, void));
+            self.block_readings.push((id, span, reading));
         }
     }
 
@@ -11047,6 +11095,7 @@ impl Checker {
             // (An ambiguous `each`, #577: its error, not the fallback's.)
             if !failed || self.extension_ambiguities > ambiguities {
                 self.out.for_loops.insert(expr.id);
+                self.note_reading(expr.id, expr.span, Reading::For { each: true });
                 return self.world.nil();
             }
             self.truncate_diagnostics(reported);
@@ -11056,7 +11105,14 @@ impl Checker {
             self.oracle_undone(&oracle, trial_oracle::Site::CheckFor);
         }
         self.out.for_loops.remove(&expr.id);
-        self.check_expr(&f.comprehension, expected)
+        let reported = self.error_mark();
+        let t = self.check_expr(&f.comprehension, expected);
+        // (A comprehension that does not check has reported: it is no
+        // reading to compare.)
+        if !self.errors_since(&reported) {
+            self.note_reading(expr.id, expr.span, Reading::For { each: false });
+        }
+        t
     }
 
     fn check_expr_inner(&mut self, expr: &Expr, expected: Option<&Type>) -> Type {

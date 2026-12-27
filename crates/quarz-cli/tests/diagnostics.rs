@@ -8614,6 +8614,126 @@ class B\n  def initialize; end\n  def k(&b: ({y}) -> Int) -> Int = b.call({y}.ne
     assert!(out[0].contains(" ^^^^^^^^^^^^^^^^^^^\n"), "{out:?}");
 }
 
+/// #2177: a `for` inside a call on a union receiver is lowered once, as
+/// a loop (`each` calls, its value unused) or as a comprehension, so the
+/// members' checks must read it alike. The matrix: what the members give
+/// the block's parameter (`Array[Int]`, where an unused `for` is the
+/// loop; `Result[Int, String]`, which has no `each`, where it is the
+/// comprehension) by where the `for` stands (the call's block; a block
+/// inside it; an argument's lambda) and whether its value is used (a
+/// `for` whose value is used is the comprehension for every member:
+/// accepted), in both orders, and three members; with a guard, nested,
+/// and with the union as an outer `for`'s source; a member whose
+/// comprehension does not check (its error alone); a member that never
+/// reaches the `for` (refused all the same). Narrowed with `case`:
+/// accepted. The loops of different classes (`Array`, `Range`, `Hash`,
+/// a class with its own `each`) run in the fixture
+/// `union_block_readings_2149`.
+#[test]
+fn the_members_of_a_union_read_a_for_in_the_call_alike_2177() {
+    let pre = "def ok[T](x: T) -> Result[T, String] = Result::Ok.new(x)\n\
+class Wrap\n  def initialize; end\n  def wrap(&b: () -> Int) -> Int = b.call\nend\n";
+    let member = |name: &str, t: &str, v: &str| {
+        format!("class {name}\n  def initialize; end\n  def e(&b: ({t}) -> Int) -> Int = b.({v})\n  def l(f: ({t}) -> Int) -> Int = f.({v})\nend\n")
+    };
+    let arr = |n: &str| member(n, "Array[Int]", "[7, 8]");
+    let res = |n: &str| member(n, "Result[Int, String]", "ok(5)");
+    let forms = |l: &str, c: &str| {
+        format!("error: the `for` is a loop for {l} (`each` calls, its value unused) and a comprehension for {c} (`map` calls): a call on a union gives one block to every member, so the members must read it alike; narrow the receiver with `case` and write the `for` for each member apart")
+    };
+    let unused = "for j in xs\n      puts j\n    end\n    1";
+    let used = "ys = for j in xs\n      j + 1\n    end\n    1";
+    let calls = [
+        "u.e { |xs|\n    FOR\n  }",
+        "u.e { |xs|\n    Wrap.new.wrap {\n    FOR\n    }\n  }",
+        "u.l(->(xs) {\n    FOR\n  })",
+    ];
+    // (the members' classes, the loop's and the comprehension's member:
+    // none where the forms agree.)
+    type Forms = Option<(&'static str, &'static str)>;
+    let unions: [(&str, String, Forms); 5] = [
+        ("A | A2", arr("A") + &arr("A2"), None),
+        ("R | R2", res("R") + &res("R2"), None),
+        ("A | R", arr("A") + &res("R"), Some(("A", "R"))),
+        ("R | A", arr("A") + &res("R"), Some(("A", "R"))),
+        (
+            "A | A2 | R",
+            arr("A") + &arr("A2") + &res("R"),
+            Some(("A", "R")),
+        ),
+    ];
+    for (union, classes, refused) in &unions {
+        for call in calls {
+            for (body, is_unused) in [(unused, true), (used, false)] {
+                let call = call.replace("FOR", body);
+                let src = format!("{pre}{classes}def go(u: {union}) -> Int\n  {call}\nend\n");
+                let out = common::diagnostics(&src);
+                match refused.filter(|_| is_unused) {
+                    None => assert!(out.is_empty(), "{union}\n{call}\n{out:?}"),
+                    Some((l, c)) => {
+                        assert_eq!(out.len(), 1, "{union}\n{call}\n{out:?}");
+                        assert!(out[0].contains(&forms(l, c)), "{union}\n{call}\n{out:?}");
+                    }
+                }
+            }
+        }
+    }
+    // A `for` inside a `for` whose source is the union itself (the
+    // outer one's `each` form is the union call).
+    let mixed = arr("A") + &res("R");
+    let body = "def go(u: Array[Array[Int]] | Array[Result[Int, String]])\n  for x in u\n    for j in x\n      puts j\n    end\n  end\nend\n";
+    let out = common::diagnostics(&format!("{pre}{body}"));
+    assert_eq!(out.len(), 1, "{out:?}");
+    assert!(
+        out[0].contains(&forms("Array[Array[Int]]", "Array[Result[Int, String]]")),
+        "{out:?}"
+    );
+    // (With a guard a `Result` has no comprehension: that member's own
+    // error, alone.)
+    let body = "def go(u: A | R) -> Int\n  u.e { |xs|\n    for j in xs when j > 1\n      puts j\n    end\n    1\n  }\nend\n";
+    let out = common::diagnostics(&format!("{pre}{mixed}{body}"));
+    assert_eq!(out.len(), 1, "{out:?}");
+    assert!(
+        out[0].contains("undefined method `filter` for Result[Int, String]"),
+        "{out:?}"
+    );
+    // A member whose comprehension does not check has its own error,
+    // and no reading to compare.
+    let src = format!(
+        "{pre}{}{}def go(u: A | R) -> Int\n  u.e {{ |xs|\n    for x in xs, j in x\n      puts j\n    end\n    1\n  }}\nend\n",
+        member("A", "Array[Array[Int]]", "[[7]]"),
+        member("R", "Array[Result[Int, String]]", "[ok(5)]")
+    );
+    let out = common::diagnostics(&src);
+    assert_eq!(out.len(), 1, "{out:?}");
+    assert!(
+        out[0].contains("block returns Result[Nil, String]"),
+        "{out:?}"
+    );
+    // A `for` one member never reaches (its source is `Nothing` there
+    // after the test) is still read as a loop by that member's check,
+    // and refused beside the member that reaches it as a comprehension:
+    // more than the rule needs, on the refusing side (`case xs in
+    // Result[Int, String]` is the way to write it).
+    let src = format!(
+        "{pre}{}{}def go(u: A | R) -> Int\n  u.e {{ |xs|\n    if xs\n      for j in xs\n        puts j\n      end\n    end\n    1\n  }}\nend\n",
+        member("A", "Nil", "nil"),
+        member("R", "Result[Int, String] | Nil", "ok(5)")
+    );
+    let out = common::diagnostics(&src);
+    let errors: Vec<&String> = out.iter().filter(|d| d.contains(": error: ")).collect();
+    assert_eq!(errors.len(), 1, "{out:?}");
+    assert!(errors[0].contains(&forms("A", "R")), "{out:?}");
+    // Narrowed: each member's `for` is written apart.
+    let src = format!(
+        "{pre}{}{}def go(u: A | R) -> Int\n  case u\n  in A then u.e {{ |xs|\n    {unused}\n  }}\n  in R then u.e {{ |xs|\n    {unused}\n  }}\n  end\nend\n",
+        arr("A"),
+        res("R")
+    );
+    let out = common::diagnostics(&src);
+    assert!(out.is_empty(), "{out:?}");
+}
+
 /// #1728, (ii): `&:name` on a union whose undecided member has no method
 /// of the name but a bounded extension's keeps it, deciding the member's
 /// type as the call does: a later decision to another type is refused

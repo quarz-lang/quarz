@@ -120,3 +120,97 @@ end
 def lambda_argument(u: In1 | In2, n: Int) -> Int = u.take(-> { n })
 p nested(Out1.new, 5), nested(Out2.new, 5)
 p lambda_argument(In1.new, 5), lambda_argument(In2.new, 5)
+
+# #2177: a `for` inside the call, read alike by every member: a loop for
+# both, a comprehension for both, and one whose value is used (the
+# comprehension whatever the member gives).
+def ok_of(x: Int) -> Result[Int, String] = Result::Ok.new(x)
+class ForA
+  def initialize; end
+  def e(&b: (Array[Int]) -> Int) -> Int = b.([7, 8])
+end
+class ForA2
+  def initialize; end
+  def e(&b: (Array[Int]) -> Int) -> Int = b.([9]) + 10
+end
+class ForR
+  def initialize; end
+  def e(&b: (Result[Int, String]) -> Int) -> Int = b.(ok_of(5))
+end
+class ForR2
+  def initialize; end
+  def e(&b: (Result[Int, String]) -> Int) -> Int = b.(ok_of(6)) + 10
+end
+def for_loop(u: ForA | ForA2) -> Int
+  u.e { |xs|
+    for j in xs
+      print j, " "
+    end
+    1
+  }
+end
+def for_comprehension(u: ForR | ForR2) -> Int
+  u.e { |xs|
+    for j in xs
+      print j, " "
+    end
+    2
+  }
+end
+def for_used(u: ForA | ForR) -> Int
+  u.e { |xs|
+    ys = for j in xs
+      j + 1
+    end
+    print ys.inspect, " "
+    3
+  }
+end
+puts for_loop(ForA.new), for_loop(ForA2.new)
+puts for_comprehension(ForR.new), for_comprehension(ForR2.new)
+puts for_used(ForA.new), for_used(ForR.new)
+
+# A loop for every member, whatever class's `each` it is: the calls
+# inside are dispatched by the class, only the form is lowered once.
+class Bag
+  include Enumerable[Int]
+  def initialize; end
+  def each(&: (Int) -> Void) -> Void
+    yield 100
+    yield 200
+  end
+end
+class ForRange
+  def initialize; end
+  def e(&b: (Range[Int]) -> Int) -> Int = b.(1..3)
+end
+class ForBag
+  def initialize; end
+  def e(&b: (Bag) -> Int) -> Int = b.(Bag.new)
+end
+class ForPairs
+  def initialize; end
+  def e(&b: (Array[[Int, Int]]) -> Int) -> Int = b.([[7, 8]])
+end
+class ForHash
+  def initialize; end
+  def e(&b: (Hash[Int, Int]) -> Int) -> Int = b.({1 => 2})
+end
+def for_classes(u: ForA | ForRange | ForBag) -> Int
+  u.e { |xs|
+    for j in xs
+      print j, " "
+    end
+    4
+  }
+end
+def for_pairs(u: ForPairs | ForHash) -> Int
+  u.e { |xs|
+    for k, v in xs
+      print k + v, " "
+    end
+    5
+  }
+end
+puts for_classes(ForA.new), for_classes(ForRange.new), for_classes(ForBag.new)
+puts for_pairs(ForPairs.new), for_pairs(ForHash.new)
