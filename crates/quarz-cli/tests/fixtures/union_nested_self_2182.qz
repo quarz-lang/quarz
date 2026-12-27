@@ -1,0 +1,41 @@
+# A union receiver's call in the block of another union receiver's call,
+# the members having a receiver for their block or none (#2182). A call
+# in the inner block is reached once per inner member in each outer
+# member's check; where every way reads one `self` for both outer
+# members the program is accepted, and each line below is derived from
+# the methods (`w` is 3; `P2#m` adds 1, `PR2#m` adds 10). The shapes
+# refused (the outer members differing with an inner member that has a
+# receiver) are in quarz-types' check tests.
+class Recv
+  def initialize; end
+end
+class P
+  def initialize; end
+  def m(&blk: () -> Int) -> Int = blk.call
+end
+class P2
+  def initialize; end
+  def m(&blk: () -> Int) -> Int = blk.call + 1
+end
+class PR
+  def initialize; end
+  def m(&blk: Recv.() -> Int) -> Int = Recv.new.instance_exec(&blk)
+end
+class PR2
+  def initialize; end
+  def m(&blk: Recv.() -> Int) -> Int = Recv.new.instance_exec(&blk) + 10
+end
+class Creator
+  @k: Int = 3
+  def initialize; end
+  def w -> Int = @k
+  def go(u: PR | P, u2: P | P2) -> Int = u.m { u2.m { w } }
+  def go2(u: P | PR, u2: P2 | P) -> Int = u.m { u2.m { w } }
+  def go3(u: PR | PR2, u2: P | PR2) -> Int = u.m { u2.m { w } }
+  def go4(u: P | P2, u2: PR2 | P) -> Int = u.m { u2.m { w } }
+end
+c = Creator.new
+p c.go(PR.new, P.new), c.go(PR.new, P2.new), c.go(P.new, P.new), c.go(P.new, P2.new)
+p c.go2(PR.new, P.new), c.go2(PR.new, P2.new), c.go2(P.new, P.new), c.go2(P.new, P2.new)
+p c.go3(PR.new, P.new), c.go3(PR.new, PR2.new), c.go3(PR2.new, P.new), c.go3(PR2.new, PR2.new)
+p c.go4(P.new, P.new), c.go4(P.new, PR2.new), c.go4(P2.new, P.new), c.go4(P2.new, PR2.new)
