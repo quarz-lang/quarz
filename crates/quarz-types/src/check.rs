@@ -18749,7 +18749,11 @@ impl Checker {
         uses: &[(usize, usize)],
         block_frame: usize,
     ) {
-        // Each node's first use in each member's check, compared pairwise.
+        // Each node's uses in each member's check, compared pairwise
+        // between the members. (A member's check notes a node more than
+        // once where the block holds another union receiver's call, once
+        // per member of that one: each is a way the node is reached, and
+        // the first alone hid the others, #2182.)
         let mut by_node: Vec<(NodeId, Vec<(usize, usize)>)> = Vec::new();
         for (k, &(start, end)) in uses.iter().enumerate() {
             for (i, u) in self.self_uses.iter().enumerate().take(end).skip(start) {
@@ -18758,8 +18762,7 @@ impl Checker {
                     continue;
                 }
                 match by_node.iter_mut().find(|(id, _)| *id == u.id) {
-                    Some((_, seen)) if !seen.iter().any(|(j, _)| *j == k) => seen.push((k, i)),
-                    Some(_) => {}
+                    Some((_, seen)) => seen.push((k, i)),
                     None => by_node.push((u.id, vec![(k, i)])),
                 }
             }
@@ -18768,7 +18771,7 @@ impl Checker {
             let pair = seen.iter().enumerate().find_map(|(n, &a)| {
                 seen[n + 1..]
                     .iter()
-                    .find(|&&b| self.self_uses_differ(a.1, b.1))
+                    .find(|&&b| a.0 != b.0 && self.self_uses_differ(a.1, b.1))
                     .map(|&b| (a, b))
             });
             let Some((a, b)) = pair else { continue };

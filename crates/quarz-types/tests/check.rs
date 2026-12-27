@@ -17411,6 +17411,60 @@ fn the_both_receivers_warning_is_for_different_declarations() {
     );
 }
 
+/// The block of a union receiver's call that holds another union
+/// receiver's call: a call in the inner block is reached once per member
+/// of the inner call, in each outer member's check, and every way is
+/// compared between the outer members (#2182: the first alone was, and
+/// an outer member whose inner checks differ hid the second).
+#[test]
+fn a_union_call_in_a_union_calls_block_resolves_its_calls_one_way_2182() {
+    let base = "class Recv\nend\nclass P\n  def m(&blk: () -> Int) -> Int = blk.call\nend\nclass P2\n  def m(&blk: () -> Int) -> Int = blk.call + 1\nend\nclass PR\n  def m(&blk: Recv.() -> Int) -> Int = Recv.new.instance_exec(&blk)\nend\nclass PR2\n  def m(&blk: Recv.() -> Int) -> Int = Recv.new.instance_exec(&blk) + 10\nend\n";
+    let run = |outer: &str, inner: &str| {
+        format!("{base}class Creator\n  def w -> Int = 3\n  def go(u: {outer}, u2: {inner}) -> Int = u.m {{ u2.m {{ w }} }}\nend\n")
+    };
+    // The outer members differ in having a receiver: under `PR` the
+    // inner block's `w` falls through to the method's `self` for both
+    // inner members; under `P`, for `PR2`, to the outer block's.
+    for (outer, inner) in [
+        ("PR | P", "P | PR2"),
+        ("P | PR", "P | PR2"),
+        ("PR | P", "PR2 | P"),
+        ("P | PR", "PR2 | P"),
+        // (Both inner members with a receiver.)
+        ("PR | P", "PR | PR2"),
+    ] {
+        err(
+            &run(outer, inner),
+            "a block given to a union receiver must resolve its calls the same way for every member",
+        );
+    }
+    // The outer members alike: every way is the same for both.
+    for outer in ["PR | PR2", "P | P2"] {
+        for inner in ["P | PR2", "PR2 | P", "P | P2", "PR | PR2"] {
+            ok(&run(outer, inner));
+        }
+    }
+    // The outer members differ and the inner ones are plain: the call
+    // falls through to the method's `self` for `PR` and is on that same
+    // `self` for `P`, one slot for both.
+    ok(&run("PR | P", "P | P2"));
+    ok(&run("P | PR", "P2 | P"));
+    // One variable as both receivers: only the same member twice can
+    // run, but the checks pair every outer member with every inner one,
+    // so the call is refused in both orders (before, in one only).
+    for u in ["PR | P", "P | PR"] {
+        err(
+            &format!("{base}class Creator\n  def w -> Int = 3\n  def go(u: {u}) -> Int = u.m {{ u.m {{ w }} }}\nend\n"),
+            "a block given to a union receiver must resolve its calls the same way for every member",
+        );
+    }
+    // A receiver that answers the call itself, for one inner member:
+    // chosen by a test of the block's `self`, alike under both outer
+    // members.
+    let answering = "class Ans\n  def w -> Int = 7\nend\nclass QD\n  def m(&blk: Ans.() -> Int) -> Int = Ans.new.instance_exec(&blk)\nend\n";
+    ok(&format!("{answering}{}", run("P | P2", "P | QD")));
+}
+
 #[test]
 fn a_block_given_to_a_union_receiver_resolves_its_calls_one_way() {
     // `HA#with` runs the block on a `P`, `HB#with` on a `Q`, `HC#with`
