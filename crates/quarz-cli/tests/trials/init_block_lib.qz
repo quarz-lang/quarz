@@ -1,0 +1,54 @@
+# The library of init_block.qz: a `static def` runs only from a file
+# that requires its own (docs/14 §2), so the generators are here and the
+# classes they generate into are there. Checked alone it is a row too:
+# the blocks of `def_initialize` are checked where they are written.
+#
+# sites: resolve_pretyped_once, a candidate; resolve_pretyped_once, the kept fit
+#
+# What the discarded check writes: `def_initialize` has four overloads,
+# and its block is checked in each candidate tried, the ones given up
+# and the fit, which is undone and checked again where it is kept. Each
+# block gives `super` a block, which lets the object
+# leave before the generated `initialize` ends: where it may have left
+# is recorded for the block (`Output::init_block_left`, #2173), and the
+# block as one in which the object is usable from its entry, Parent
+# having no field to assign first (`Output::usable_on_entry`).
+#
+# Skipped: a union receiver's pass and a `for`: `def_initialize` is a
+# statement of a `static def`, called on its `self` alone. A discarded
+# check that writes over a block's record: a block has one before a
+# check only from an earlier check of it, which a trial undoes.
+class Parent
+  @n: Int | String | Nil
+  def initialize(&blk: () -> Int)
+    @n = 10
+    @n = yield
+  end
+  def n -> Int | String | Nil = @n
+end
+
+module Gen[T <: Parent]
+  # One parameter: `def_initialize[A](param, &body: T.(A) -> Void)`.
+  static def self.gen_one -> Void
+    def_initialize(:xs) do |xs: Array[Int]|
+      super() do
+        xs.each { |v| w = v }
+        xs.sum
+      end
+    end
+  end
+
+  # Two: `def_initialize[A, B](params, &body: T.(A, B) -> Void)`.
+  static def self.gen_two -> Void
+    def_initialize([:a, :b]) do |a: Int, b: Int|
+      super() { a * b }
+    end
+  end
+
+  # None: `def_initialize(&body: T.() -> Void)`.
+  static def self.gen_none -> Void
+    def_initialize do
+      super() { 7 }
+    end
+  end
+end

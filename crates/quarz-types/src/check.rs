@@ -453,7 +453,7 @@ type DrainKey = (SelfOwner, usize);
 
 /// What a local's uses say (#1576): whether a builder was assigned to it
 /// fresh, whether it left the local, and its conversions.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 struct DrainLocal {
     fresh: bool,
     escaped: bool,
@@ -1246,6 +1246,28 @@ enum TableUndo {
     /// body's entries stay when its part of the journal is kept,
     /// `keep_lazy_body`, and are above this one then.)
     BlockReading(usize),
+    /// An `initialize` or initializing block a check added to
+    /// `Output::usable_on_entry`.
+    UsableOnEntry(SelfOwner),
+    /// A `for` whose place in `Output::for_loops` a check changed, with
+    /// whether it was there (#2171), and a block whose entry in
+    /// `Output::init_block_left` a check wrote, with the entry it had
+    /// (#2173).
+    ForLoop(NodeId, bool),
+    InitBlockLeft(Span, Option<(Span, crate::init::Leave)>),
+    /// A node a check added to `Checker::self_class_receivers`,
+    /// `Output::quoted_lits`, `Checker::symbol_on_class_object` or
+    /// `Checker::drain_receivers`: sets a check only adds to, where a
+    /// losing overload's entry would stay at a node the kept check does
+    /// not come to (#1999).
+    SelfClassReceiver(NodeId),
+    QuotedLit(NodeId),
+    SymbolOnClassObject(NodeId),
+    DrainReceiver(NodeId),
+    /// A node's `Checker::drain_roots` entry, and a local's
+    /// `Checker::drain_locals` one, before a check wrote them.
+    DrainRoot(NodeId, Option<DrainKey>),
+    DrainLocal(DrainKey, Option<DrainLocal>),
     /// A call marked in `Output::bang_assign`: a losing overload's would
     /// assign where the kept check calls a method `foo!`.
     BangAssign(NodeId),
@@ -3788,7 +3810,7 @@ impl Checker {
         }
         self.note_usable_after(scope.usable_after);
         if scope.usable_on_entry {
-            self.out.usable_on_entry.insert(SelfOwner::Block(call_id));
+            self.note_usable_on_entry(SelfOwner::Block(call_id));
         }
         for (f, _) in self.world.all_fields(bound) {
             if !f.has_default()
@@ -4363,6 +4385,48 @@ impl Checker {
                 }
                 TableUndo::BlockReading(at) => {
                     self.block_readings.truncate(at);
+                }
+                TableUndo::UsableOnEntry(owner) => {
+                    self.out.usable_on_entry.remove(&owner);
+                }
+                TableUndo::ForLoop(id, was) => {
+                    if was {
+                        self.out.for_loops.insert(id);
+                    } else {
+                        self.out.for_loops.remove(&id);
+                    }
+                }
+                TableUndo::InitBlockLeft(block, was) => match was {
+                    Some(left) => {
+                        self.out.init_block_left.insert(block, left);
+                    }
+                    None => {
+                        self.out.init_block_left.remove(&block);
+                    }
+                },
+                TableUndo::SelfClassReceiver(id) => {
+                    self.self_class_receivers.remove(&id);
+                }
+                TableUndo::QuotedLit(id) => {
+                    self.out.quoted_lits.remove(&id);
+                }
+                TableUndo::SymbolOnClassObject(id) => {
+                    self.symbol_on_class_object.remove(&id);
+                }
+                TableUndo::DrainReceiver(id) => {
+                    self.drain_receivers.remove(&id);
+                }
+                TableUndo::DrainRoot(id, before) => {
+                    match before {
+                        Some(key) => self.drain_roots.insert(id, key),
+                        None => self.drain_roots.remove(&id),
+                    };
+                }
+                TableUndo::DrainLocal(key, before) => {
+                    match before {
+                        Some(l) => self.drain_locals.insert(key, l),
+                        None => self.drain_locals.remove(&key),
+                    };
                 }
                 TableUndo::ProcUse(id, before) => {
                     match before {
@@ -5915,7 +5979,7 @@ impl Checker {
             }
             self.note_usable_after(scope.usable_after);
             if scope.what == "initialize" && scope.usable_on_entry {
-                self.out.usable_on_entry.insert(SelfOwner::Method(mid));
+                self.note_usable_on_entry(SelfOwner::Method(mid));
             }
         }
         if self.env.in_initialize {
@@ -5990,6 +6054,24 @@ impl Checker {
             // (And its symbols made variants, #1539.)
             if let TableUndo::SymbolVariant(id, _) = undo {
                 self.lazy_symbols.insert(*id);
+            }
+        }
+        // (A body's builder record whose key an entry before the mark
+        // names too: the initializers share their owner, so their locals'
+        // keys collide (#2186). The check thrown away would put the
+        // record back to what it was before the body wrote it; the
+        // entry is made to put back what the body left.)
+        let written: Vec<DrainKey> = (self.table_journal[mark.0..].iter())
+            .filter_map(|undo| match undo {
+                TableUndo::DrainLocal(key, _) => Some(*key),
+                _ => None,
+            })
+            .collect();
+        for undo in &mut self.table_journal[..mark.0] {
+            if let TableUndo::DrainLocal(key, before) = undo {
+                if written.contains(key) {
+                    *before = self.drain_locals.get(key).cloned();
+                }
             }
         }
         self.table_journal.truncate(mark.0);
@@ -10843,7 +10925,7 @@ impl Checker {
         let unused = std::mem::take(&mut self.stmt_unused);
         if let ExprKind::Call(c) = &expr.kind {
             if let Some(r) = &c.recv {
-                self.drain_receivers.insert(r.id);
+                self.note_drain_receiver(r.id);
             }
         }
         let init_before = (self.env.init.as_ref()).map(|s| s.complete(&self.env.init_st));
@@ -10921,14 +11003,39 @@ impl Checker {
             && matches!(&value.kind, ExprKind::Call(c) if c.name == "new" && c.recv.is_some())
             && self.is_builder_type(vt);
         if fresh {
-            self.drain_locals.entry(key).or_default().fresh = true;
+            self.drain_local(key).fresh = true;
         } else if self.is_builder_type(vt) || !here {
             self.drain_escape(key);
         }
     }
 
+    /// The record of the local `key`, to write: what it was is journaled,
+    /// so that a check given up leaves it as it found it.
+    fn drain_local(&mut self, key: DrainKey) -> &mut DrainLocal {
+        let before = self.drain_locals.get(&key).cloned();
+        self.table_journal.push(TableUndo::DrainLocal(key, before));
+        self.drain_locals.entry(key).or_default()
+    }
+
+    fn note_drain_receiver(&mut self, id: NodeId) {
+        if self.drain_receivers.insert(id) {
+            self.table_journal.push(TableUndo::DrainReceiver(id));
+        }
+    }
+
+    fn note_drain_root(&mut self, id: NodeId, key: DrainKey) {
+        let before = self.drain_roots.insert(id, key);
+        self.table_journal.push(TableUndo::DrainRoot(id, before));
+    }
+
+    fn note_usable_on_entry(&mut self, owner: SelfOwner) {
+        if self.out.usable_on_entry.insert(owner) {
+            self.table_journal.push(TableUndo::UsableOnEntry(owner));
+        }
+    }
+
     fn drain_escape(&mut self, key: DrainKey) {
-        self.drain_locals.entry(key).or_default().escaped = true;
+        self.drain_local(key).escaped = true;
     }
 
     /// #1576's precondition, as `expr` (of type `t`) is checked: a local's
@@ -10949,7 +11056,7 @@ impl Checker {
                 // frame slot, which the lowering never takes as a site.)
                 let _ = here;
                 if self.drain_receivers.contains(&expr.id) {
-                    self.drain_roots.insert(expr.id, key);
+                    self.note_drain_root(expr.id, key);
                 } else {
                     self.drain_escape(key);
                 }
@@ -10983,15 +11090,11 @@ impl Checker {
                         span: expr.span,
                         owner: self.env.frames[0].owner,
                     };
-                    self.drain_locals
-                        .entry(key)
-                        .or_default()
-                        .sites
-                        .push((expr.id, at));
+                    self.drain_local(key).sites.push((expr.id, at));
                 }
                 if self.is_builder_type(t) {
                     if unused || self.drain_receivers.contains(&expr.id) {
-                        self.drain_roots.insert(expr.id, key);
+                        self.note_drain_root(expr.id, key);
                     } else {
                         self.drain_escape(key);
                     }
@@ -11125,7 +11228,9 @@ impl Checker {
                 .any(|(_, d)| d.is_error());
             // (An ambiguous `each`, #577: its error, not the fallback's.)
             if !failed || self.extension_ambiguities > ambiguities {
-                self.out.for_loops.insert(expr.id);
+                if self.out.for_loops.insert(expr.id) {
+                    self.table_journal.push(TableUndo::ForLoop(expr.id, false));
+                }
                 self.note_reading(expr.id, expr.span, Reading::For { each: true });
                 return self.world.nil();
             }
@@ -11135,7 +11240,9 @@ impl Checker {
             self.env = env;
             self.oracle_undone(&oracle, trial_oracle::Site::CheckFor);
         }
-        self.out.for_loops.remove(&expr.id);
+        if self.out.for_loops.remove(&expr.id) {
+            self.table_journal.push(TableUndo::ForLoop(expr.id, true));
+        }
         let reported = self.error_mark();
         let t = self.check_expr(&f.comprehension, expected);
         // (A comprehension that does not check has reported: it is no
@@ -11349,8 +11456,9 @@ impl Checker {
                         && call.name == "class"
                         && call.args.is_empty()
                         && call.block.is_none()
+                        && self.self_class_receivers.insert(r.id)
                     {
-                        self.self_class_receivers.insert(r.id);
+                        self.table_journal.push(TableUndo::SelfClassReceiver(r.id));
                     }
                 }
                 // (A call on the object with a block lets it leave before
@@ -14460,7 +14568,7 @@ impl Checker {
         self.refuse_index_block(target);
         // (`b[i] = v`: the local is the receiver of `[]=`, #1576.)
         if let LValue::Index { recv, .. } = target {
-            self.drain_receivers.insert(recv.id);
+            self.note_drain_receiver(recv.id);
         }
         match target {
             LValue::Local { name, span } => {
@@ -14668,7 +14776,7 @@ impl Checker {
         self.refuse_index_block(target);
         // (`b[i] += v`: the local is the receiver of `[]` and `[]=`, #1576.)
         if let LValue::Index { recv, .. } = target {
-            self.drain_receivers.insert(recv.id);
+            self.note_drain_receiver(recv.id);
         }
         // `o&.w += 1` on an `o` that may be nil: nil then.
         let mut safe_nil = false;
@@ -23983,8 +24091,9 @@ impl Checker {
                                     ClassObjectReading::As(_)
                                 )
                         });
-                        if on_class_objects {
-                            self.symbol_on_class_object.insert(e.id);
+                        if on_class_objects && self.symbol_on_class_object.insert(e.id) {
+                            self.table_journal
+                                .push(TableUndo::SymbolOnClassObject(e.id));
                         }
                         // Values of a union: each member with its method, in
                         // the table choosing by the argument's class where
@@ -24597,8 +24706,8 @@ impl Checker {
                     Some(ConstTarget::Const(_)) => t.is_some_and(|t| self.bakeable_type(&t)),
                     None => false,
                 };
-                if lit {
-                    self.out.quoted_lits.insert(e.id);
+                if lit && self.out.quoted_lits.insert(e.id) {
+                    self.table_journal.push(TableUndo::QuotedLit(e.id));
                 }
                 return;
             }
@@ -25850,7 +25959,9 @@ impl Checker {
         }
         let left = Self::join_left(self.env.left.clone(), self.env.init_next_left.clone());
         if let Some(left) = left {
-            self.out.init_block_left.insert(block, left);
+            let was = self.out.init_block_left.insert(block, left);
+            self.table_journal
+                .push(TableUndo::InitBlockLeft(block, was));
         }
     }
 

@@ -1,0 +1,20 @@
+union_pass.qz:57:3: error: no overload of `map` on Array[Int] matches ({ block }):
+    map(&: (T) -> U) -> Array[U]: argument `x` of m(x: Float, y: Int) -> Int expects Float but found Int
+    map() -> Enumerator[T] does not take a block
+    [1, 2].map { |e| u.m(1, e) }
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+union_pass.qz:57:24: error: argument `x` of m(x: Float, y: Int) -> Int expects Float but found Int
+    [1, 2].map { |e| u.m(1, e) }
+                         ^
+union_pass.qz:64:12: error: argument `x` of each_m(x: Float, &blk: (Int) -> Int) -> Int expects Float but found Int
+    u.each_m(1) { |i|
+             ^
+union_pass.qz:66:5: error: `.push!` would assign Array[Int | String] to `seen` of type Array[Int]
+      seen.push!(i)
+      ^^^^^^^^^^^^^
+union_pass.qz:74:20: error: argument `x` of each_m(x: Float, &blk: (Int) -> Int) -> Int expects Float but found Int
+    total = u.each_m(1) { |i: Int|
+                     ^
+union_pass.qz:88:14: error: argument `x` of pair(x: Float, &blk: ([Int, Int]) -> Int) -> Int expects Float but found Int
+    r = u.pair(1) { |a: Int, b: Int| a + b }
+               ^

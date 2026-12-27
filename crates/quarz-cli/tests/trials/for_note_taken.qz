@@ -1,0 +1,52 @@
+# A discarded check that takes a `for`'s note away (#2171, the other
+# direction of for_in_candidate.qz): the member Ca's check, which is
+# kept, notes the `for` as a loop; the candidate of Cb (and Cc) whose
+# block takes a Result is tried with the `for` a comprehension, which
+# removes the note, and is discarded (its block gives an Int, not a
+# String): the note comes back, and the candidate that is kept reads the
+# `for` as a loop again.
+#
+# sites: resolve_pretyped_once, a candidate
+def ok[T](x: T) -> Result[T, String] = Result::Ok.new(x)
+
+class Ca
+  def initialize; end
+  def m(&b: (Array[Int]) -> Int) -> Int = b.([1, 2])
+end
+
+class Cb
+  def initialize; end
+  def m(&b: (Result[Int, String]) -> String) -> String = b.(ok(5))
+  def m(&b: (Array[Int]) -> Int) -> Int = b.([7, 8]) + 100
+end
+
+class Cc
+  def initialize; end
+  def m(&b: (Array[Int]) -> Int) -> Int = b.([7, 8]) + 100
+  def m(&b: (Result[Int, String]) -> String) -> String = b.(ok(5))
+end
+
+def pass(u: Ca | Cb)
+  r = u.m do |xs|
+    for j in xs
+      puts j
+    end
+    9
+  end
+  p r
+end
+
+def pass2(u: Ca | Cc)
+  r = u.m do |xs|
+    for j in xs
+      puts j
+    end
+    9
+  end
+  p r
+end
+
+pass(Ca.new)
+pass(Cb.new)
+pass2(Ca.new)
+pass2(Cc.new)

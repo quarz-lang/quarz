@@ -1,0 +1,27 @@
+# A builder's record written by a lazily checked body inside a check
+# that is discarded: the candidate tried first converts `c` and then
+# uses the constant `A` for the first time, whose initializer is checked
+# there, once, and kept (`keep_lazy_body`). The initializers' builders
+# share their record's key (#2186), so the discard must not put the
+# record back over what `A`'s body left: `A`'s conversion at its
+# builder's last use is still warned about when the program runs (the
+# test looks for it).
+#
+# keeps a lazy body
+#
+# sites: resolve_pretyped_once, a candidate
+def pick(&blk: (Int) -> String) -> String = blk.(2)
+def pick(&blk: (String) -> Int) -> Int = blk.("s")
+B = begin
+  c = Array::Builder[Int].new
+  c << 1
+  n = pick { |x| m = c.to_a.size; A.size + x.size + m }
+  n + c.size
+end
+A = begin
+  b = Array::Builder[Int].new
+  b << 1
+  b.to_a
+end
+p B
+p A

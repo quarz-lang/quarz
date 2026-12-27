@@ -681,35 +681,11 @@ const EXEMPT: &[(&str, Why, &str)] = &[
         Why::Rewritten,
         "the typing of a call's literal arguments, before its candidates",
     ),
-    (
-        "drain_roots",
-        Why::Rewritten,
-        "the check of a local's builder as a receiver (#1576)",
-    ),
-    ("drain_locals", Why::Rewritten, "the same, per local"),
-    // Only ever added to. (`out.proc_uses`, `out.discarded` and
-    // `out.usable_after` were here: their writers go through the tables'
-    // journal since #2147 and #2148, and they are compared.)
-    (
-        "out.quoted_lits",
-        Why::RewrittenSet,
-        "the check of a constant read in a quoted block",
-    ),
-    (
-        "self_class_receivers",
-        Why::RewrittenSet,
-        "the check of `self.class`",
-    ),
-    (
-        "drain_receivers",
-        Why::RewrittenSet,
-        "the check of a call's receiver (#1576)",
-    ),
-    (
-        "symbol_on_class_object",
-        Why::RewrittenSet,
-        "the check of `&:name` on a class object",
-    ),
+    // (The sets a check only adds to were here, `out.proc_uses`,
+    // `out.discarded`, `out.usable_after`, `out.quoted_lits`,
+    // `self_class_receivers`, `symbol_on_class_object` and the three
+    // `drain_*` records: their writers go through the tables' journal,
+    // and they are compared.)
     // Logs.
     (
         "touched",

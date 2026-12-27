@@ -1,0 +1,95 @@
+# check only
+#
+# A call on a union receiver whose members convert an integer literal
+# differently (`1` a Float for Ca, an Int for Cb): the pass is given up
+# and the members are checked again with the literal kept an Int. Every
+# such program ends in an error: the expected output is the error of
+# each call, Ca's parameter refusing the Int, and, until #2166 is fixed,
+# one error that comes from what the pass given up inferred (`decided`:
+# the pass leaves the inference table as it is, a known leak the oracle
+# lists).
+#
+# sites: check_call_on, a union receiver's pass
+#
+# What the pass given up writes: in `bound`, the result type of the
+# `map` around the call (#2166's reproducer); in `decided`, the element
+# type of `seen`, an Array[Int] from Ca's block (left there: the second
+# pass reports `seen.push!(i)` against a type no check kept, #2166); in
+# `records` and `spread`, a variable declared in the block, an
+# assignment narrowing `w`, a narrowing by a test, `new`, empty
+# literals, `push!` and `put!` rebinding, a symbol given as a variant, a
+# block parameter spread from a pair. (The parameters are typed there,
+# so that the errors are the calls' own alone.)
+#
+# Skipped: a variable declared in an argument, which is an error of its
+# own on a receiver of several types.
+enum Color = Red | Green
+
+class Box[T]
+  @v: T
+  def initialize(@v: T); end
+  def v -> T = @v
+end
+
+def shade(c: Color) -> Int
+  case c
+  in Color::Red then 10
+  in Color::Green then 20
+  end
+end
+
+class Ca
+  def initialize; end
+  def m(x: Float, y: Int) -> Int = 1
+  def each_m(x: Float, &blk: (Int) -> Int) -> Int = blk.(1)
+  def pair(x: Float, &blk: ([Int, Int]) -> Int) -> Int = blk.([1, 2])
+end
+
+class Cb
+  def initialize; end
+  def m(x: Int, y: Int) -> Int = 2
+  def each_m(x: Int, &blk: (Int) -> Int) -> Int = blk.(x)
+  def pair(x: Int, &blk: ([Int, Int]) -> Int) -> Int = blk.([x, 2])
+end
+
+# #2166: the pass given up had bound `map`'s result type.
+def bound(u: Ca | Cb)
+  [1, 2].map { |e| u.m(1, e) }
+end
+
+# The pass given up had decided `seen` an Array[Int], from Ca's block.
+def decided(u: Ca | Cb)
+  w: Int | String = "s"
+  seen = []
+  u.each_m(1) { |i|
+    w = i
+    seen.push!(i)
+    1
+  }
+  p seen, w
+end
+
+def records(u: Ca | Cb, n: Int?)
+  w: Int | String | Nil = nil
+  total = u.each_m(1) { |i: Int|
+    y = i
+    w = i
+    own = []
+    own.push!(y)
+    m = {}
+    m.put!(y, Box.new(i))
+    k = n ? n + 1 : 0
+    own.size + m.size + k + shade(:green) + Box.new(y).v
+  }
+  p total, w
+end
+
+def spread(u: Ca | Cb)
+  r = u.pair(1) { |a: Int, b: Int| a + b }
+  p r
+end
+
+bound(Ca.new)
+decided(Ca.new)
+records(Cb.new, nil)
+spread(Cb.new)

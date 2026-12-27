@@ -1,0 +1,3 @@
+drain_kept.qz:22:5: warning: this copies the builder's contents, and the builder is not used again: write `drain`
+      b.to_a.size + v
+      ^^^^^^

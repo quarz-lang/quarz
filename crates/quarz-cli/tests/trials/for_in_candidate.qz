@@ -1,0 +1,101 @@
+# A `for` whose value is not used, inside a check that is discarded
+# (#2171). Checked as nested `each` calls it is noted as a loop
+# (`Output::for_loops`), which the lowering reads; the check discarded
+# around it leaves the note as it found it.
+#
+# sites: resolve_pretyped_once, a candidate; check_call_on, a union receiver's pass; check_for
+#
+# What the discarded check writes: the note of the `for`. In `cand` the
+# candidate tried first wants a String of the block, which answers an
+# Int. In `each_then_map` it gives the block an Array, where the `for`
+# is a loop, and the kept one a Result, which has no `each`: the `for`
+# is the comprehension there, and no note is to stay. `map_then_each` is
+# the other way round. In `pass` the first pass of a union receiver is
+# given up (`1` a Float for Ca's first overload, an Int for Cb). In
+# `nested` the outer `for` is tried as `each` calls and given up at its
+# `next 0`: its body's `for` is noted in the candidates of the `each`
+# and `map` calls the outer one stands for, whose block the body is.
+#
+# (A discarded check that takes a note away: for_note_taken.qz.)
+def ok[T](x: T) -> Result[T, String] = Result::Ok.new(x)
+
+def pick(x: Float, &blk: () -> String) -> Int = 1
+def pick(x: Int, &blk: () -> Int) -> Int = blk.call
+
+def src(&blk: (Array[Int]) -> String) -> String = blk.([7, 8])
+def src(&blk: (Result[Int, String]) -> Int) -> Int = blk.(ok(5))
+
+def rsrc(&blk: (Result[Int, String]) -> String) -> String = blk.(ok(5))
+def rsrc(&blk: (Array[Int]) -> Int) -> Int = blk.([7, 8])
+
+class Ca
+  def initialize; end
+  def m(x: Float, y: Integer, &b: () -> Int) -> Int = b.call
+  def m(x: Object, y: Integer, &b: () -> Int) -> Int = b.call + 100
+end
+
+class Cb
+  def initialize; end
+  def m(x: Int, y: Integer, &b: () -> Int) -> Int = b.call + 200
+end
+
+def cand
+  r = pick(2) do
+    for j in [1, 2]
+      puts j
+    end
+    9
+  end
+  p r
+end
+
+# A loop in the candidate discarded, a comprehension in the kept one.
+def each_then_map
+  s = src { |xs|
+    for j in xs
+      puts j
+    end
+    3
+  }
+  p s
+end
+
+# A comprehension in the candidate discarded, a loop in the kept one.
+def map_then_each
+  t = rsrc { |xs|
+    for j in xs
+      puts j
+    end
+    4
+  }
+  p t
+end
+
+def pass(u: Ca | Cb)
+  r = u.m(1, 2) do
+    for j in [3, 4]
+      puts j
+    end
+    9
+  end
+  p r
+end
+
+def nested(xs: Array[Int])
+  for x in xs
+    for j in [x, x + 1]
+      puts j
+    end
+    next 0 if x > 5
+    puts x
+    x
+  end
+  p xs.size
+end
+
+cand
+each_then_map
+map_then_each
+pass(Ca.new)
+pass(Cb.new)
+nested([1, 6])

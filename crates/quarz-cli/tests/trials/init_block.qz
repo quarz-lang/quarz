@@ -1,0 +1,28 @@
+# A block given to `def_initialize` that gives `super` a block, checked
+# in overload candidates that are discarded (#2173). The generators are
+# in init_block_lib.qz, where the blocks are written and checked (its
+# header says what the discarded checks write); this file runs them as
+# statements and makes the objects, as if only the candidate kept for
+# each `def_initialize` had been checked.
+#
+# sites: resolve_pretyped_once, a candidate
+require_relative "init_block_lib"
+
+class One < Parent
+  include Gen[One]
+  gen_one
+end
+
+class Two < Parent
+  include Gen[Two]
+  gen_two
+end
+
+class None < Parent
+  include Gen[None]
+  gen_none
+end
+
+p One.new([1, 2]).n
+p Two.new(3, 4).n
+p None.new.n

@@ -1,0 +1,53 @@
+# A literal argument of a method that widens its receiver's type
+# (`push[U >: T]`, `put`) is typed alone first, to see what `U` must
+# take, then checked again as the argument: the first check is undone.
+#
+# sites: widen_from_args
+#
+# What the check undone writes: variables declared in the literal (`y`,
+# `z`), assignments narrowing `w` and `n`, a narrowing by a test, `new`,
+# a block whose parameters are spread from a pair, an empty literal,
+# `push!` rebinding `own` (once: [1, 3], not [1, 3, 3]), a symbol given
+# as a variant in a call of the literal. (A symbol that is itself the
+# argument widens the array to `Color | Symbol`: it is no variant
+# there.)
+enum Color = Red | Green
+
+class Box[T]
+  @v: T
+  def initialize(@v: T); end
+  def v -> T = @v
+end
+
+def shade(c: Color) -> Int
+  case c
+  in Color::Red then 10
+  in Color::Green then 20
+  end
+end
+
+def pair(&blk: ([Int, Int]) -> Int) -> Int = blk.([1, 2])
+
+def run(n: Int?)
+  a: Array[Array[Int]] = []
+  w: Int | String = "s"
+  own = [1]
+  a.push!([(y = 1), (w = 2)])
+  p y + 1, w + 1
+  a.push!([own.push!(3).size, n ? n + 1 : 0])
+  a.push!([(n = nil).to_a.size])
+  p own, n
+  a.push!([])
+  a.push!([pair { |i, j| i + j }, shade(:green)])
+  p a
+  bs: Array[Array[Box[Int]]] = []
+  bs.push!([Box.new(4)])
+  p bs.map { |b| b.map(&:v) }
+  h: Hash[String, Array[Float]] = {}
+  h.put!("k", [])
+  h.put!("l", [(z = 2.5)])
+  p h, z
+end
+
+run(5)
+run(nil)
