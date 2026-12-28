@@ -1563,9 +1563,11 @@ impl Scheduler {
     /// the table's reference, the one the run holds (`Next::Run`'s,
     /// passed to `after_resume`) and the one its coroutine's body keeps
     /// while it runs (`adopt`'s `handle_for_body`). Then no `Task` value of it is left
-    /// anywhere, and none can be made (a joiner holds one while it
-    /// waits; a scope and a `Task.__contain` list hold their tasks'), so
-    /// nothing will read its result. Exact on this worker; a holder on
+    /// anywhere (a joiner holds one while it waits; a scope and a
+    /// `Task.__contain` list hold their tasks'), and the only way to
+    /// make one is `Task.current` in the task itself, which the caller
+    /// rules out or accepts (`Interp::task_body`), so nothing will read
+    /// its result. Exact on this worker; a holder on
     /// another worker that lets go just after makes it false-then-true,
     /// which errs to keeping the result.
     pub fn current_is_discarded(&self) -> bool {

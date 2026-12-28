@@ -18,8 +18,15 @@ end
 
 KEY = Task::Local[Loud?].new(nil)
 
+# (Each task waits for `GO`, sent once its handle is gone: a task that
+# ended as its spawner let go would be #2219's case.)
+GO = Channel[Int].new(capacity: 16)
+
 def spawn_one(n: Int)
-  Task.spawn { Loud.new(n) }
+  Task.spawn do
+    GO.receive
+    Loud.new(n)
+  end
 end
 
 # The value of a task nobody holds.
@@ -27,6 +34,7 @@ spawn_one(1)
 spawn_one(2)
 spawn_one(3)
 spawn_one(4)
+4.times { GO.send(1) }
 p [DONE.receive, DONE.receive, DONE.receive, DONE.receive].sort
 
 # The bindings a task started with, which outlive their `with` in it.
@@ -45,6 +53,48 @@ p DONE.receive
 t = Task.spawn { Loud.new(9) }
 Task.sleep(20.ms)
 p t.await.n
+# (Awaited before it ends, and held only through an array, a channel
+# and another task.)
+early = Task.spawn do
+  Task.sleep(20.ms)
+  Loud.new(11)
+end
+p early.await.n
+held = [Task.spawn { Loud.new(12) }, Task.spawn { Loud.new(13) }]
+Task.sleep(20.ms)
+p held.map { |h| h.await.n }
+through = Channel[Task[Loud]].new(capacity: 1)
+through.send(Task.spawn { Loud.new(14) })
+Task.sleep(20.ms)
+p Task.spawn { through.receive.await.n }.await
+
+# A `deinitialize` of what the task's block held, run at the task's end,
+# that hands on the task itself: that handle awaits the value.
+OUT = Channel[Task[Shareable]].new(capacity: 1)
+
+class Grab
+  include Shareable
+  @n: Int
+  def initialize(@n: Int); end
+  def n -> Int = @n
+  def deinitialize
+    OUT.send(Task.current)
+  end
+end
+
+# (The task waits until `start` has returned and let its `g` go: the
+# block's is then the last reference, released by the task.)
+def start(n: Int)
+  g = Grab.new(n)
+  Task.spawn do
+    GO.receive
+    g.n + 41
+  end
+end
+start(1)
+GO.send(1)
+p OUT.receive.await
+
 f = Task.spawn do
   raise ArgumentError, "kept" if KEY.value.nil?
   Loud.new(10)

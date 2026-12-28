@@ -2593,17 +2593,25 @@ impl Interp {
             // worker. An exception stays stored, as before. (Whoever lets
             // the handle go on another worker after this test still
             // releases the value there: #2219.)
+            //
+            // The block's and the bindings' `deinitialize`s run before the
+            // handle is counted: one of them may take a handle of this
+            // very task (`Task.current`) and pass it on, and that one
+            // awaits the value. A `deinitialize` that does so in the run
+            // after the value was given up (the value's own, or any
+            // other the worker has queued by then) gets a task whose
+            // value is nil: the value is the one being finalized.
             let r = if crate::deinit::enabled() {
                 drop(me.bindings.take());
-                let r = match r {
+                me.finalize_pending();
+                match r {
                     Ok(v) if me.sched.borrow().current_is_discarded() => {
                         drop(v);
+                        me.finalize_pending();
                         Ok(Value::Nil)
                     }
                     r => r,
-                };
-                me.finalize_pending();
-                r
+                }
             } else {
                 r
             };
