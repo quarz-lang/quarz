@@ -179,7 +179,9 @@ impl<'f> RegLive<'f> {
         live
     }
 
-    /// `r` live at each block's entry: a fixpoint, as `liveness`'s.
+    /// Each block's predecessors (a handler's are the blocks it covers)
+    /// and, for each register, the blocks that read it, in block order:
+    /// what `solve` walks.
     fn edges_of(&self) -> Edges {
         let mut preds: Vec<Vec<BlockId>> = vec![Vec::new(); self.f.blocks.len()];
         let mut readers: Vec<Vec<BlockId>> = vec![Vec::new(); self.f.nregs as usize];
@@ -204,6 +206,7 @@ impl<'f> RegLive<'f> {
         (preds, readers)
     }
 
+    /// `r` live at each block's entry: a fixpoint, as `liveness`'s.
     fn solve(&self, r: Reg) -> Vec<bool> {
         let (preds, readers) = self.edges.as_ref().expect("made before the first solve");
         // The least solution, from the blocks that read `r` back through
