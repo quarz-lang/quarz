@@ -1637,7 +1637,7 @@ impl Interp {
         // when the object goes, where no binding of the releasing task's
         // means anything to it.
         let bindings = self.bindings.take();
-        crate::deinit::run(|obj| {
+        crate::deinit::run(self.current_task_id.get(), |obj| {
             let Some(mid) = self.deinitializer(obj.class) else {
                 return;
             };

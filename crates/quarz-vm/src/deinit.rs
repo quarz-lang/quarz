@@ -9,9 +9,11 @@
 //! released on a worker is finalized on it.
 
 use std::cell::{Cell, RefCell};
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use crate::rc::Rc;
+use crate::sched::TaskId;
 use crate::value::Object;
 use quarz_ir::ClassId;
 
@@ -34,25 +36,32 @@ pub static QUEUED: Queued = Queued(AtomicU32::new(0));
 /// A thread's queue, counted in `QUEUED`: an object entering adds one,
 /// one leaving (run, or left to leak with a program's), takes one, and
 /// what is left at the thread's end is taken off with it.
-struct Queue(Vec<Rc<Object>>);
+struct Queue(VecDeque<Rc<Object>>);
 
 impl Queue {
     fn push(&mut self, obj: Rc<Object>) {
-        self.0.push(obj);
+        self.0.push_back(obj);
         QUEUED.0.fetch_add(1, Ordering::Relaxed);
     }
 
     /// Everything queued, now out of the count.
-    fn take(&mut self) -> Vec<Rc<Object>> {
+    fn take(&mut self) -> VecDeque<Rc<Object>> {
         let all = std::mem::take(&mut self.0);
         uncount(all.len());
         all
     }
 
+    /// The object queued first, now out of the count.
+    fn next(&mut self) -> Option<Rc<Object>> {
+        let first = self.0.pop_front()?;
+        uncount(1);
+        Some(first)
+    }
+
     /// The objects `keep` answers false for, out of the count.
     fn take_unless(&mut self, keep: impl Fn(&Rc<Object>) -> bool) -> Vec<Rc<Object>> {
         let (kept, out): (Vec<_>, Vec<_>) = std::mem::take(&mut self.0).into_iter().partition(keep);
-        self.0 = kept;
+        self.0 = kept.into();
         uncount(out.len());
         out
     }
@@ -75,11 +84,19 @@ thread_local! {
     /// Per class id: whether it (or an ancestor) defines `deinitialize`
     /// (set by this thread's interpreter; empty on other threads).
     static CLASSES: RefCell<Vec<bool>> = const { RefCell::new(Vec::new()) };
-    static QUEUE: RefCell<Queue> = const { RefCell::new(Queue(Vec::new())) };
+    static QUEUE: RefCell<Queue> = const { RefCell::new(Queue(VecDeque::new())) };
     static PENDING: Cell<bool> = const { Cell::new(false) };
-    /// The queue is being run (one that runs deinitializers does not
-    /// start another run from inside one).
-    static RUNNING: Cell<bool> = const { Cell::new(false) };
+    /// How many tasks are running the queue on this thread (`RUNNERS`'
+    /// length): 0 but inside a run, so `pending` reads the list only
+    /// then.
+    static RUNNING: Cell<u32> = const { Cell::new(0) };
+    /// The tasks that are running the queue (one that runs
+    /// deinitializers does not start another run from inside one). Per
+    /// task, not per thread (#1949): while a `deinitialize` waits, its
+    /// task is suspended inside its run, and the other tasks of the
+    /// worker go on finalizing what they release at their own points. A
+    /// task stays on its worker, so it finds itself here when it resumes.
+    static RUNNERS: RefCell<Vec<TaskId>> = const { RefCell::new(Vec::new()) };
     /// The program whose objects are queued (`set_classes`).
     static PROGRAM: Cell<u64> = const { Cell::new(0) };
 }
@@ -100,7 +117,7 @@ pub fn set_classes(classes: Vec<bool>, program: u64) {
         ANY.store(true, Ordering::Relaxed);
     }
     let before = PROGRAM.with(|p| p.get());
-    if before != program && !RUNNING.with(|r| r.get()) {
+    if before != program && RUNNING.with(|r| r.get()) == 0 {
         // (Nothing to look at for the thread's first program.)
         if before != 0 {
             if crate::cycles::candidates() != 0 {
@@ -157,27 +174,50 @@ pub fn enabled() -> bool {
     ANY.load(Ordering::Relaxed)
 }
 
-/// Whether objects wait for their `deinitialize` and none is running.
+/// Whether objects wait for their `deinitialize` and task `task` (the
+/// one asking) is not running the queue already.
 #[inline(always)]
-pub fn pending() -> bool {
-    ANY.load(Ordering::Relaxed) && PENDING.with(|p| p.get()) && !RUNNING.with(|r| r.get())
+pub fn pending(task: TaskId) -> bool {
+    ANY.load(Ordering::Relaxed)
+        && PENDING.with(|p| p.get())
+        && (RUNNING.with(|r| r.get()) == 0 || !runs(task))
+}
+
+/// Whether `task` is inside a run of the queue.
+#[cold]
+#[inline(never)]
+fn runs(task: TaskId) -> bool {
+    RUNNERS.with(|r| r.borrow().contains(&task))
 }
 
 /// Run `f` on each queued object (in the order they were released,
-/// including those released meanwhile), unless a run is in progress.
-pub fn run(mut f: impl FnMut(Rc<Object>)) {
-    if RUNNING.with(|r| r.replace(true)) {
+/// including those released meanwhile), as task `task`, unless that task
+/// is running the queue already. One object at a time: where `f`
+/// suspends the task (a `deinitialize` that waits), what is queued
+/// behind stays in the queue for the worker's other tasks to run.
+pub fn run(task: TaskId, mut f: impl FnMut(Rc<Object>)) {
+    if RUNNING.with(|r| r.get()) != 0 && runs(task) {
         return;
     }
-    loop {
-        let batch = QUEUE.with(|q| q.borrow_mut().take());
-        if batch.is_empty() {
-            break;
-        }
-        for obj in batch {
-            f(obj);
+    // (Left by the guard on a panic's way out too.)
+    struct Runner(TaskId);
+    impl Drop for Runner {
+        fn drop(&mut self) {
+            let _ = RUNNERS.try_with(|r| {
+                let mut r = r.borrow_mut();
+                if let Some(i) = r.iter().position(|t| *t == self.0) {
+                    r.swap_remove(i);
+                }
+            });
+            let _ = RUNNING.try_with(|n| n.set(n.get().saturating_sub(1)));
         }
     }
+    RUNNERS.with(|r| r.borrow_mut().push(task));
+    RUNNING.with(|n| n.set(n.get() + 1));
+    let _runner = Runner(task);
+    while let Some(obj) = QUEUE.with(|q| q.borrow_mut().next()) {
+        f(obj);
+    }
+    // (Empty now; another task's run may have said so already.)
     PENDING.with(|p| p.set(false));
-    RUNNING.with(|r| r.set(false));
 }

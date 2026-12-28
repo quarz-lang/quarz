@@ -14,11 +14,11 @@ fn program(name: &str) -> PathBuf {
         .join(name)
 }
 
-fn on_vm(path: &Path) -> Output {
+fn on_vm(path: &Path, workers: &str) -> Output {
     Command::new(env!("CARGO_BIN_EXE_quarz"))
         .arg("run")
         .arg(path)
-        .env("QUARZ_THREADS", "4")
+        .env("QUARZ_THREADS", workers)
         .output()
         .expect("run quarz")
 }
@@ -52,24 +52,36 @@ fn compile(path: &Path) -> (PathBuf, PathBuf) {
 /// Run `name` on the VM and compiled, `RUNS` times each, and check each
 /// run with `check`.
 fn check_runs(name: &str, check: impl Fn(&Output, &str)) {
+    check_runs_with(name, "4", check)
+}
+
+/// `check_runs` with `workers` worker threads.
+fn check_runs_with(name: &str, workers: &str, check: impl Fn(&Output, &str)) {
     let path = program(name);
     for i in 0..RUNS {
-        check(&on_vm(&path), &format!("{name} on the VM, run {i}"));
+        check(
+            &on_vm(&path, workers),
+            &format!("{name} on the VM with {workers}, run {i}"),
+        );
     }
     let (dir, exe) = compile(&path);
     for i in 0..RUNS {
         let out = Command::new(&exe)
-            .env("QUARZ_THREADS", "4")
+            .env("QUARZ_THREADS", workers)
             .output()
             .expect("run the executable");
-        check(&out, &format!("{name} compiled, run {i}"));
+        check(&out, &format!("{name} compiled with {workers}, run {i}"));
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
 
 fn prints_its_out(name: &str) {
+    prints_its_out_with(name, "4")
+}
+
+fn prints_its_out_with(name: &str, workers: &str) {
     let want = std::fs::read_to_string(program(name).with_extension("out")).unwrap();
-    check_runs(name, |out, what| {
+    check_runs_with(name, workers, |out, what| {
         assert!(
             out.status.success(),
             "{what} failed: {}",
@@ -114,6 +126,15 @@ fn scopes_cancellation_and_exceptions_between_workers() {
 #[test]
 fn a_failing_child_cancels_its_scopes_block_across_workers() {
     prints_its_out("scope_body_cancel.qz");
+}
+
+/// #1949: while a `deinitialize` waits, the other tasks of its worker
+/// finalize what they release; with one worker, where every task shares
+/// the queue, and with four.
+#[test]
+fn a_waiting_deinitialize_does_not_hold_other_tasks_finalizations() {
+    prints_its_out_with("deinit_waits_1949.qz", "1");
+    prints_its_out_with("deinit_waits_1949.qz", "4");
 }
 
 #[test]
