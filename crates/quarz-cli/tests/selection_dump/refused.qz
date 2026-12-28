@@ -1,0 +1,5 @@
+# The selection dump of a program that is refused: the calls refused,
+# and what the others resolved to.
+s = "a"
+s.nope(1)
+s.size

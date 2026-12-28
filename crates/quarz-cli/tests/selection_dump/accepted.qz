@@ -1,0 +1,73 @@
+# The selection dump (`QUARZ_DUMP_CALLS`) of a program that checks.
+# Not here: `instance_exec` with keywords, a conflict (a union's, a
+# logical call's, an interpolation's), a logical call's table, `varied`,
+# `not`, `not builtin`, `lexical`, `static type_args`.
+class A
+  attr_accessor :n
+  var @n: Int = 0
+
+  def f(x: Int) -> String = "i"
+  def f(x: String) -> String = "s"
+end
+
+class B
+  def initialize(@k: Int); end
+
+  def f(x: Int) -> String = "b"
+  override def to_s -> String = super
+end
+
+def pick(u: A | B) -> String = u.f(1)
+
+a = A.new
+b = B.new(1)
+a.f(1)
+a.f("x")
+a.n += 2
+pick(b)
+g = ->(x: Int) { x }
+g.call(1)
+o: Object = a
+o.is_a?(A)
+o.as(A)
+o.as?(B)
+raise ArgumentError, "x" if a.n > 9
+raise "y" if a.n > 9
+raise SystemExit if a.n > 9
+
+class Cond
+  def ||(&other: () -> Cond) -> Cond = self
+end
+
+class H
+  attr_accessor :c
+  var @c: Cond = Cond.new
+end
+
+h = H.new
+h.c ||= Cond.new
+names = [a].map(&:n)
+ids = [1].map { |v| v }
+
+class N
+  def ! -> Int = 1
+end
+
+m: N | Int = N.new
+!m
+
+module Loud
+  extension A
+    def to_s -> String = "A!"
+    def ==(other: A) -> Bool = true
+  end
+end
+
+using Loud
+"#{a}"
+a != a
+
+class Outer
+  def tag -> Int = 1
+  def run -> Int = N.new.instance_exec { tag }
+end
