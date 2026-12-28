@@ -1,0 +1,68 @@
+# An object queued behind one whose `deinitialize` waits is not held by
+# the waiting task's run (#1949): the run takes one object at a time, so
+# with one worker another task's finalize point runs it. `Hold`'s fields
+# are released together, `Slow` first. (One worker, as every fixture
+# runs: with several, the object stays on the worker that released it
+# until a task there reaches a point; `threads/deinit_waits_1949.qz` has
+# what holds for any number.)
+class Slow
+  include Shareable
+  @started: Channel[Int]
+  @gate: Channel[Int]
+  def initialize(@started: Channel[Int], @gate: Channel[Int]); end
+  def deinitialize
+    puts "Slow starts"
+    @started.send(1)
+    @gate.receive
+    puts "Slow ends"
+  end
+  def go -> Task[Int]
+    Task.spawn do
+      hash
+      0
+    end
+  end
+end
+
+class Loud
+  include Shareable
+  @n: Int
+  def initialize(@n: Int); end
+  def deinitialize
+    puts "Loud #{@n} released"
+  end
+  def go -> Task[Int]
+    Task.spawn { @n }
+  end
+end
+
+class Hold
+  include Shareable
+  @a: Slow
+  @b: Loud
+  def initialize(@a: Slow, @b: Loud); end
+end
+
+def local(n: Int) -> Int
+  l = Loud.new(n)
+  l.hash
+  n
+end
+
+# Released together, the waiting one first: the one behind it stays in
+# the queue, for another task's point.
+def pair(started: Channel[Int], gate: Channel[Int]) -> Task[Int]
+  Task.spawn do
+    h = Hold.new(Slow.new(started, gate), Loud.new(5))
+    h.hash
+    2
+  end
+end
+
+started = Channel[Int].new(capacity: 1)
+gate = Channel[Int].new(capacity: 1)
+u = pair(started, gate)
+started.receive
+puts local(4)
+gate.send(1)
+puts u.await

@@ -1147,7 +1147,7 @@ pub fn run_on_thread(
     };
     // What did not cross (an object with a `deinitialize`, refused) was
     // released here: its `deinitialize` runs now, with this job's output.
-    if crate::deinit::pending() {
+    if crate::deinit::pending(|| interp.finalizing_task()) {
         interp.run_deinitializers();
     }
     interp.flush();

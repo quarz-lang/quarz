@@ -123,7 +123,7 @@ pub unsafe extern "C" fn qz_disown(p: *mut Value) {
 /// `rt` must be the running interpreter.
 #[no_mangle]
 pub unsafe extern "C" fn qz_finalize(rt: *const Interp) {
-    if crate::deinit::pending() {
+    if crate::deinit::pending(|| (*rt).finalizing_task()) {
         let rt = &*rt;
         // A flow on its way out of a function (#1232) is parked: set
         // aside while the deinitializers run (a raising one parks and

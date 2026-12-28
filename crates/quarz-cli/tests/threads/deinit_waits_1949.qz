@@ -1,0 +1,54 @@
+# A `deinitialize` that waits suspends its task inside its run of the
+# worker's queue; the other tasks of that worker still finalize what they
+# release at their own points (#1949): the guard of the run is the
+# task's, not the thread's. Each step below waits for the one before, so
+# the output is the same with one worker (where every task shares the
+# queue) and with several. (What is queued behind the waiting object:
+# `fixtures/deinit_waits_queue_1949.qz`, one worker.)
+class Slow
+  include Shareable
+  @started: Channel[Int]
+  @gate: Channel[Int]
+  def initialize(@started: Channel[Int], @gate: Channel[Int]); end
+  def deinitialize
+    puts "Slow starts"
+    @started.send(1)
+    @gate.receive
+    puts "Slow ends"
+  end
+  def go -> Task[Int]
+    Task.spawn do
+      hash
+      0
+    end
+  end
+end
+
+class Loud
+  include Shareable
+  @n: Int
+  def initialize(@n: Int); end
+  def deinitialize
+    puts "Loud #{@n} released"
+  end
+  def go -> Task[Int]
+    Task.spawn { @n }
+  end
+end
+
+def local(n: Int) -> Int
+  l = Loud.new(n)
+  l.hash
+  n
+end
+
+started = Channel[Int].new(capacity: 1)
+gate = Channel[Int].new(capacity: 1)
+t = Slow.new(started, gate).go
+started.receive
+# While `Slow#deinitialize` waits: another task's end, and this task's
+# own call.
+puts Loud.new(2).go.await
+puts local(3)
+gate.send(1)
+puts t.await

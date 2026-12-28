@@ -88,6 +88,49 @@ fn a_failed_inputs_constant_does_not_refuse_a_later_statement() {
     );
 }
 
+/// #1949: the guard of the `deinitialize` queue's run is the task's,
+/// and a task an earlier input spawned is still that task when a later
+/// input's interpreter resumes it (the scheduler's id, not the
+/// interpreter's last): while `Slow#deinitialize` waits, another task of
+/// an earlier input finalizes what it releases at its own points, and a
+/// `deinitialize` resumed by a later input starts no run inside itself.
+#[test]
+fn a_waiting_deinitialize_across_inputs() {
+    let (_, printed) = values(&[
+        "class Slow; include Shareable; @started: Channel[Int]; @gate: Channel[Int]; def initialize(@started: Channel[Int], @gate: Channel[Int]); end; def deinitialize; puts \"Slow starts\"; @started.send(1); @gate.receive; puts \"Slow ends\"; end; def go -> Task[Int]; Task.spawn { hash; 0 }; end; end",
+        "class Loud; include Shareable; @n: Int; def initialize(@n: Int); end; def deinitialize; puts \"Loud #{@n} released\"; end; end",
+        "started = Channel[Int].new(capacity: 1)",
+        "gate = Channel[Int].new(capacity: 1)",
+        "go = Channel[Int].new(capacity: 1)",
+        "done = Channel[Int].new(capacity: 1)",
+        "def local(n: Int) -> Int; l = Loud.new(n); l.hash; n; end",
+        "t = Slow.new(started, gate).go; u = Task.spawn { go.receive; x = local(2); puts \"after local\"; x + local(3) }; 1",
+        "started.receive",
+        "go.send(1)",
+        "puts u.await",
+        "gate.send(1)",
+        "puts t.await",
+    ]);
+    assert_eq!(
+        printed,
+        "Slow starts\nLoud 2 released\nafter local\nLoud 3 released\n5\nSlow ends\n0\n"
+    );
+    let (_, printed) = values(&[
+        "class Loud; include Shareable; @n: Int; def initialize(@n: Int); end; def deinitialize; puts \"Loud #{@n} starts\"; if @n < 53; l = Loud.new(@n + 1); l.hash; end; puts \"Loud #{@n} ends\"; end; end",
+        "def local(n: Int) -> Int; l = Loud.new(n); l.hash; n; end",
+        "class Slow; include Shareable; @started: Channel[Int]; @gate: Channel[Int]; def initialize(@started: Channel[Int], @gate: Channel[Int]); end; def deinitialize; puts \"Slow starts\"; @started.send(1); @gate.receive; puts local(50); puts \"Slow ends\"; end; def go -> Task[Int]; Task.spawn { hash; 0 }; end; end",
+        "started = Channel[Int].new(capacity: 1)",
+        "gate = Channel[Int].new(capacity: 1)",
+        "t = Slow.new(started, gate).go; started.receive",
+        "gate.send(1)",
+        "puts t.await",
+    ]);
+    assert_eq!(
+        printed,
+        "Slow starts\n50\nSlow ends\nLoud 50 starts\nLoud 50 ends\nLoud 51 starts\nLoud 51 ends\nLoud 52 starts\nLoud 52 ends\nLoud 53 starts\nLoud 53 ends\n0\n"
+    );
+}
+
 /// #1417, decided (1): an input declaring a subclass of `Random` is
 /// refused once, at the superclass, and the session goes on.
 #[test]

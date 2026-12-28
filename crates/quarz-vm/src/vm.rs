@@ -948,7 +948,7 @@ impl Interp {
                         }
                         Inst::Release { src } => {
                             put(&mut regs[*src as usize], Value::Nil);
-                            if crate::deinit::pending() {
+                            if crate::deinit::pending(|| self.finalizing_task()) {
                                 self.run_deinitializers();
                             }
                             continue;
@@ -1595,7 +1595,7 @@ impl Interp {
                 for r in &mut regs[*from as usize..*to as usize] {
                     *r = Value::Nil;
                 }
-                if crate::deinit::pending() {
+                if crate::deinit::pending(|| self.finalizing_task()) {
                     self.run_deinitializers();
                 }
             }
@@ -1925,7 +1925,7 @@ impl Interp {
     #[cold]
     #[inline(never)]
     pub(crate) fn finalize_pending(&self) {
-        if crate::deinit::pending() {
+        if crate::deinit::pending(|| self.finalizing_task()) {
             self.run_deinitializers();
         }
     }
@@ -1998,7 +1998,7 @@ impl Interp {
             Err(flow @ Flow::Raise(_)) => !self.defers_finalize(flow),
             Err(_) => false,
         };
-        if ended && crate::deinit::pending() {
+        if ended && crate::deinit::pending(|| self.finalizing_task()) {
             self.run_deinitializers();
         }
         r
