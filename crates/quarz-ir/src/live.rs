@@ -93,6 +93,9 @@ pub fn liveness(f: &Function) -> Vec<Vec<Vec<bool>>> {
         .collect()
 }
 
+/// `RegLive`'s `edges`: per block, per register.
+type Edges = (Vec<Vec<BlockId>>, Vec<Vec<BlockId>>);
+
 /// One register's liveness at a time, solved when first asked for: what
 /// `liveness` says of that register, without `liveness`'s set of every
 /// register at every instruction, which grows with the product of a
@@ -102,12 +105,17 @@ pub fn liveness(f: &Function) -> Vec<Vec<Vec<bool>>> {
 pub struct RegLive<'f> {
     f: &'f Function,
     uses_defs: Vec<Vec<(Regs, Regs)>>,
+    /// For the solver, made at the first question: the blocks that go to
+    /// each block (by its end, or to it as their handler), and the blocks
+    /// that read each register (an instruction's operand, the
+    /// terminator's), ascending.
+    edges: Option<Edges>,
     live_in: rustc_hash::FxHashMap<Reg, Vec<bool>>,
 }
 
 impl<'f> RegLive<'f> {
     pub fn new(f: &'f Function) -> RegLive<'f> {
-        let uses_defs = f
+        let uses_defs: Vec<Vec<(Regs, Regs)>> = f
             .blocks
             .iter()
             .map(|blk| blk.insts.iter().map(|i| (i.uses(), i.defs())).collect())
@@ -115,6 +123,7 @@ impl<'f> RegLive<'f> {
         RegLive {
             f,
             uses_defs,
+            edges: None,
             live_in: rustc_hash::FxHashMap::default(),
         }
     }
@@ -138,6 +147,7 @@ impl<'f> RegLive<'f> {
         RegLive {
             f,
             uses_defs: self.uses_defs,
+            edges: self.edges,
             live_in: self.live_in,
         }
     }
@@ -147,6 +157,9 @@ impl<'f> RegLive<'f> {
     /// `liveness(f)[b][i][r]`.
     pub fn live_before(&mut self, b: usize, i: usize, r: Reg) -> bool {
         if !self.live_in.contains_key(&r) {
+            if self.edges.is_none() {
+                self.edges = Some(self.edges_of());
+            }
             let solved = self.solve(r);
             self.live_in.insert(r, solved);
         }
@@ -166,18 +179,48 @@ impl<'f> RegLive<'f> {
         live
     }
 
+    /// Each block's predecessors (a handler's are the blocks it covers)
+    /// and, for each register, the blocks that read it, in block order:
+    /// what `solve` walks.
+    fn edges_of(&self) -> Edges {
+        let mut preds: Vec<Vec<BlockId>> = vec![Vec::new(); self.f.blocks.len()];
+        let mut readers: Vec<Vec<BlockId>> = vec![Vec::new(); self.f.nregs as usize];
+        for (b, blk) in self.f.blocks.iter().enumerate() {
+            let b = b as BlockId;
+            // (Its handler among them. Blocks come in order, so one that
+            // names a target twice is the list's last.)
+            for s in successors(blk) {
+                if preds[s as usize].last() != Some(&b) {
+                    preds[s as usize].push(b);
+                }
+            }
+            let read = self.uses_defs[b as usize]
+                .iter()
+                .flat_map(|(u, _)| u.iter().copied());
+            for r in read.chain(blk.term.uses()) {
+                if readers[r as usize].last() != Some(&b) {
+                    readers[r as usize].push(b);
+                }
+            }
+        }
+        (preds, readers)
+    }
+
     /// `r` live at each block's entry: a fixpoint, as `liveness`'s.
     fn solve(&self, r: Reg) -> Vec<bool> {
+        let (preds, readers) = self.edges.as_ref().expect("made before the first solve");
+        // The least solution, from the blocks that read `r` back through
+        // those that go to a block it is live into: a block is looked at
+        // again only when one it goes to changed (a register read in a
+        // few blocks of a large function costs those blocks, not the
+        // function, #2162).
         let mut live_in = vec![false; self.f.blocks.len()];
-        let mut changed = true;
-        while changed {
-            changed = false;
-            for b in (0..live_in.len()).rev() {
-                let v = self.scan(&live_in, b, 0, r);
-                if v != live_in[b] {
-                    live_in[b] = v;
-                    changed = true;
-                }
+        let mut work: Vec<BlockId> = readers[r as usize].clone();
+        while let Some(b) = work.pop() {
+            let b = b as usize;
+            if !live_in[b] && self.scan(&live_in, b, 0, r) {
+                live_in[b] = true;
+                work.extend(&preds[b]);
             }
         }
         live_in
