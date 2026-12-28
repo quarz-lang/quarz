@@ -137,6 +137,16 @@ fn a_waiting_deinitialize_does_not_hold_other_tasks_finalizations() {
     prints_its_out_with("deinit_waits_1949.qz", "4");
 }
 
+/// #1948: a task nobody holds releases its value, and every task its
+/// bindings, inside itself, so their `deinitialize`s run with it on any
+/// number of workers; a held task keeps its value, and an exception
+/// stays stored.
+#[test]
+fn a_discarded_tasks_value_and_bindings_are_released_in_it() {
+    prints_its_out_with("discarded_task_1948.qz", "1");
+    prints_its_out_with("discarded_task_1948.qz", "4");
+}
+
 #[test]
 fn a_task_suspended_in_a_native_with_borrowed_arguments() {
     prints_its_out("borrowed_args.qz");

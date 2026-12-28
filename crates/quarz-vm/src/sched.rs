@@ -1559,6 +1559,24 @@ impl Scheduler {
         }
     }
 
+    /// Whether nothing but this worker holds the running task's handle:
+    /// the table's reference, the one the run holds (`Next::Run`'s,
+    /// passed to `after_resume`) and the one its coroutine's body keeps
+    /// while it runs (`adopt`'s `handle_for_body`). Then no `Task` value of it is left
+    /// anywhere, and none can be made (a joiner holds one while it
+    /// waits; a scope and a `Task.__contain` list hold their tasks'), so
+    /// nothing will read its result. Exact on this worker; a holder on
+    /// another worker that lets go just after makes it false-then-true,
+    /// which errs to keeping the result.
+    pub fn current_is_discarded(&self) -> bool {
+        const OURS: usize = 3;
+        let Some(task) = self.current.and_then(|id| self.tasks.get(&id)) else {
+            return false;
+        };
+        debug_assert!(Rc::strong_count(task) >= OURS);
+        Rc::strong_count(task) == OURS
+    }
+
     /// The task being run, if one is (none between two tasks, and
     /// after a worker job's last).
     pub fn current_id(&self) -> Option<TaskId> {

@@ -1,0 +1,56 @@
+# A task that was spawned and let go: when it ends, nobody can read its
+# value, and its `Task::Local` bindings are its own. Both are released
+# inside the task, so a `deinitialize` in them runs as part of it, on any
+# number of workers (#1948), not when a later task happens to run on its
+# worker, which may be never. Each `deinitialize` reports on a channel the
+# main task waits on: on main, with four workers, the waits never end.
+DONE = Channel[Int].new(capacity: 16)
+
+class Loud
+  include Shareable
+  @n: Int
+  def initialize(@n: Int); end
+  def n -> Int = @n
+  def deinitialize
+    DONE.send(@n)
+  end
+end
+
+KEY = Task::Local[Loud?].new(nil)
+
+def spawn_one(n: Int)
+  Task.spawn { Loud.new(n) }
+end
+
+# The value of a task nobody holds.
+spawn_one(1)
+spawn_one(2)
+spawn_one(3)
+spawn_one(4)
+p [DONE.receive, DONE.receive, DONE.receive, DONE.receive].sort
+
+# The bindings a task started with, which outlive their `with` in it.
+gate = Channel[Int].new(capacity: 1)
+KEY.with(Loud.new(5)) do
+  Task.spawn do
+    gate.receive
+    0
+  end
+end
+gate.send(1)
+p DONE.receive
+
+# A task whose handle is held keeps its value for `await`, and an
+# exception stays the task's result.
+t = Task.spawn { Loud.new(9) }
+Task.sleep(20.ms)
+p t.await.n
+f = Task.spawn do
+  raise ArgumentError, "kept" if KEY.value.nil?
+  Loud.new(10)
+end
+begin
+  p f.await.n
+rescue ArgumentError => e
+  p e.message
+end
