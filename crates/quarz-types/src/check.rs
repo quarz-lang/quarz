@@ -167,6 +167,9 @@ pub struct Output {
     pub outer_self_depths: FxHashMap<NodeId, u32>,
     /// Calls whose block literal is checked with a receiver
     /// (`T.() -> R`): a quoted tree counts them for `SelfRef(depth)`.
+    /// Also the `&&`/`||` of a type with its own, whose made-up call
+    /// (`logical_calls`) has the node's id and its right side as the
+    /// block.
     #[serde(default)]
     pub receiver_blocks: rustc_hash::FxHashSet<NodeId>,
     /// Calls on a union receiver whose members answer with different
