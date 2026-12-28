@@ -2583,9 +2583,38 @@ impl Interp {
             // unwound to its base, so a stack exhaustion's deferral
             // (`defers_finalize`) has nothing to wait for.
             drop(closure);
-            if crate::deinit::enabled() {
+            // What nobody can read once the task has ended goes here too,
+            // inside the task (#1948, decided 2026-12-28): its
+            // `Task::Local` bindings always, and its value when no one
+            // holds its handle (a task spawned and let go: nothing can
+            // await it). Left in the handle they were released by the
+            // scheduler after the task's last finalize point, and their
+            // `deinitialize`s ran only when a later task ran on this
+            // worker. An exception stays stored, as before. (Whoever lets
+            // the handle go on another worker after this test still
+            // releases the value there: #2219.)
+            //
+            // The block's and the bindings' `deinitialize`s run before the
+            // handle is counted: one of them may take a handle of this
+            // very task (`Task.current`) and pass it on, and that one
+            // awaits the value. A `deinitialize` that does so in the run
+            // after the value was given up (the value's own, or any
+            // other the worker has queued by then) gets a task whose
+            // value is nil: the value is the one being finalized.
+            let r = if crate::deinit::enabled() {
+                drop(me.bindings.take());
                 me.finalize_pending();
-            }
+                match r {
+                    Ok(v) if me.sched.borrow().current_is_discarded() => {
+                        drop(v);
+                        me.finalize_pending();
+                        Ok(Value::Nil)
+                    }
+                    r => r,
+                }
+            } else {
+                r
+            };
             match r {
                 Ok(v) => TaskExit::Result(TaskResult::Value(v)),
                 // An `exit` nothing rescued in the task: like any exception,
