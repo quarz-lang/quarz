@@ -1187,6 +1187,22 @@ enum TableMember {
     Proc,
 }
 
+/// What the checks of a call in a quoted block found (#2192, decided
+/// 2026-12-28): a call no check of which looked a method up is refused
+/// there, as the tree's `Call` and `SafeCall` name one. Best effort: a
+/// call that reaches the lowering without a method by a route not noted
+/// has nil in the tree's `method`, as before.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+enum DeadCall {
+    /// Some check found a receiver the call is made on.
+    No,
+    /// Every one found an `&.` on a receiver that is `Nil` alone.
+    AlwaysNil,
+    /// Every one found a receiver of type `Nothing`: the call is never
+    /// reached (or one found `Nil` alone, the others this).
+    Unreached,
+}
+
 /// An entry of `Checker::table_journal`: a node's table and conflict
 /// flag before a change.
 #[derive(Debug, serde::Serialize, serde::Deserialize)]
@@ -1214,6 +1230,8 @@ enum TableUndo {
     CoveringCase(NodeId),
     /// An `&.`'s `Checker::safe_nav_never` entry before a check changed it.
     SafeNav(NodeId, Option<(u32, Span, bool)>),
+    /// A call's `Checker::quoted_dead` entry before a check changed it.
+    QuotedDead(NodeId, Option<(u32, Span, DeadCall)>),
     /// A call's `Output::quoted_blocks` entry and `Checker::quoted_seen`
     /// before a check changed them (docs/14 §6).
     Quoted(
@@ -1934,6 +1952,12 @@ pub struct Checker {
     /// (`safe_nav_may_skip`), with where it is (#1553): an error once the
     /// check ends (`flush_ambiguous`) only if all of them did.
     safe_nav_never: HashMap<NodeId, (u32, Span, bool)>,
+    /// The calls inside a quoted block, by node: whether
+    /// every check that is kept found one that calls nothing
+    /// (`DeadCall`), with the file and the span. An error when the check
+    /// ends (`flush_ambiguous`): no method was looked up, so the quoted
+    /// tree would have none to name (#2192).
+    quoted_dead: HashMap<NodeId, (u32, Span, DeadCall)>,
     /// How many of `world.static_stmts` have been checked (and run):
     /// the extra units of a test run add theirs later.
     static_done: Vec<bool>,
@@ -2309,6 +2333,7 @@ impl Checker {
             block_callee: None,
             quoted_conflicts: HashMap::default(),
             safe_nav_never: HashMap::default(),
+            quoted_dead: HashMap::default(),
             repl_unit: None,
             recording_span: Span::empty(0),
             symbol_on_class_object: Default::default(),
@@ -4263,6 +4288,7 @@ impl Checker {
         self.quoted_seen.clear();
         self.quoted_conflicts.clear();
         self.safe_nav_never.clear();
+        self.quoted_dead.clear();
         self.table_journal.clear();
     }
 
@@ -4364,6 +4390,12 @@ impl Checker {
                     match before {
                         Some(e) => self.safe_nav_never.insert(id, e),
                         None => self.safe_nav_never.remove(&id),
+                    };
+                }
+                TableUndo::QuotedDead(id, before) => {
+                    match before {
+                        Some(e) => self.quoted_dead.insert(id, e),
+                        None => self.quoted_dead.remove(&id),
                     };
                 }
                 TableUndo::Quoted(id, blocks, seen, conflict) => {
@@ -4719,6 +4751,35 @@ impl Checker {
                 "`&.` on a receiver that cannot be nil: write `.`",
                 span,
             );
+        }
+        // The calls in a quoted block every check of which found to call
+        // nothing (#2192), the innermost first: one that an error is
+        // already reported in or around is left (its receiver's own
+        // error, the inner link of an `&.` chain, the call it is an
+        // argument of), as that error is why, or the program is refused
+        // by it anyway.
+        let mut dead: Vec<(u32, Span, DeadCall)> = std::mem::take(&mut self.quoted_dead)
+            .into_values()
+            .filter(|(_, _, d)| *d != DeadCall::No)
+            .collect();
+        dead.sort_by_key(|(f, s, _)| (*f, s.end - s.start, s.start));
+        for (file, span, found) in dead {
+            let reported = self.diagnostics.iter().any(|(f, d)| {
+                *f == file
+                    && d.severity == Severity::Error
+                    && ((span.start <= d.span.start && d.span.end <= span.end)
+                        || (d.span.start <= span.start && span.end <= d.span.end))
+            });
+            if reported {
+                continue;
+            }
+            let what = match found {
+                DeadCall::AlwaysNil => {
+                    "`&.` on a receiver that is always nil calls nothing: it cannot be in a quoted block"
+                }
+                _ => "a call that is never reached calls nothing: it cannot be in a quoted block",
+            };
+            self.error_in(file, what, span);
         }
     }
 
@@ -6783,6 +6844,37 @@ impl Checker {
         let never = before.is_none_or(|(_, _, n)| n) && !may_skip;
         self.safe_nav_never.insert(id, (self.env.file, span, never));
         may_skip
+    }
+
+    /// A call inside a quoted block, as this check found it (#2192):
+    /// recorded on the node through the journal, so that the
+    /// call is refused only where every check that is kept found that it
+    /// calls nothing (`flush_ambiguous`). Asked where a call's receiver
+    /// type is known and before any return without a method: the call
+    /// itself and the type tests.
+    fn note_quoted_call(&mut self, expr: &Expr, safe_nav: bool, recv: &Type) {
+        if self.env.in_quoted == 0 {
+            return;
+        }
+        let recv = self.resolve(recv);
+        let found = if recv.is_nothing() {
+            DeadCall::Unreached
+        } else if safe_nav && recv.without_nil(self.world.builtin.nil).is_nothing() {
+            DeadCall::AlwaysNil
+        } else {
+            DeadCall::No
+        };
+        let before = self.quoted_dead.get(&expr.id).copied();
+        self.table_journal
+            .push(TableUndo::QuotedDead(expr.id, before));
+        let all = match (before.map(|(_, _, d)| d), found) {
+            (None, f) => f,
+            (Some(DeadCall::No), _) | (_, DeadCall::No) => DeadCall::No,
+            (Some(a), f) if a == f => f,
+            _ => DeadCall::Unreached,
+        };
+        self.quoted_dead
+            .insert(expr.id, (self.env.file, expr.span, all));
     }
 
     /// Check what an `&.` evaluates after its receiver (`f`): when it may
@@ -16000,6 +16092,9 @@ impl Checker {
         // (Each class-object member's: through a nil, `k&.mk`, and of a
         // union, `(c ? A : B).mk`, as well as a class object's, #1535.)
         let receiver_members = self.class_object_members(&recv_ty, &call.name);
+        // (Before the return that looks no method up, whether the
+        // receiver is written or `self`.)
+        self.note_quoted_call(expr, call.safe_nav, &recv_ty);
         if recv_ty.is_nothing() {
             // Error already reported, or unreachable code.
             self.check_args_blindly(call);
@@ -28340,6 +28435,7 @@ impl Checker {
 
     fn check_type_test(&mut self, expr: &Expr, call: &Call, recv: &Expr) -> Type {
         let rt = self.check_expr(recv, None);
+        self.note_quoted_call(expr, call.safe_nav, &rt);
         // `k&.as(K)`, `k&.is_a?(K)`: tested on the receiver not nil, and
         // nil where it may be (`note_safe_nav`, as every `&.` form, #1544;
         // the type argument evaluates nothing to skip).

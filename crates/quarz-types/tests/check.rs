@@ -326,6 +326,87 @@ fn nil_safety_and_narrowing() {
         &format!("{k}def pick(c: Bool) -> Array[K] | Set[K] = c ? [K.new] : Set[K].new\npick(true).each {{ |x| p x&.tag }}\n"),
         never,
     );
+    // In a quoted block a call that calls nothing is an error (#2192:
+    // no method is looked up, and the tree's `Call` or `SafeCall` has
+    // none to name): an `&.` on a receiver that is `Nil` alone, a call
+    // on a receiver that is never a value. Checked more than once, only
+    // if every check finds so. Outside a quoted block it is as it was.
+    let q = "def q(&c: Quoted[() -> Object]) -> Int = 1\ndef n(&c: Quoted[(Nil) -> Object]) -> Int = 2\ndef die -> Nothing = raise \"x\"\n";
+    let always =
+        "`&.` on a receiver that is always nil calls nothing: it cannot be in a quoted block";
+    let unreached = "a call that is never reached calls nothing: it cannot be in a quoted block";
+    let only = |src: String, expected: &str| assert_eq!(diagnostics(&src), [expected], "{src}");
+    only(format!("{k}{q}x = nil\np q {{ x&.tag }}\n"), always);
+    only(
+        format!("{k}{q}p n {{ |y| y&.nothing(1) {{ |z| z }} }}\n"),
+        always,
+    );
+    only(format!("{k}{q}p q {{ [nil&.to_s].size }}\n"), always);
+    only(format!("{k}{q}p q {{ nil&.is_a?(K) }}\n"), always);
+    ok(&format!("{k}{q}def f(x: K?) -> Int = q {{ x&.tag }}\n"));
+    // (A variable just assigned nil is `Nil` there, whatever it declares.)
+    only(format!("{k}{q}x: K? = nil\np q {{ x&.tag }}\n"), always);
+    ok(&format!("{k}{q}x = nil\np x&.tag\np q {{ 1 }}\n"));
+    ok(&format!(
+        "{k}{q}def pick(c: Bool) -> Array[K?] | Array[Nil] = c ? [K.new, nil] : [nil]\npick(true).each {{ |x| p q {{ x&.tag }} }}\n"
+    ));
+    only(
+        format!("{k}{q}def pick(c: Bool) -> Array[Nil] | Set[Nil] = c ? [nil] : Set[Nil].new\npick(true).each {{ |x| p q {{ x&.tag }} }}\n"),
+        always,
+    );
+    // (Of a chain the innermost alone: the others are nil as it is.)
+    only(format!("{k}{q}p n {{ |y| y&.tag&.succ&.pred }}\n"), always);
+    // A receiver that is never a value, with `.` or `&.`.
+    only(format!("{k}{q}p n {{ |y| y && y&.tag }}\n"), unreached);
+    only(format!("{k}{q}x = nil\np q {{ x && x.tag }}\n"), unreached);
+    only(format!("{k}{q}p q {{ die.tag }}\n"), unreached);
+    only(format!("{k}{q}p q {{ die&.tag }}\n"), unreached);
+    only(
+        format!("{k}{q}p q {{ [die.tag.succ, 1].size }}\n"),
+        unreached,
+    );
+    ok(&format!("{k}{q}p q {{ die }}\ndef h -> Int = die.tag\n"));
+    // (The receiver not written: a `self` that is never a value.)
+    only(
+        format!("{k}class Box[T]\n  def initialize; end\n  def run(&c: Quoted[T.() -> Object]) -> Int = 7\nend\np Box[Nothing].new.run {{ tag }}\n"),
+        unreached,
+    );
+    ok(&format!(
+        "{k}class Box[T]\n  def initialize; end\n  def run(&c: Quoted[T.() -> Object]) -> Int = 7\nend\np Box[K].new.run {{ tag }}\n"
+    ));
+    // (Never a value in one pass of a loop, a `K` in the next.)
+    ok(&format!(
+        "{k}{q}x: K? = nil\nwhile true\n  p q {{ x && x.tag }}\n  x = K.new\nend\n"
+    ));
+    // Not a second error where one is reported already: the receiver's
+    // own, the assignment's, an ambiguous call's around it.
+    only(
+        format!("{k}{q}p q {{ nope.tag }}\n"),
+        "undefined local variable or method `nope` for main",
+    );
+    assert_eq!(
+        diagnostics(&format!("{k}{q}p n {{ |y| y&.v = 1 }}\n")).len(),
+        1
+    );
+    let o = "def o(&c: Quoted[(Nil) -> Object]) -> Int = 1\ndef o(&c: Quoted[(K?) -> Object]) -> Int = 2\n";
+    let errs = diagnostics(&format!("{k}{o}p o {{ |y| y&.tag }}\n"));
+    assert!(
+        errs.len() == 1 && errs[0].contains("is ambiguous"),
+        "{errs:?}"
+    );
+    // (A trial that loses leaves nothing, in either order.)
+    let o = "def o(&c: Quoted[(Nil) -> Int]) -> Int = 1\ndef o(&c: Quoted[(K?) -> Int?]) -> Int = 2\ndef o2(&c: Quoted[(K?) -> Int?]) -> Int = 2\ndef o2(&c: Quoted[(Nil) -> Int]) -> Int = 1\n";
+    ok(&format!(
+        "{k}{o}p o {{ |y| y&.tag }}\np o2 {{ |y| y&.tag }}\n"
+    ));
+    // (And where the winner is the one that calls nothing, the loser's
+    // check having found a receiver: refused, in either order.)
+    for o in [
+        "def o(&c: Quoted[(K?) -> String]) -> Int = 1\ndef o(&c: Quoted[(Nil) -> Int?]) -> Int = 2\n",
+        "def o(&c: Quoted[(Nil) -> Int?]) -> Int = 2\ndef o(&c: Quoted[(K?) -> String]) -> Int = 1\n",
+    ] {
+        only(format!("{k}{o}p o {{ |y| y&.tag }}\n"), always);
+    }
     ok("x: Int? = nil\nputs(x && x + 1)");
     ok("lines = [\"a\", \"bb\"]\ni = 0\nwhile (line = lines[i]?)\n  puts line.size\n  i += 1\nend");
     err("line: String? = \"a\"\nwhile (line = line.size > 3 ? nil : line + \"b\")\n  puts line\nend", "undefined method `size` for Nil");
