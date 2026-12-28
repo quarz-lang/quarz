@@ -453,7 +453,7 @@ impl Interp {
                 regs[r as usize] = Value::Nil;
             }
         }
-        if crate::deinit::pending(self.current_task_id.get()) {
+        if crate::deinit::pending(|| self.finalizing_task()) {
             self.run_deinitializers();
         }
     }

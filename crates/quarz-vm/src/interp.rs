@@ -1637,7 +1637,7 @@ impl Interp {
         // when the object goes, where no binding of the releasing task's
         // means anything to it.
         let bindings = self.bindings.take();
-        crate::deinit::run(self.current_task_id.get(), |obj| {
+        crate::deinit::run(self.finalizing_task(), |obj| {
             let Some(mid) = self.deinitializer(obj.class) else {
                 return;
             };
@@ -2319,6 +2319,18 @@ impl Interp {
 
     pub fn current_task(&self) -> Rc<TaskHandle> {
         self.sched.borrow().current_task()
+    }
+
+    /// The task at a finalize point, for `deinit`'s guard: the
+    /// scheduler's, not `current_task_id`, which is the last task THIS
+    /// interpreter resumed (a task an earlier input of the REPL spawned
+    /// runs on that input's interpreter and is resumed by a later one's,
+    /// #1949's review). Outside any task (after a worker job's last),
+    /// an id no task has.
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn finalizing_task(&self) -> TaskId {
+        (self.sched.borrow().current_id()).unwrap_or(TaskId::MAX)
     }
 
     /// Start a task running `closure` (marked shared: it may run on

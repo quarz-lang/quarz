@@ -1559,6 +1559,12 @@ impl Scheduler {
         }
     }
 
+    /// The task being run, if one is (none between two tasks, and
+    /// after a worker job's last).
+    pub fn current_id(&self) -> Option<TaskId> {
+        self.current
+    }
+
     pub fn current_task(&self) -> Rc<TaskHandle> {
         let id = self.current.expect("no current task");
         self.task(id).clone()

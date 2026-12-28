@@ -174,13 +174,14 @@ pub fn enabled() -> bool {
     ANY.load(Ordering::Relaxed)
 }
 
-/// Whether objects wait for their `deinitialize` and task `task` (the
-/// one asking) is not running the queue already.
+/// Whether objects wait for their `deinitialize` and the task asking
+/// (`task`, asked for only while a run is in progress) is not running
+/// the queue already.
 #[inline(always)]
-pub fn pending(task: TaskId) -> bool {
+pub fn pending(task: impl FnOnce() -> TaskId) -> bool {
     ANY.load(Ordering::Relaxed)
         && PENDING.with(|p| p.get())
-        && (RUNNING.with(|r| r.get()) == 0 || !runs(task))
+        && (RUNNING.with(|r| r.get()) == 0 || !runs(task()))
 }
 
 /// Whether `task` is inside a run of the queue.
