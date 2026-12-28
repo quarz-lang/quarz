@@ -312,8 +312,13 @@ impl<'a> FnBuilder<'a> {
                     let call_id = c.id;
                     let (method, methods) = self.method_refs(call_id);
                     let recv = self.quote_expr(q, a);
+                    // (With the receiver the operator's block parameter
+                    // has, as a call's literal block: #2193.)
+                    let receiver = self.out.receiver_blocks.contains(&call_id);
                     q.levels += 1;
+                    q.receivers += u32::from(receiver);
                     let body = self.quote_expr(q, b);
+                    q.receivers -= u32::from(receiver);
                     q.levels -= 1;
                     let names = self.array_of(Vec::new());
                     let body = self.array_of(vec![body]);

@@ -1,0 +1,17 @@
+{|x| x@0.La#&&() {|| self@0}} [] gives an Inner
+{|x| x@0.La#||() {|| self@0}} [] gives an Inner
+{|x| x@0.La#&&() {|| self@0.Inner#tag()}} [] gives inner
+{|x| x@0.La#&&() {|| self@1.R#mine()}} [] gives r
+{|x| x@0.La#&&() {|| $self.Q#label()}} [Q] gives q
+{|x| x@0.La#&&() {|| x@1.La#||() {|| self@2.R#mine()}}} [] gives r
+{|x| x@0.La#||() {|| self@1.R#mine()}} [] gives r
+{|x| x@0.La#&&() {|| self@1.R#twice() {|y| x@2}}} [] gives a La
+{|x| x@0.La#&&() {|| $w.Wrap#with() {|| self@2.R#mine()}}} [Wrap] gives r
+{|x| $w.Wrap#with() {|| x@1.La#&&() {|| self@2.R#mine()}}} [Wrap] gives r
+{|x| $w.Wrap#with() {|| x@1.La#&&() {|| self@1.Wrap#wlen()}}} [Wrap] gives w
+{|x| x@0.La#&&() {|| self@0}} [] gives an Inner
+{|x| x@0.La#&&() {|| self@0.Inner#tag()}} [] gives inner
+{|x| x@0.La#&&() {|| $self.Q#label()}} [Q] gives q
+{|x| x@0.Plain#&&() {|| self@0}} [] gives an R
+{|x| x@0.Plain#&&() {|| self@0.R#mine()}} [] gives r
+{|x| x@0.Plain#&&() {|| $self.Q#label()}} [Q] gives q

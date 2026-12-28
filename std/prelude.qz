@@ -606,7 +606,9 @@ module Meta
     # A string with interpolation: its parts, literals and expressions.
     variant Interp(parts: Array[Expr], line: Int)
     # A block given to a call inside the quoted one (and the quoted
-    # block itself): its parameters' names and its statements.
+    # block itself): its parameters' names and its statements. The right
+    # side of a type's own `&&` or `||` is such a block, of the [Call]
+    # the operator is, with no parameters.
     variant Block(params: Array[Symbol], body: Array[Expr], line: Int)
   end
 end

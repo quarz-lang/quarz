@@ -1,0 +1,99 @@
+# #2193: a type's own `&&`/`||` takes its right side as a block, and that
+# block parameter may have a receiver (`&rhs: Inner.() -> Object`). In a
+# quoted block the right side is then a level with a receiver, as a
+# call's literal block is (docs/14 §6): `self` and a call on it there
+# are `SelfRef(0)`, the operator's block's receiver; a call that falls
+# through to the quoted block's own receiver is `SelfRef(1)`; one that
+# falls through to the code around the quoted block captures its `self`.
+# The level also counts for a parameter's depth (`Arg`), as any block's.
+# Each row prints the tree, the classes of what it captured and what
+# the procedure gives when run on an `R`: they name the same receivers.
+class Inner
+  def initialize; end
+  def tag -> String = "inner"
+end
+
+class R
+  def initialize; end
+  def mine -> String = "r"
+  def twice(&b: (Int) -> Object) -> Object = b.call(3)
+end
+
+class Wrap
+  def initialize; end
+  def wlen -> String = "w"
+  def with(&b: Wrap.() -> Object) -> Object = instance_exec(&b)
+end
+
+# Its operators run the right side on an `Inner`.
+class La
+  def initialize; end
+  def &&(&rhs: Inner.() -> Object) -> Object = Inner.new.instance_exec(&rhs)
+  def ||(&rhs: Inner.() -> Object) -> Object = Inner.new.instance_exec(&rhs)
+end
+
+# Its operator's block has no receiver: the right side's `self` is the
+# quoted block's.
+class Plain
+  def initialize; end
+  def &&(&rhs: () -> Object) -> Object = rhs.call
+end
+
+def show(e: Meta::Expr) -> String
+  case e
+  in Meta::Expr::Lit(value: v) then v.inspect
+  in Meta::Expr::Capture(name: n) then "$#{n}"
+  in Meta::Expr::Arg(name: n, depth: d) then "#{n}@#{d}"
+  in Meta::Expr::SelfRef(depth: d) then "self@#{d}"
+  in Meta::Expr::Call(recv: r, method: m, args: a, block: b)
+    rs = r ? show(r) + "." : "-."
+    bs = b ? " " + show(b) : ""
+    "#{rs}#{m.owner.name}##{m.name}(#{a.map { |x| show(x) }.join(", ")})#{bs}"
+  in Meta::Expr::Block(params: ps, body: b) then "{|#{ps.join(",")}| #{b.map { |x| show(x) }.join("; ")}}"
+  else "?"
+  end
+end
+
+def name_of(o: Object) -> String
+  case o
+  in Inner then "an Inner"
+  in R then "an R"
+  in La then "a La"
+  in String then o
+  else "?"
+  end
+end
+
+class Q
+  def initialize; end
+  def label -> String = "q"
+  def la(&c: Quoted[R.(La) -> Object]) -> String = "#{show(c.expr)} #{c.captures.map { |v| v.class }} gives #{name_of(R.new.instance_exec(La.new, &c.proc))}"
+  def plain(&c: Quoted[R.(Plain) -> Object]) -> String = "#{show(c.expr)} #{c.captures.map { |v| v.class }} gives #{name_of(R.new.instance_exec(Plain.new, &c.proc))}"
+  # The quoted block has no receiver: the operator's is the only one.
+  def la0(&c: Quoted[(La) -> Object]) -> String = "#{show(c.expr)} #{c.captures.map { |v| v.class }} gives #{name_of(c.proc.call(La.new))}"
+  def rows
+    puts la { |x| x && self }
+    puts la { |x| x || self }
+    puts la { |x| x && tag }
+    puts la { |x| x && mine }
+    puts la { |x| x && label }
+    puts la { |x| x && (x || mine) }
+    puts la { |x| x || mine }
+    # A block of a call in the right side is one more level for a
+    # parameter's depth, and with a receiver one more for `self`'s; the
+    # operator inside a receiver block likewise.
+    w = Wrap.new
+    puts la { |x| x && twice { |y| x } }
+    puts la { |x| x && w.with { mine } }
+    puts la { |x| w.with { x && mine } }
+    puts la { |x| w.with { x && wlen } }
+    puts la0 { |x| x && self }
+    puts la0 { |x| x && tag }
+    puts la0 { |x| x && label }
+    puts plain { |x| x && self }
+    puts plain { |x| x && mine }
+    puts plain { |x| x && label }
+  end
+end
+
+Q.new.rows
