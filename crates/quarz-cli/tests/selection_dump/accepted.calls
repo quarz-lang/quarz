@@ -1,0 +1,48 @@
+accepted.qz	486..491	call super Object#to_s() -> String @<prelude>
+accepted.qz	528..534	call method B#f(x: Int) -> String @accepted.qz:424
+accepted.qz	528..534	union A => A#f(x: Int) -> String @accepted.qz:312; B => B#f(x: Int) -> String @accepted.qz:424
+accepted.qz	528..534	methods A#f(x: Int) -> String @accepted.qz:312; B#f(x: Int) -> String @accepted.qz:424
+accepted.qz	540..545	call new A -
+accepted.qz	550..558	call new B B#initialize(k: Int) -> Void @accepted.qz:392
+accepted.qz	559..565	call method A#f(x: Int) -> String @accepted.qz:312
+accepted.qz	566..574	call method A#f(x: String) -> String @accepted.qz:344
+accepted.qz	575..583	call method A#n() -> Int @accepted.qz:274
+accepted.qz	575..583	call method Int#+(other: Int) -> Int @<prelude>
+accepted.qz	575..583	call method A#n=(value: Int) -> Int @accepted.qz:274
+accepted.qz	584..591	call method main#pick(u: A | B) -> String @accepted.qz:497
+accepted.qz	613..622	call proc
+accepted.qz	637..647	call is_a? A
+accepted.qz	648..655	call as A
+accepted.qz	656..664	call as? B
+accepted.qz	665..689	call raise ArgumentError Exception#initialize(message: String = ...) -> Void @<prelude> (a String)
+accepted.qz	693..696	call method A#n() -> Int @accepted.qz:274
+accepted.qz	693..700	call method Int#>(other: Int) -> Bool @<prelude>
+accepted.qz	701..710	call raise -
+accepted.qz	714..717	call method A#n() -> Int @accepted.qz:274
+accepted.qz	714..721	call method Int#>(other: Int) -> Bool @<prelude>
+accepted.qz	722..738	call raise SystemExit SystemExit#initialize(status: Int = ..., message: String = ...) -> Void @<prelude> (nothing)
+accepted.qz	742..745	call method A#n() -> Int @accepted.qz:274
+accepted.qz	742..749	call method Int#>(other: Int) -> Bool @<prelude>
+accepted.qz	855..863	call new Cond -
+accepted.qz	873..878	call new H -
+accepted.qz	879..895	call method H#c() -> Cond @accepted.qz:821
+accepted.qz	879..895	call method H#c=(value: Cond) -> Cond @accepted.qz:821
+accepted.qz	879..895	logical call method Cond#||(&other: () -> Cond) -> Cond @accepted.qz:764
+accepted.qz	887..895	call new Cond -
+accepted.qz	904..916	call method Array#map(&: (T) -> U) -> Array[U] @<prelude>
+accepted.qz	904..916	type_args U = Int
+accepted.qz	904..916	symbol A#n() -> Int @accepted.qz:274
+accepted.qz	913..915	symbol A#n() -> Int @accepted.qz:274
+accepted.qz	923..940	call method Array#map(&: (T) -> U) -> Array[U] @<prelude>
+accepted.qz	923..940	type_args U = Int
+accepted.qz	987..992	call new N -
+accepted.qz	993..995	call method N#!() -> Int @accepted.qz:952
+accepted.qz	1114..1115	to_s A => A#to_s() -> String @accepted.qz:1027
+accepted.qz	1118..1124	call method A#==(other: A) -> Bool @accepted.qz:1057
+accepted.qz	1118..1124	!= negated
+accepted.qz	1178..1183	call new N -
+accepted.qz	1178..1205	call method Object#instance_exec(&: Self.() -> R) -> R @<prelude>
+accepted.qz	1178..1205	type_args R = Int
+accepted.qz	1200..1203	call method Outer#tag() -> Int @accepted.qz:1140
+accepted.qz	1200..1203	union N => Outer#tag() -> Int @accepted.qz:1140
+accepted.qz	1200..1203	outer self 1

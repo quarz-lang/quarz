@@ -17,6 +17,7 @@ pub mod load;
 pub mod override_word;
 pub mod patterns;
 mod reloc;
+mod selection_dump;
 pub mod testable;
 pub mod types;
 mod unit;
@@ -1780,6 +1781,8 @@ pub fn check_with_extra(
             cache::store(*key, &checks);
         }
     }
+    // The extra units' programs, for the selection dump only.
+    let mut extra_programs: Vec<(String, Program)> = Vec::new();
     if let Some(extra) = extra {
         if !diagnostics.iter().any(|(_, d)| d.is_error()) {
             match extra(&checker.world) {
@@ -1797,6 +1800,14 @@ pub fn check_with_extra(
                     for (k, p) in parsed.iter().enumerate() {
                         let file = first + k as u32;
                         diagnostics.extend(p.diagnostics.iter().map(|d| (file, d.clone())));
+                    }
+                    if selection_dump::path().is_some() {
+                        extra_programs.extend(
+                            sources
+                                .iter()
+                                .zip(&parsed)
+                                .map(|(s, p)| (s.source.name.clone(), p.program.clone())),
+                        );
                     }
                     if !diagnostics.iter().any(|(_, d)| d.is_error()) {
                         // Declared together, so that one (the runner) may
@@ -1892,6 +1903,15 @@ pub fn check_with_extra(
     let (world, output, mut diags) = checker.into_output();
     diagnostics.append(&mut diags);
     dedup_diagnostics(&mut diagnostics);
+    // (Not of the check that makes a set at first use: the program's
+    // own check, which starts from the set's output, writes it.)
+    if let Some(path) = selection_dump::path().filter(|_| !MAKING.get()) {
+        let programs: Vec<(&str, &Program)> = std::iter::once(("<prelude>", prelude))
+            .chain(units.iter().map(|u| (u.name.as_str(), &u.program)))
+            .chain(extra_programs.iter().map(|(n, p)| (n.as_str(), p)))
+            .collect();
+        selection_dump::write(&path, &world, &output, &programs);
+    }
     let failed = diagnostics.iter().any(|(_, d)| d.is_error());
     let checked = Checked {
         world,

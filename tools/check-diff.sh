@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Compares the checker's verdicts of two quarz binaries.
 #
-#   tools/check-diff.sh OLD_QUARZ NEW_QUARZ [DIR...]
+#   tools/check-diff.sh [--calls] OLD_QUARZ NEW_QUARZ [DIR...]
 #
 # Runs `quarz check` with each binary over every tracked `.qz` file of
 # this repository, and over the cog checkouts given as DIRs, and prints
@@ -26,6 +26,15 @@
 #   with both binaries, which is no difference; run `quarz cog fetch`
 #   (or its tests once) there first.
 #
+# With --calls, what the calls resolved to is compared too (the
+# selection oracle, #2227): each run writes the checker's dump
+# (QUARZ_DUMP_CALLS, `crates/quarz-types/src/selection_dump.rs`), and a
+# program with the same verdict and messages whose dumps differ is
+# listed as "changed calls", with the lines that differ. Both binaries
+# must write the dump: a program both accept without one is an error
+# (2). A program refused at its declarations has none. A pair of equal
+# dumps is removed as soon as both are written.
+#
 # Each run has QUARZ_NO_CACHE=1, QUARZ_THREADS=1 and QUARZ_VERIFY=moves
 # (as `cargo test` has), and a timeout of CHECK_DIFF_TIMEOUT seconds
 # (default 300). A program refused the same way by both binaries
@@ -46,12 +55,17 @@ fail() {
   exit 2
 }
 
+calls=
+if [ "${1:-}" = --calls ]; then
+  calls=1
+  shift
+fi
 if [ "$#" -lt 2 ]; then
-  echo "usage: tools/check-diff.sh OLD_QUARZ NEW_QUARZ [DIR...]" >&2
+  echo "usage: tools/check-diff.sh [--calls] OLD_QUARZ NEW_QUARZ [DIR...]" >&2
   exit 2
 fi
 
-for tool in git timeout nproc xargs find sed sort cmp mktemp; do
+for tool in git timeout nproc xargs find sed sort cmp diff mktemp; do
   command -v "$tool" >/dev/null || fail "needs $tool"
 done
 timeout_s=${CHECK_DIFF_TIMEOUT:-300}
@@ -103,7 +117,7 @@ trap 'exit 2' ERR
 
 export QUARZ_NO_CACHE=1 QUARZ_THREADS=1 QUARZ_VERIFY=moves
 export CHECK_DIFF_OLD=$old CHECK_DIFF_NEW=$new CHECK_DIFF_TMP=$tmp
-export CHECK_DIFF_TIMEOUT=$timeout_s
+export CHECK_DIFF_TIMEOUT=$timeout_s CHECK_DIFF_CALLS=$calls
 
 # The pattern of sed's s|...|...| that matches $1 literally.
 literal() { printf '%s' "$1" | sed 's/[][\\.*^$|]/\\&/g'; }
@@ -202,6 +216,11 @@ run_job() {
     if [ "$side" = old ]; then bin=$CHECK_DIFF_OLD; else bin=$CHECK_DIFF_NEW; fi
     out=$CHECK_DIFF_TMP/$n.$side
     rc=0
+    if [ -n "$CHECK_DIFF_CALLS" ]; then
+      export QUARZ_DUMP_CALLS=$out.calls
+    else
+      unset QUARZ_DUMP_CALLS
+    fi
     if ! cd "$dir" 2>"$out"; then
       rc=126
     else
@@ -221,8 +240,17 @@ run_job() {
     # The directory it ran in goes from absolute paths, then the roots
     # become labels ($tmp/paths.sed).
     sed -i -e "s|$(literal "$dir/")||g" -f "$CHECK_DIFF_TMP/paths.sed" "$out"
+    if [ -f "$out.calls" ]; then
+      sed -i -e "s|$(literal "$dir/")||g" -f "$CHECK_DIFF_TMP/paths.sed" "$out.calls"
+    fi
     echo "$rc" >"$out.rc"
   done
+  # (Most pairs are equal, and each holds the prelude's calls.)
+  out=$CHECK_DIFF_TMP/$n
+  if [ -f "$out.old.calls" ] && [ -f "$out.new.calls" ] && cmp -s "$out.old.calls" "$out.new.calls"; then
+    rm -f "$out.old.calls" "$out.new.calls"
+    : >"$out.calls-same"
+  fi
 }
 export -f run_job
 
@@ -242,7 +270,27 @@ outcome() {
   esac
 }
 
-refused=0 accepted=0 changed=0 failed=0 unchecked=0 n=0
+# With --calls, for a program with the same verdict and messages:
+# whether its two dumps are the same (both missing, for a refused one,
+# is the same).
+same_calls() { # LABEL OUTCOME OLD NEW
+  if [ -f "${3%.old}.calls-same" ]; then return 0; fi
+  if [ ! -f "$3.calls" ] && [ ! -f "$4.calls" ]; then
+    if [ "$2" = accepted ]; then
+      fail "$1: accepted, and no dump of its calls: do both binaries know QUARZ_DUMP_CALLS?"
+    fi
+    return 0
+  fi
+  if [ ! -f "$3.calls" ] || [ ! -f "$4.calls" ]; then
+    if [ "$2" = accepted ]; then
+      fail "$1: accepted, and one binary wrote no dump of its calls: do both know QUARZ_DUMP_CALLS?"
+    fi
+    return 1
+  fi
+  cmp -s "$3.calls" "$4.calls"
+}
+
+refused=0 accepted=0 changed=0 failed=0 unchecked=0 selected=0 n=0
 while IFS=$'\t' read -r label _; do
   n=$((n + 1))
   o=$tmp/$n.old r=$tmp/$n.new
@@ -258,7 +306,18 @@ while IFS=$'\t' read -r label _; do
   done
   oo=$(outcome "$orc") no=$(outcome "$nrc")
   if [ "$orc" = "$nrc" ] && cmp -s "$o" "$r"; then
-    case "$oo" in accepted | refused) continue ;; esac
+    case "$oo" in
+      accepted | refused)
+        if [ -z "$calls" ] || same_calls "$label" "$oo" "$o" "$r"; then continue; fi
+        selected=$((selected + 1))
+        printf '%s: changed calls\n' "$label"
+        for side in "$o" "$r"; do
+          if [ ! -f "$side.calls" ]; then echo "(no dump)" >"$side.calls"; fi
+        done
+        diff "$o.calls" "$r.calls" | sed 's/^/    /' || true
+        continue
+        ;;
+    esac
     verdict="$oo with both (not checked)" unchecked=$((unchecked + 1))
   elif [ "$oo" = accepted ] && [ "$no" = refused ]; then
     verdict="newly refused" refused=$((refused + 1))
@@ -278,6 +337,6 @@ done <"$jobs"
 
 echo "check-diff: $total checked, $refused newly refused, $accepted newly accepted," \
   "$changed changed message, $failed newly or no longer timed out or crashed," \
-  "$unchecked timed out or crashed with both"
-if [ $((refused + accepted + changed + failed)) != 0 ]; then exit 1; fi
+  "$unchecked timed out or crashed with both${calls:+, $selected changed calls}"
+if [ $((refused + accepted + changed + failed + selected)) != 0 ]; then exit 1; fi
 exit 0
