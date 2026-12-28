@@ -699,6 +699,9 @@ impl<'a> FnBuilder<'a> {
                 let ext = self.nil();
                 self.method_ref_node(vec![owner, name, singleton, index, ext])
             }
+            // (A call no check looked a method up for. The checker
+            // refuses the ones it notes, on a receiver that is `Nil`
+            // alone or `Nothing`, #2192; another route gives nil.)
             _ => self.nil(),
         }
     }

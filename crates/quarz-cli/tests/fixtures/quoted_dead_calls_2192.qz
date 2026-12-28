@@ -1,0 +1,81 @@
+# #2192: a call in a quoted block that some check finds to call nothing
+# (an `&.` on a receiver that is `Nil` alone, a receiver that is never a
+# value) and another check finds a method for is accepted, and its tree
+# names that method: the tree is read here, `method` and `methods`.
+# (Where every check finds that it calls nothing it is an error:
+# `nil_safety_and_narrowing` in quarz-types' tests.)
+def mr(m: Meta::MethodRef) -> String = m.name.to_s
+def opt(e: Meta::Expr?) -> String
+  e ? show(e) : "-"
+end
+def show(e: Meta::Expr) -> String
+  case e
+  in Meta::Expr::Lit(value: v) then "Lit"
+  in Meta::Expr::Capture(name: n) then "Cap(#{n})"
+  in Meta::Expr::Arg(name: n) then "Arg(#{n})"
+  in Meta::Expr::SelfRef(depth: d) then "Self(#{d})"
+  in Meta::Expr::Call(recv: r, method: m, methods: ms, args: as, block: b) then "Call(#{opt(r)}, #{mr(m)}, #{ms.map { |x| mr(x) }}, #{as.map { |a| show(a) }}, #{opt(b)})"
+  in Meta::Expr::SafeCall(recv: r, method: m, methods: ms, args: as, block: b) then "SafeCall(#{show(r)}, #{mr(m)}, #{ms.map { |x| mr(x) }}, #{as.map { |a| show(a) }}, #{opt(b)})"
+  in Meta::Expr::And(left: l, right: r) then "And(#{show(l)}, #{show(r)})"
+  in Meta::Expr::Or(left: l, right: r) then "Or(#{show(l)}, #{show(r)})"
+  in Meta::Expr::Not(operand: o, methods: ms) then "Not(#{show(o)}, #{ms.map { |x| mr(x) }})"
+  in Meta::Expr::If(cond: c, then_expr: t, else_expr: f) then "If(#{show(c)}, #{show(t)}, #{opt(f)})"
+  in Meta::Expr::ArrayLit(items: is) then "Arr#{is.map { |a| show(a) }}"
+  in Meta::Expr::HashLit(pairs: ps) then "Hash(#{ps.size})"
+  in Meta::Expr::RangeLit(lo: lo, hi: hi) then "Range(#{opt(lo)}, #{opt(hi)})"
+  in Meta::Expr::Interp(parts: ps) then "Interp#{ps.map { |a| show(a) }}"
+  in Meta::Expr::Block(params: ps, body: bs) then "Block(#{ps}, #{bs.map { |a| show(a) }})"
+  end
+end
+class K
+  def initialize; end
+  def tag -> Int = 1
+  def kk -> K? = nil
+  def with(&b: () -> Int) -> Int = b.call
+end
+def q(&c: Quoted[() -> Object]) -> String = show(c.expr)
+
+# A block checked once per member of a union, in both orders.
+def pick(c: Bool) -> Array[Nil] | Array[K?] = c ? [nil] : [K.new, nil]
+def pick2(c: Bool) -> Array[K?] | Array[Nil] = c ? [nil] : [K.new, nil]
+pick(true).each { |x| puts q { x&.tag } }
+pick2(true).each { |x| puts q { x&.with { 3 } } }
+pick(true).each { |x| puts q { [x&.kk&.tag] } }
+
+# A union receiver whose members take the quoted block's parameter as
+# `Nil` and as `K?`; and a quoted block inside a block they take so.
+class A
+  def initialize; end
+  def m(&c: Quoted[(Nil) -> Object]) -> String = show(c.expr)
+  def b(&c: (Nil) -> String) -> String = c.call(nil)
+end
+class B
+  def initialize; end
+  def m(&c: Quoted[(K?) -> Object]) -> String = show(c.expr)
+  def b(&c: (K?) -> String) -> String = c.call(K.new)
+end
+def f(u: A | B) -> String = u.m { |y| y&.tag }
+def g(u: B | A) -> String = u.b { |y| q { y&.with { 2 } } }
+puts f(A.new)
+puts f(B.new)
+puts g(A.new)
+puts g(B.new)
+
+# Overloads: the trial that loses leaves nothing, in both orders.
+def o(&c: Quoted[(Nil) -> Int]) -> String = "nil " + show(c.expr)
+def o(&c: Quoted[(K?) -> Int?]) -> String = "K? " + show(c.expr)
+def o2(&c: Quoted[(K?) -> Int?]) -> String = "K? " + show(c.expr)
+def o2(&c: Quoted[(Nil) -> Int]) -> String = "nil " + show(c.expr)
+puts o { |y| y&.tag }
+puts o2 { |y| y&.tag }
+
+# A loop's passes: `x` is `Nil` in the first, and in the right side of
+# `x && ...` never a value there.
+x: K? = nil
+i = 0
+while i < 2
+  puts q { x&.tag }
+  puts q { x && x.tag }
+  x = K.new
+  i += 1
+end
