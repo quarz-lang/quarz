@@ -1,0 +1,241 @@
+# Bodies for a host other than HTTP::Server: HTTP::Content#send_to a sink,
+# and HTTP::Body.from a source.
+require "http"
+require "test"
+
+class HttpStreamsTest < Test::Case
+  @log: Atom[Array[String]] = Atom[Array[String]].new([])
+
+  # Takes pieces, but for the ones it is told to fail or stall at.
+  class Pieces
+    include HTTP::Content::Sink
+
+    @log: Atom[Array[String]]
+    # Told when a piece stalls.
+    @stalled: Channel[Bool]?
+    def initialize(@log: Atom[Array[String]], @stalled: Channel[Bool]? = nil); end
+
+    def write(data: Bytes)
+      text = data.decode
+      raise IOError.new("gone") if text == "FAIL"
+      if text == "STALL"
+        stalled = @stalled
+        stalled.try_send(true) if stalled
+        Task.sleep(10.seconds)
+      end
+      @log.update { |a| a.push(text) }
+    end
+  end
+
+  # Gives pieces, "SLOW" after a wait and "FAIL" as an error.
+  class Parts
+    include HTTP::Body::Source
+
+    var @parts: Array[String]
+    @log: Atom[Array[String]]
+    def initialize(@parts: Array[String], @log: Atom[Array[String]]); end
+
+    def read -> Bytes
+      part = @parts.first
+      @log.update { |a| a.push("read #{part.inspect}") }
+      return Bytes.new if part.nil?
+      @parts = @parts.drop(1)
+      Task.sleep(10.seconds) if part == "SLOW"
+      raise HTTP::BadRequest.new("the client is gone") if part == "FAIL"
+      part.to_bytes
+    end
+
+    def close
+      @log.update { |a| a.push("close") }
+    end
+  end
+
+  def send(content: HTTP::Content, timeout: Duration = 5.seconds) -> Array[String]
+    content.send_to(Pieces.new(@log), timeout: timeout)
+    @log.value
+  end
+
+  def stream(&f: shareable (HTTP::BodyWriter) -> Void) -> HTTP::Content = HTTP::Content::Stream.new(f)
+
+  def test_whole_bodies_are_one_piece
+    assert_equal [], send(HTTP::Content::Empty)
+    assert_equal [], send(HTTP::Content::Text.new(""))
+    assert_equal ["héllo"], send(HTTP::Content::Text.new("héllo"))
+    assert_equal ["héllo", "ab"], send(HTTP::Content::Binary.new(b"ab"))
+  end
+
+  def test_each_write_is_a_piece
+    pieces = send(stream do |w|
+      w.write("a")
+      w.write("")
+      w.flush
+      w.write(b"bc")
+    end)
+    assert_equal ["a", "bc"], pieces
+  end
+
+  def test_the_procedures_error_comes_out
+    e = assert_raise(RuntimeError) { send(stream { |w| w.write("a"); raise RuntimeError.new("odd") }) }
+    assert_equal "odd", e.message
+    assert_equal ["a"], @log.value
+  end
+
+  def test_a_piece_that_failed_raises_even_when_rescued
+    assert_raise(IOError) { send(HTTP::Content::Text.new("FAIL")) }
+    e = assert_raise(IOError) do
+      send(stream do |w|
+        begin
+          w.write("FAIL")
+        rescue IOError
+          nil
+        end
+        begin
+          w.write("after")
+        rescue IOError
+          nil
+        end
+      end)
+    end
+    assert_equal "gone", e.message
+    assert_equal [], @log.value
+  end
+
+  def test_a_piece_not_taken_in_time
+    assert_raise(Task::Timeout) { send(stream { |w| w.write("STALL") }, timeout: 20.ms) }
+    # (The time between two writes is the procedure's own.)
+    assert_equal ["a", "b"], send(stream { |w| w.write("a"); Task.sleep(60.ms); w.write("b") }, timeout: 40.ms)
+  end
+
+  def test_a_write_the_procedure_cancels
+    e = assert_raise(IOError) do
+      send(stream do |w|
+        begin
+          Task.timeout(20.ms) { w.write("STALL") }
+        rescue Task::Timeout
+          nil
+        end
+      end)
+    end
+    assert_equal "a write of the body was cancelled", e.message
+    assert_equal [], @log.value
+  end
+
+  # What send_to raises in a task cancelled during a write.
+  def raised_when_cancelled(content: HTTP::Content) -> String
+    seen = Atom[String].new("nothing")
+    log = @log
+    stalled = Channel[Bool].new(capacity: 1)
+    Task.scope do |s|
+      s.spawn do
+        begin
+          content.send_to(Pieces.new(log, stalled), timeout: 5.seconds)
+        rescue Exception => e
+          seen.set(e.class.name)
+          raise e
+        end
+      end
+      stalled.receive
+      s.cancel
+    end
+    seen.value
+  end
+
+  def test_the_callers_cancellation_comes_out
+    assert_equal "Task::Cancelled", raised_when_cancelled(stream { |w| w.write("a"); w.write("STALL") })
+    assert_equal ["a"], @log.value
+  end
+
+  def test_the_callers_cancellation_comes_out_when_rescued
+    swallowed = stream do |w|
+      begin
+        w.write("STALL")
+      rescue Exception
+        nil
+      end
+    end
+    assert_equal "Task::Cancelled", raised_when_cancelled(swallowed)
+  end
+
+  def body(parts: Array[String], limit: Int = 100, length: Int? = nil, read_timeout: Duration? = nil) -> HTTP::Body
+    HTTP::Body.from(Parts.new(parts, @log), limit: limit, length: length, read_timeout: read_timeout)
+  end
+
+  def test_nothing_is_read_before_it_is_asked_for
+    b = body(["ab", "cd"], length: 4)
+    assert_equal [], @log.value
+    assert_equal 4, b.size
+    assert_nil b.remaining
+    refute b.started?
+    assert_equal "ab", b.read_chunk.decode
+    assert_equal ["read \"ab\""], @log.value
+    assert_equal "cd", b.read
+    assert b.consumed?
+    refute @log.value.include?("close")
+  end
+
+  def test_the_limit
+    assert_raise(HTTP::PayloadTooLarge) { body(["ab", "cd"], limit: 3).read }
+    assert_equal ["read \"ab\"", "read \"cd\"", "close"], @log.value
+    @log.set([])
+    assert_raise(HTTP::PayloadTooLarge) { body(["ab"], limit: 3, length: 4).read }
+    assert_equal ["close"], @log.value
+    assert_equal "abc", body(["abc"], limit: 3, length: 3).read
+  end
+
+  def test_reads_with_their_own_limit
+    assert_equal "abcd", body(["ab", "cd"]).read(max: 4)
+    assert_raise(HTTP::PayloadTooLarge) { body(["ab", "cd"]).read(max: 3) }
+    got = Atom[Array[String]].new([])
+    body(["ab", "cd", "ef"], limit: 3).each_chunk { |b| got.update { |a| a.push(b.decode) } }
+    assert_equal ["ab", "cd", "ef"], got.value
+    got.set([])
+    assert_raise(HTTP::PayloadTooLarge) do
+      body(["ab", "cd"]).each_chunk(max: 3) { |b| got.update { |a| a.push(b.decode) } }
+    end
+    assert_equal ["ab"], got.value
+  end
+
+  def test_the_length_is_not_compared
+    assert_equal "ab", body(["ab"], length: 4).read
+    assert_equal "abcdef", body(["ab", "cdef"], length: 4).read
+  end
+
+  def untouched -> Bool = !body(["ab"]).started?
+
+  def test_a_body_never_read_closes_its_source
+    assert untouched
+    assert_equal ["close"], @log.value
+  end
+
+  def left -> Bool
+    b = body(["ab", "cd"])
+    b.read_chunk.size == 2
+  end
+
+  def test_a_body_left_unread_closes_its_source_once
+    assert left
+    assert_equal ["read \"ab\"", "close"], @log.value
+  end
+
+  def test_errors_are_the_servers
+    e = assert_raise(HTTP::BadRequest) { body(["ab", "FAIL"]).read }
+    assert_equal "the client is gone", e.message
+    assert_equal ["close"], @log.value.last(1)
+    @log.set([])
+    begin
+      body(["SLOW"], read_timeout: 20.ms).read
+      flunk "no error"
+    rescue HTTP::Error => t
+      assert_equal 408, t.status
+    end
+    assert_equal ["read \"SLOW\"", "close"], @log.value
+    assert_raise(ArgumentError) { body([], limit: -1); nil }
+    assert_raise(ArgumentError) { body([], length: -1); nil }
+  end
+
+  def test_a_handler_reads_it
+    app = HTTP.handler { |req| HTTP::Server::Response.text(req.body.read.upcase) }
+    req = HTTP::Server::Request.get("/").with(body: body(["ab", "cd"]))
+    assert_equal ["ABCD"], send(HTTP::Server.handle(app, req).response.body).last(1)
+  end
+end

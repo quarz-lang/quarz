@@ -6,7 +6,7 @@ require "test"
 class HttpTransportTest < Test::Case
   # The parts of a body, and what happened to it.
   class Parts
-    include HTTP::Transport::Source
+    include HTTP::Body::Source
 
     var @parts: Array[String]
     @log: Atom[Array[String]]
