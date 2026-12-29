@@ -735,12 +735,12 @@ struct Trial {
     /// (`Checker::trial_begin_records`).
     flow: Option<TrialState>,
     /// `Checker::last_winner` and `last_tied` as they stood, for a trial
-    /// `Checker::attempt` began, put back when it is undone. At its
-    /// start `last_tied` is taken (the trial starts with none) and
-    /// `last_winner` is copied and left as it is, as the sites that
-    /// saved the two by hand did. `None` for the trials begun otherwise,
-    /// whose sites save the two by hand or leave them (#2227 step 2
-    /// moves them here site by site).
+    /// `Checker::attempt` began with `LastFitIs::Saved`, put back when it
+    /// is undone. At its start `last_tied` is taken (the trial starts
+    /// with none) and `last_winner` is copied and left as it is, as the
+    /// sites that saved the two by hand did. `None` for an attempt with
+    /// `LastFitIs::Left` and for the trials begun otherwise, whose sites
+    /// save the two by hand or do not save them.
     last: Option<LastFit>,
     oracle: trial_oracle::OracleMark,
 }
@@ -748,12 +748,27 @@ struct Trial {
 /// `Checker::last_winner` and `Checker::last_tied`.
 type LastFit = (Option<(NodeId, MethodId)>, Option<(NodeId, Vec<MethodId>)>);
 
+/// What a trial does with the last fit (`Checker::attempt`): each site
+/// passes what it did before it was moved there. Making the sites agree
+/// changes what a later call may read, and is its own decision (#2227).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LastFitIs {
+    /// Saved at the start and put back by the undo (`Trial::last`).
+    Saved,
+    /// Not touched: after the trial, undone or not, the two are what the
+    /// check left. The trials oracle exempts the two by site
+    /// (`trial_oracle`'s `last_winner`): a site that passes this is one
+    /// of those it lists (`check_for`).
+    Left,
+}
+
 /// A check that may be given up, once it ran (`Checker::attempt`): what
 /// it returned, where the errors stood before it, and its trial, not
 /// ended: the caller reads the errors it reported
 /// (`Checker::errors_since` of `mark`, filtered by their store at the
-/// call), then undoes the trial. (None is let stand yet: one that were
-/// would leave `last_tied` taken, `Trial::last`.)
+/// call), then undoes the trial or lets it stand. (None begun with
+/// `LastFitIs::Saved` is let stand yet: one that were would not put
+/// back the `last_tied` it took.)
 struct Attempt<T> {
     value: T,
     mark: ErrorMark,
@@ -9426,10 +9441,12 @@ impl Checker {
 
     /// Run `check` as a check that may be given up (`Attempt`): the one
     /// way to try, for the sites #2227 has moved to it. The trial saves
-    /// the flow state, and the last fit (`Trial::last`).
-    fn attempt<T>(&mut self, check: impl FnOnce(&mut Self) -> T) -> Attempt<T> {
+    /// the flow state, and the last fit when `last` says so.
+    fn attempt<T>(&mut self, last: LastFitIs, check: impl FnOnce(&mut Self) -> T) -> Attempt<T> {
         let mut trial = self.trial_begin();
-        trial.last = Some((self.last_winner, self.last_tied.take()));
+        if last == LastFitIs::Saved {
+            trial.last = Some((self.last_winner, self.last_tied.take()));
+        }
         let mark = self.error_mark();
         let value = check(self);
         Attempt { value, mark, trial }
@@ -11563,13 +11580,17 @@ impl Checker {
         unused: bool,
     ) -> Type {
         if unused {
-            let trial = self.trial_begin();
-            let reported = trial.diags;
             let ambiguities = self.extension_ambiguities;
-            self.check_expr(&f.each, None);
-            let failed = self.diagnostics[reported..]
-                .iter()
-                .any(|(_, d)| d.is_error());
+            // (The last fit is left as the `each` reading leaves it,
+            // kept or undone, as before this was an attempt.)
+            let attempt = self.attempt(LastFitIs::Left, |c| {
+                c.check_expr(&f.each, None);
+            });
+            // (The errors shown at once alone fail the reading, as the
+            // scan of `diagnostics` this was, #2227's D1; the
+            // comprehension below asks all four stores.)
+            let failed =
+                (self.errors_since(&attempt.mark)).any(|(store, _, _)| store == Store::Diagnostics);
             // (An ambiguous `each`, #577: its error, not the fallback's.)
             if !failed || self.extension_ambiguities > ambiguities {
                 if self.out.for_loops.insert(expr.id) {
@@ -11578,7 +11599,7 @@ impl Checker {
                 self.note_reading(expr.id, expr.span, Reading::For { each: true });
                 return self.world.nil();
             }
-            self.trial_undo(&trial, trial_oracle::Site::CheckFor);
+            self.trial_undo(&attempt.trial, trial_oracle::Site::CheckFor);
         }
         if self.out.for_loops.remove(&expr.id) {
             self.table_journal.push(TableUndo::ForLoop(expr.id, true));
@@ -28174,7 +28195,7 @@ impl Checker {
         cands: Vec<(MethodId, HashMap<TypeParamId, Type>)>,
         initish: bool,
     ) -> bool {
-        let attempt = self.attempt(|c| {
+        let attempt = self.attempt(LastFitIs::Saved, |c| {
             let Some((args, vars)) = c.forwarding(expr.id, expr.span, call.block.is_none()) else {
                 return false;
             };
