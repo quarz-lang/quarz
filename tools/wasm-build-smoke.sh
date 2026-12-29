@@ -16,8 +16,8 @@
 #   wasmtime;
 # - an application with a cog without natives (tests/wasm_cog), whose
 #   cog it fetches from a git repository it makes, under wasmtime.
-# They are built in parallel, then run one at a time. Each is compared
-# with its `.out`, which the VM's output matches: the test binaries
+# They are built in parallel, a program that several cells run once, then
+# run one at a time. Each is compared with its `.out`, which the VM's output matches: the test binaries
 # check it for the fixtures (tests/builtins.rs, tests/threads.rs), and
 # this script for the cog's application, which it also runs with
 # `quarz run` against the same file; tests/wasm's fixtures are wasm
@@ -52,8 +52,8 @@ check() { # name, how it ran, exit code, expected output, expected exit code
   fi
 }
 # The programs, one per line of $out/specs, separated by `|`: name (each
-# its own: its build's files are named after it), how it runs
-# (wasmtime, wasmtime-O0 for a build at -O0, --js, or fetch for a `--js`
+# its own; a build's files are named after the first cell that runs it),
+# how it runs (wasmtime, wasmtime-O0 for a build at -O0, --js, or fetch for a `--js`
 # build given requests), source (a file, or empty for the application in
 # the directory given next), directory, expected output, expected exit
 # code, a variable `NAME=VALUE` for the program (wasmtime), options for
@@ -134,7 +134,9 @@ dup=$(cut -d'|' -f1 "$out/specs" | sort | uniq -d)
 
 # Build them all, as many at a time as there are CPUs (a build is mostly
 # wasm-opt, on one thread: with the Asyncify pass but for `--js`), each's
-# status in NAME.rc.
+# status in NAME.rc. The cells that differ only in how the program is run
+# (the requests, the variables, the options for Node) share one build
+# (#1958): `built` has the name of each cell's.
 build() { # name, how, source, directory
   local js= opt=
   [ "$2" = --js ] || [ "$2" = fetch ] && js=--js
@@ -144,28 +146,36 @@ build() { # name, how, source, directory
 }
 par=$(nproc 2> /dev/null || echo 2)
 started=$SECONDS
+declare -A first built
 while IFS='|' read -r name how src dir _ _ _; do
+  kind=$how
+  [ "$how" = fetch ] && kind=--js
+  key="$kind|$src|$dir"
+  built[$name]=${first[$key]:-$name}
+  [ -z "${first[$key]:-}" ] || continue
+  first[$key]=$name
   while [ "$(jobs -rp | wc -l)" -ge "$par" ]; do wait -n; done
   build "$name" "$how" "$src" "$dir" &
 done < "$out/specs"
 wait
-echo "wasm-build-smoke: built $(wc -l < "$out/specs") programs, $par at a time, in $((SECONDS - started)) s"
+echo "wasm-build-smoke: built ${#first[@]} programs for $(wc -l < "$out/specs") cells, $par at a time, in $((SECONDS - started)) s"
 
 # Run them, one at a time, with no standard input (the specs stay on
 # descriptor 3).
 while IFS='|' read -r name how _ _ expected code env <&3; do
-  if [ "$(cat "$out/$name.rc" 2> /dev/null)" != 0 ]; then
+  b=${built[$name]}
+  if [ "$(cat "$out/$b.rc" 2> /dev/null)" != 0 ]; then
     fail=$((fail + 1))
     echo "FAIL $name ($how): the build failed"
-    head -20 "$out/$name.build"
+    head -20 "$out/$b.build"
     continue
   fi
   if [ "$how" = wasmtime ] || [ "$how" = wasmtime-O0 ]; then
-    wasmtime run -W max-wasm-stack=4194304 ${env:+--env "$env"} "$out/$name.wasm" < /dev/null 3<&- > "$out/got" 2> "$out/err"
+    wasmtime run -W max-wasm-stack=4194304 ${env:+--env "$env"} "$out/$b.wasm" < /dev/null 3<&- > "$out/got" 2> "$out/err"
   elif [ "$how" = fetch ]; then
-    node "$root/tools/wasm-fetch.mjs" "$out/$name.mjs" $env < /dev/null 3<&- > "$out/got" 2> "$out/err"
+    node "$root/tools/wasm-fetch.mjs" "$out/$b.mjs" $env < /dev/null 3<&- > "$out/got" 2> "$out/err"
   else
-    node $env "$root/tools/wasm-node.mjs" "$out/$name.mjs" < /dev/null 3<&- > "$out/got" 2> "$out/err"
+    node $env "$root/tools/wasm-node.mjs" "$out/$b.mjs" < /dev/null 3<&- > "$out/got" 2> "$out/err"
   fi
   check "$name" "$how" $? "$expected" "$code"
 done 3< "$out/specs"
