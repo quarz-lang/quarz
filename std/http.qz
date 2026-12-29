@@ -3265,6 +3265,7 @@ module HTTP
       # Done with the body: what is left is read when it is little (64
       # KiB), so that the connection can be kept; otherwise the
       # connection is closed. A [Transport]'s body is given up at once.
+      # Reading a body that was given up raises [ProtocolError].
       def close
         body.discard(65_536)
       end
