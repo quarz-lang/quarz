@@ -3551,6 +3551,7 @@ impl Interp {
         };
         // Run the initializer once: a task that finds another one
         // running it waits (it may suspend: IO, `sleep`).
+        let mut finalized = false;
         loop {
             let me = self.sched.borrow().current_ref();
             let mut state = lock(&cell.init);
@@ -3576,6 +3577,19 @@ impl Interp {
                         }
                         return Err(e);
                     }
+                }
+                // The first use is a finalize point, before the
+                // initializer starts (#2065, docs/03 §4): what waits for
+                // its `deinitialize` runs here, where it may use the
+                // constant as any code may (that evaluates it, and this
+                // use then reads the value), and not at a call's end
+                // inside the initializer, where the constant is this
+                // task's own in progress. As after a call that ended
+                // well (`call_ended`): no flow is going out here.
+                ConstInit::Idle if !finalized && crate::deinit::enabled() => {
+                    finalized = true;
+                    drop(state);
+                    self.finalize_pending();
                 }
                 ConstInit::Idle => {
                     *state = ConstInit::Running {
