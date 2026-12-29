@@ -85,7 +85,7 @@ fn a_move_and_a_new_error_are_each_counted_once() {
 fn each_error_is_read_with_its_store() {
     let stores = |c: &Checker, mark: &ErrorMark| -> Vec<(Store, u32, String)> {
         c.errors_since(mark)
-            .map(|(s, f, d)| (s, f, d.message.clone()))
+            .map(|r| (r.store, r.file, r.error.message.clone()))
             .collect()
     };
     let scan = |c: &Checker, mark: &ErrorMark| -> Vec<String> {
@@ -149,4 +149,60 @@ fn each_error_is_read_with_its_store() {
     let expected: Vec<(u32, String)> = found.into_iter().map(|(_, f, m)| (f, m)).collect();
     assert_eq!(read, expected);
     assert!(c.erred_since(&mark));
+}
+
+/// Whether an error rules a candidate out is written with it and read
+/// with it (#2227 step 3): one shown at once does, but for those written
+/// while the checker spares the candidates (a `def_initialize` block's
+/// definite assignment, #1519); a deferred or a rescued one does not.
+#[test]
+fn an_error_says_whether_it_fails_a_candidate() {
+    let fails = |c: &Checker, mark: &ErrorMark| -> Vec<(Store, String, bool)> {
+        c.errors_since(mark)
+            .map(|r| (r.store, r.error.message.clone(), r.fails_candidate))
+            .collect()
+    };
+    let text = |s: &str| s.to_string();
+    let at = Span::new(0, 0);
+    let mut c = checker();
+    c.error("before", at);
+    let mark = c.error_mark();
+    let body = c.lazy_body_mark();
+    c.error("lazy body", at);
+    c.keep_lazy_body(body);
+    c.error("fails", at);
+    c.sparing_candidates = true;
+    c.warning("a spared warning", at);
+    c.error("spared", at);
+    c.sparing_candidates = false;
+    c.error("fails too", at);
+    c.refuse_table(1, text("deferred"), at);
+    assert_eq!(
+        fails(&c, &mark),
+        [
+            (Store::Diagnostics, text("lazy body"), true),
+            (Store::Diagnostics, text("fails"), true),
+            (Store::Diagnostics, text("spared"), false),
+            (Store::Diagnostics, text("fails too"), true),
+            (Store::Ambiguous, text("deferred"), false),
+        ]
+    );
+    // A check thrown away cuts the indices with the diagnostics (an
+    // error written where a spared one was fails), and rescues the
+    // lazily checked body's error, which then fails none.
+    c.truncate_diagnostics(mark.lens[0]);
+    for later in ["first", "second", "third", "fourth"] {
+        c.error(later, at);
+    }
+    assert_eq!(
+        fails(&c, &mark),
+        [
+            (Store::Diagnostics, text("first"), true),
+            (Store::Diagnostics, text("second"), true),
+            (Store::Diagnostics, text("third"), true),
+            (Store::Diagnostics, text("fourth"), true),
+            (Store::Rescued, text("lazy body"), false),
+            (Store::Ambiguous, text("deferred"), false),
+        ]
+    );
 }

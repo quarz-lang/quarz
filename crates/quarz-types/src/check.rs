@@ -757,7 +757,7 @@ enum LastFitIs {
     /// Not touched: after the trial, undone or not, the two are what the
     /// check left. The trials oracle exempts the two by site
     /// (`trial_oracle`'s `last_winner`): a site that passes this is one
-    /// of those it lists (`check_for`).
+    /// of those it lists (`check_for`, the candidates' loop).
     Left,
 }
 
@@ -775,8 +775,11 @@ enum FlowIs {
 /// A check that may be given up, once it ran (`Checker::attempt`): what
 /// it returned, where the errors stood before it, and its trial, not
 /// ended: the caller reads the errors it reported
-/// (`Checker::errors_since` of `mark`, filtered by their store at the
-/// call), then undoes the trial or lets it stand. (None begun with
+/// (`Checker::errors_since` of `mark`, filtered at the call by their
+/// store, or by `Reported::fails_candidate`), then undoes the trial or
+/// lets it stand. The candidates' loop begins its one trial for a call
+/// this way with a check that does nothing, and runs each candidate's
+/// check after it. (None begun with
 /// `LastFitIs::Saved` is let stand yet: one that were would not put
 /// back the `last_tied` it took.)
 struct Attempt<T> {
@@ -1167,6 +1170,22 @@ impl Store {
     pub fn deferred(self) -> bool {
         matches!(self, Store::KeptAmbiguous | Store::Ambiguous)
     }
+}
+
+/// An error as `Checker::errors_since` reads it.
+#[derive(Clone, Copy, Debug)]
+pub struct Reported<'a> {
+    /// The store it sits in now.
+    pub store: Store,
+    pub file: u32,
+    pub error: &'a Diagnostic,
+    /// Whether it rules out a candidate whose check reported it
+    /// (`resolve_pretyped_once`), which is today's split and no more: an
+    /// error in `Store::Diagnostics`, but for those written while
+    /// `Checker::sparing_candidates` was set. An error in another store
+    /// does not (a scan of `diagnostics` never saw it, #2227's D1); each
+    /// change of this is a rule with its own decision.
+    pub fails_candidate: bool,
 }
 
 /// When a report is shown (`Checker::write_report`).
@@ -2115,12 +2134,30 @@ pub struct Checker {
     /// rescued from a check thrown away (`truncate_diagnostics`).
     body_diagnostics: Vec<(usize, usize)>,
     rescued: Vec<(u32, Diagnostic)>,
-    /// The indices in `diagnostics` of the errors a block given to
-    /// `def_initialize` reported for the generated `initialize`'s
-    /// definite assignment (`check_init_block`): the same for every
-    /// overload (one block, one class), so an overload search does not
-    /// rule a candidate out by them (#1519). Cut with `diagnostics`.
+    /// The indices in `diagnostics` of the reports written while
+    /// `sparing_candidates` was set: the errors among them do not rule a
+    /// candidate out (`Reported::fails_candidate`). Written by
+    /// `write_report`, cut by `truncate_diagnostics` and read by
+    /// `errors_since` (and the trials oracle's digest), and by nothing
+    /// else.
+    /// (An approximation, as before `write_report` wrote them: these
+    /// are indices, and what else shortens `diagnostics` leaves them as
+    /// they are (`take_diagnostics` at the end of a session's input, the
+    /// warnings `keep_unreachable_of_every` removes, the reports taken
+    /// back out to be deferred, the cut in
+    /// `record_inherited_constructors_so_far`). It can be wrong both
+    /// ways: an index left behind spares an error that comes to sit
+    /// there (a candidate that should fail is kept, with that error),
+    /// and a spared error that moves down, when a warning before it is
+    /// removed, to an index not in the list is spared no more (a
+    /// candidate that should fit fails). #2240 makes it exact.)
     init_block_errors: Vec<usize>,
+    /// Set while a block given to `def_initialize` is checked for the
+    /// generated `initialize`'s definite assignment (`check_init_block`):
+    /// what it reports is the same for every overload (one block, one
+    /// class), so an overload search does not rule a candidate out by it
+    /// (#1519).
+    sparing_candidates: bool,
     pub out: Output,
     infer: InferTable,
     env: Env,
@@ -2444,6 +2481,7 @@ impl Checker {
             body_diagnostics: Vec::new(),
             rescued: Vec::new(),
             init_block_errors: Vec::new(),
+            sparing_candidates: false,
             out: Output::default(),
             infer: InferTable::default(),
             env,
@@ -2536,7 +2574,12 @@ impl Checker {
     /// text and span alone, through `refuse_table`.
     fn write_report(&mut self, file: u32, d: Diagnostic, shown: Shown) {
         match shown {
-            Shown::Now => self.diagnostics.push((file, d)),
+            Shown::Now => {
+                if self.sparing_candidates {
+                    self.init_block_errors.push(self.diagnostics.len());
+                }
+                self.diagnostics.push((file, d))
+            }
             Shown::AtEnd(key) => self.ambiguous.push((file, key, d)),
         }
     }
@@ -5558,30 +5601,43 @@ impl Checker {
     /// now and its file, in the order of the stores `error_mark` reads:
     /// the one typed read of them. A caller that asks about some of the
     /// stores only (the errors shown at once, the deferred ones)
-    /// filters by the store, at the call.
+    /// filters by the store, at the call; the candidates' loop asks
+    /// `Reported::fails_candidate`.
     pub(crate) fn errors_since<'a>(
         &'a self,
         mark: &ErrorMark,
-    ) -> impl Iterator<Item = (Store, u32, &'a Diagnostic)> + 'a {
+    ) -> impl Iterator<Item = Reported<'a>> + 'a {
         fn past<T>(store: &[T], at: usize) -> &[T] {
             &store[at.min(store.len())..]
         }
-        let now = (past(&self.diagnostics, mark.lens[0]).iter())
-            .map(|(f, d)| (Store::Diagnostics, *f, d));
-        let rescued =
-            (past(&self.rescued, mark.lens[1]).iter()).map(|(f, d)| (Store::Rescued, *f, d));
+        let read =
+            |store: Store, file: u32, error: &'a Diagnostic, fails_candidate: bool| Reported {
+                store,
+                file,
+                error,
+                fails_candidate,
+            };
+        let first = mark.lens[0].min(self.diagnostics.len());
+        let spared = &self.init_block_errors;
+        let now = (self.diagnostics[first..].iter().enumerate())
+            .filter(|(_, (_, d))| d.is_error())
+            .map(move |(i, (f, d))| {
+                read(Store::Diagnostics, *f, d, !spared.contains(&(first + i)))
+            });
+        let rescued = (past(&self.rescued, mark.lens[1]).iter())
+            .map(move |(f, d)| read(Store::Rescued, *f, d, false));
         let kept = (past(&self.kept_ambiguous, mark.lens[2]).iter())
-            .map(|(f, _, d)| (Store::KeptAmbiguous, *f, d));
-        let at_end =
-            (past(&self.ambiguous, mark.lens[3]).iter()).map(|(f, _, d)| (Store::Ambiguous, *f, d));
-        (now.chain(rescued).chain(kept).chain(at_end)).filter(|(_, _, d)| d.is_error())
+            .map(move |(f, _, d)| read(Store::KeptAmbiguous, *f, d, false));
+        let at_end = (past(&self.ambiguous, mark.lens[3]).iter())
+            .map(move |(f, _, d)| read(Store::Ambiguous, *f, d, false));
+        now.chain((rescued.chain(kept).chain(at_end)).filter(|r| r.error.is_error()))
     }
 
     /// The errors reported since `mark` (`errors_since`), with their
     /// files.
     pub(crate) fn new_errors(&self, mark: &ErrorMark) -> Vec<(u32, Diagnostic)> {
         (self.errors_since(mark))
-            .map(|(_, file, d)| (file, d.clone()))
+            .map(|r| (r.file, r.error.clone()))
             .collect()
     }
 
@@ -11608,8 +11664,7 @@ impl Checker {
             // (The errors shown at once alone fail the reading, as the
             // scan of `diagnostics` this was, #2227's D1; the
             // comprehension below asks all four stores.)
-            let failed =
-                (self.errors_since(&attempt.mark)).any(|(store, _, _)| store == Store::Diagnostics);
+            let failed = (self.errors_since(&attempt.mark)).any(|r| r.store == Store::Diagnostics);
             // (An ambiguous `each`, #577: its error, not the fallback's.)
             if !failed || self.extension_ambiguities > ambiguities {
                 if self.out.for_loops.insert(expr.id) {
@@ -16577,8 +16632,8 @@ impl Checker {
         // (The errors shown at once alone, as the scan of `diagnostics`
         // this was, #2227's D1.)
         let errors: Vec<(u32, Diagnostic)> = (self.errors_since(&reported))
-            .filter(|(store, _, _)| *store == Store::Diagnostics)
-            .map(|(_, file, d)| (file, d.clone()))
+            .filter(|r| r.store == Store::Diagnostics)
+            .map(|r| (r.file, r.error.clone()))
             .collect();
         // (Whether the resolution decided a type not decided yet, an
         // extension's bound met by binding `Array[?]`'s element: the
@@ -21216,7 +21271,7 @@ impl Checker {
         // (7): a candidate's assignment in an argument or its block is not
         // the next one's state). What the last one checked leaves stands,
         // if it is the winner; another winner is checked again from it.
-        let mut entry: Option<Trial> = None;
+        let mut entry: Option<Attempt<()>> = None;
         let order = if single
             || inferring
             || open_receiver
@@ -21256,7 +21311,7 @@ impl Checker {
                 continue;
             }
             if open_receiver {
-                self.undo_kept(kept.take(), entry.as_ref());
+                self.undo_kept(kept.take(), entry.as_ref().map(|a| &a.trial));
             }
             if !single
                 && !inferring
@@ -21279,7 +21334,7 @@ impl Checker {
                 continue;
             }
             // (Before the marks below: they are of the state without it.)
-            self.undo_kept(kept.take(), entry.as_ref());
+            self.undo_kept(kept.take(), entry.as_ref().map(|a| &a.trial));
             if last_checked < index
                 && fits.is_empty()
                 && env_of_first
@@ -21287,22 +21342,26 @@ impl Checker {
                     .is_none_or(|(i, ..)| last_checked < *i)
             {
                 if let Some(entry) = &entry {
-                    env_of_first = Some((last_checked, self.trial_end(entry.flow())));
+                    env_of_first = Some((last_checked, self.trial_end(entry.trial.flow())));
                 }
             }
             last_checked = index;
             if !single {
                 match &entry {
-                    None => entry = Some(self.trial_begin()),
+                    // (One trial for the call, which every candidate
+                    // starts from: begun here, the candidates' checks
+                    // run after it. The last fit is left as they leave
+                    // it.)
+                    None => entry = Some(self.attempt(LastFitIs::Left, FlowIs::Saved, |_| ())),
                     // (The records of the candidate before are undone
                     // already, where it failed or as the kept fit.)
-                    Some(t) => self.trial_undo_flow(t, trial_oracle::Site::Candidate),
+                    Some(a) => self.trial_undo_flow(&a.trial, trial_oracle::Site::Candidate),
                 }
             }
             // (Every candidate starts from the one state: the marks are
             // the first one's.)
             let (saved_diags, saved_diags_tables) = match &entry {
-                Some(t) => (t.diags, t.tables),
+                Some(a) => (a.trial.diags, a.trial.tables),
                 None => (self.diagnostics.len(), self.table_mark()),
             };
             debug_assert_eq!(saved_diags, self.diagnostics.len());
@@ -21371,13 +21430,12 @@ impl Checker {
                     // (Not the generated `initialize`'s definite
                     // assignment, the same for every overload, #1519:
                     // reported by the chosen one's check.)
-                    if !single {
-                        let block_error = (self.diagnostics.iter().enumerate())
-                            .skip(saved_diags)
-                            .find(|(i, (_, d))| d.is_error() && !self.init_block_errors.contains(i))
-                            .map(|(_, (_, d))| d.message.clone());
+                    if let Some(begun) = &entry {
+                        let block_error = (self.errors_since(&begun.mark))
+                            .find(|r| r.fails_candidate)
+                            .map(|r| r.error.message.clone());
                         if let Some(message) = block_error {
-                            self.undo_candidate(entry.as_ref());
+                            self.undo_candidate(entry.as_ref().map(|a| &a.trial));
                             failures
                                 .push(format!("{}: {message}", self.world.method_signature(&m)));
                             block_failed.push((*mid, class_subst.clone()));
@@ -21564,7 +21622,7 @@ impl Checker {
                         }
                     }
                     if !ok && !single {
-                        self.undo_candidate(entry.as_ref());
+                        self.undo_candidate(entry.as_ref().map(|a| &a.trial));
                         // (Its arguments fit: the bound is why, said in
                         // full and listed first, #960.)
                         let why = if bound_why.is_empty() {
@@ -21604,13 +21662,13 @@ impl Checker {
                     if index == 0 || call.block.is_some() {
                         kept = Some((*mid, ret));
                     } else {
-                        self.undo_candidate(entry.as_ref());
+                        self.undo_candidate(entry.as_ref().map(|a| &a.trial));
                     }
                     continue;
                 }
                 Err(reason) => {
                     if !single {
-                        self.undo_candidate(entry.as_ref());
+                        self.undo_candidate(entry.as_ref().map(|a| &a.trial));
                     }
                     failures.push(reason);
                 }
@@ -21628,7 +21686,7 @@ impl Checker {
             // fit stands if it is the one chosen.)
             let with_kept = match (&kept, &entry) {
                 (Some(_), Some(before)) if open_receiver && fits.len() > 1 => Some(
-                    std::mem::replace(&mut self.infer.bindings, before.infer.0.clone()),
+                    std::mem::replace(&mut self.infer.bindings, before.trial.infer.0.clone()),
                 ),
                 _ => None,
             };
@@ -21654,8 +21712,8 @@ impl Checker {
                 }
                 _ => {
                     // Another candidate's checks, kept, give way.
-                    if let Some(t) = entry.take() {
-                        self.trial_undo(&t, trial_oracle::Site::KeptFit);
+                    if let Some(a) = entry.take() {
+                        self.trial_undo(&a.trial, trial_oracle::Site::KeptFit);
                     }
                     let cand = cands.iter().find(|(m, _)| *m == winner).cloned().unwrap();
                     self.resolve_pretyped_once(
@@ -21730,7 +21788,7 @@ impl Checker {
         if let (Some((_, end)), Some(entry)) =
             (env_of_first.filter(|(i, _)| *i < last_checked), &entry)
         {
-            self.restore_trial_end(entry.flow(), end);
+            self.restore_trial_end(entry.trial.flow(), end);
         }
         // From the last candidate to the first, whatever order they were
         // tried in.
@@ -25850,9 +25908,9 @@ impl Checker {
         if let (Some(bound), Some(scope)) = (init_bound, init_new) {
             // (At its end, before the closure's state is put back, #1550.)
             self.record_init_block_left(block.span);
-            let from = self.diagnostics.len();
+            let sparing = std::mem::replace(&mut self.sparing_candidates, true);
             self.check_init_block(call_id, block, bound, scope);
-            self.init_block_errors.extend(from..self.diagnostics.len());
+            self.sparing_candidates = sparing;
         }
         if let Some(saved) = saved_assigned {
             self.env.assigned_fields = saved;
@@ -28110,8 +28168,8 @@ impl Checker {
             // (The errors shown at once alone, as the scan of
             // `diagnostics` this was, #2227's D1.)
             let trial_errors: Vec<String> = (self.errors_since(&attempt.mark))
-                .filter(|(store, _, _)| *store == Store::Diagnostics)
-                .map(|(_, _, d)| d.message.clone())
+                .filter(|r| r.store == Store::Diagnostics)
+                .map(|r| r.error.message.clone())
                 .collect();
             // (One candidate is the winner when the call fits it.)
             let fits = trial_errors.is_empty();
@@ -28237,7 +28295,7 @@ impl Checker {
         // the error of a lazily checked body that a trial inside this one
         // rescued, #2227's D1.)
         let fits = attempt.value
-            && !(self.errors_since(&attempt.mark)).any(|(store, _, _)| store == Store::Diagnostics);
+            && !(self.errors_since(&attempt.mark)).any(|r| r.store == Store::Diagnostics);
         self.out.forwards.remove(&expr.id);
         self.trial_undo(&attempt.trial, trial_oracle::Site::ForwardingResolves);
         fits
