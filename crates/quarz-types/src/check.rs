@@ -15662,8 +15662,10 @@ impl Checker {
     /// constant path (or `cog`) and of type `rt`, makes it one of the two
     /// explicit forms of a function (docs/01 §1, docs/10 §6): `Kernel`'s
     /// built-in ones, or a library cog's top-level `def`s by its root
-    /// module. `None`: neither form, the name is looked up on the
-    /// receiver as any method. (Not asked for a `&.` call.)
+    /// module. `None`: neither form. The name is then looked up on the
+    /// receiver as any method, as it is for a cog's module that has no
+    /// public function of the name. (`check_call_on` does not ask for a
+    /// `&.` call.)
     fn explicit_function_candidates(
         &self,
         recv: &Expr,
