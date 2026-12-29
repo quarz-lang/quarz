@@ -34,7 +34,7 @@ pub struct LiveSet<'a>(&'a [u64]);
 
 impl LiveSet<'_> {
     /// Whether `r` is in the set. (A register the function does not have
-    /// is in none.)
+    /// is in none: `liveness` panics on a function that names one.)
     pub fn has(self, r: Reg) -> bool {
         (self.0.get(r as usize / 64)).is_some_and(|w| w >> (r % 64) & 1 == 1)
     }
@@ -121,6 +121,16 @@ pub fn liveness(f: &Function) -> Liveness {
         .iter()
         .map(|blk| blk.insts.iter().map(|i| (i.uses(), i.defs())).collect())
         .collect();
+    // (A register past the function's would have a bit in the last
+    // word, or none: refused here, where every one named goes by.)
+    let known = |r: Reg| {
+        assert!(
+            r < f.nregs,
+            "r{r} past the {} registers of {}",
+            f.nregs,
+            f.name
+        )
+    };
     // Per block: `read` and `written`, each `words` long.
     let mut read = vec![0u64; nblocks * words];
     let mut written = vec![0u64; nblocks * words];
@@ -128,14 +138,17 @@ pub fn liveness(f: &Function) -> Liveness {
         let read = &mut read[bi * words..(bi + 1) * words];
         let written = &mut written[bi * words..(bi + 1) * words];
         if let Some(r) = blk.term.uses() {
+            known(r);
             set(read, r);
         }
         for (u, d) in uses_defs[bi].iter().rev() {
             for r in d {
+                known(*r);
                 clear(read, *r);
                 set(written, *r);
             }
             for r in u {
+                known(*r);
                 set(read, *r);
             }
         }
