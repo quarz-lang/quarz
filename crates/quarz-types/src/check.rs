@@ -1172,6 +1172,44 @@ impl Store {
     }
 }
 
+/// What the checker knows of a report beyond what is shown: kept with
+/// it in the stores, and dropped where the reports leave the checker
+/// (`Diagnostic` and the cache's encoding hold none of it). Dropped
+/// inside it too where a report is written anew: one rescued from a
+/// check thrown away (`truncate_diagnostics`), and one taken back out
+/// of `diagnostics` to be deferred (`write_report`'s doc).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct ReportFacts {
+    /// Written while `Checker::sparing_candidates` was set: an error
+    /// that does not rule a candidate out (`Reported::fails_candidate`).
+    pub spares_candidates: bool,
+}
+
+/// A report as the checker's stores keep it: its file, what is shown,
+/// and its facts.
+#[derive(Clone, Debug)]
+pub struct Report {
+    pub file: u32,
+    pub d: Diagnostic,
+    pub facts: ReportFacts,
+}
+
+impl Report {
+    /// One with no fact to keep.
+    pub fn plain(file: u32, d: Diagnostic) -> Report {
+        Report {
+            file,
+            d,
+            facts: ReportFacts::default(),
+        }
+    }
+
+    /// What leaves the checker: the file and what is shown.
+    pub fn shown(self) -> (u32, Diagnostic) {
+        (self.file, self.d)
+    }
+}
+
 /// An error as `Checker::errors_since` reads it.
 #[derive(Clone, Copy, Debug)]
 pub struct Reported<'a> {
@@ -2086,11 +2124,11 @@ pub struct Checker {
     /// whichever check came first.
     symbol_untestable: rustc_hash::FxHashSet<NodeId>,
     pub world: World,
-    pub diagnostics: Vec<(u32, Diagnostic)>,
+    pub diagnostics: Vec<Report>,
     /// Calls a run-time class test cannot choose a method for
     /// (`ambiguous_call`), reported once checking is done: inside a
     /// block, an error would make the method given it fail to match.
-    ambiguous: Vec<(u32, AmbiguousKey, Diagnostic)>,
+    ambiguous: Vec<(AmbiguousKey, Report)>,
     /// What `note_union_table` and `note_interp_to_s` replaced, so that a
     /// check thrown away (an overload that does not match, a second pass)
     /// leaves nothing behind (`discard_tables`).
@@ -2098,7 +2136,7 @@ pub struct Checker {
     /// Ambiguous calls found in method bodies, checked once whatever the
     /// check that needed them (`ensure_method_checked`): kept when that
     /// check is thrown away.
-    kept_ambiguous: Vec<(u32, AmbiguousKey, Diagnostic)>,
+    kept_ambiguous: Vec<(AmbiguousKey, Report)>,
     /// The integer literals a lazily checked body (`keep_lazy_body`) made
     /// `Float`s or `Integer`s: its own for good, whatever check first
     /// reached it (#1433, #1667).
@@ -2133,25 +2171,7 @@ pub struct Checker {
     /// The ranges of `diagnostics` method bodies produced, and those
     /// rescued from a check thrown away (`truncate_diagnostics`).
     body_diagnostics: Vec<(usize, usize)>,
-    rescued: Vec<(u32, Diagnostic)>,
-    /// The indices in `diagnostics` of the reports written while
-    /// `sparing_candidates` was set: the errors among them do not rule a
-    /// candidate out (`Reported::fails_candidate`). Written by
-    /// `write_report`, cut by `truncate_diagnostics` and read by
-    /// `errors_since` (and the trials oracle's digest), and by nothing
-    /// else.
-    /// (An approximation, as before `write_report` wrote them: these
-    /// are indices, and what else shortens `diagnostics` leaves them as
-    /// they are (`take_diagnostics` at the end of a session's input, the
-    /// warnings `keep_unreachable_of_every` removes, the reports taken
-    /// back out to be deferred, the cut in
-    /// `record_inherited_constructors_so_far`). It can be wrong both
-    /// ways: an index left behind spares an error that comes to sit
-    /// there (a candidate that should fail is kept, with that error),
-    /// and a spared error that moves down, when a warning before it is
-    /// removed, to an index not in the list is spared no more (a
-    /// candidate that should fit fails). #2240 makes it exact.)
-    init_block_errors: Vec<usize>,
+    rescued: Vec<Report>,
     /// Set while a block given to `def_initialize` is checked for the
     /// generated `initialize`'s definite assignment (`check_init_block`):
     /// what it reports is the same for every overload (one block, one
@@ -2480,7 +2500,6 @@ impl Checker {
             bang_meanings: HashMap::default(),
             body_diagnostics: Vec::new(),
             rescued: Vec::new(),
-            init_block_errors: Vec::new(),
             sparing_candidates: false,
             out: Output::default(),
             infer: InferTable::default(),
@@ -2575,12 +2594,12 @@ impl Checker {
     fn write_report(&mut self, file: u32, d: Diagnostic, shown: Shown) {
         match shown {
             Shown::Now => {
-                if self.sparing_candidates {
-                    self.init_block_errors.push(self.diagnostics.len());
-                }
-                self.diagnostics.push((file, d))
+                let facts = ReportFacts {
+                    spares_candidates: self.sparing_candidates,
+                };
+                self.diagnostics.push(Report { file, d, facts })
             }
-            Shown::AtEnd(key) => self.ambiguous.push((file, key, d)),
+            Shown::AtEnd(key) => self.ambiguous.push((key, Report::plain(file, d))),
         }
     }
 
@@ -2597,7 +2616,7 @@ impl Checker {
     fn error_once(&mut self, message: impl Into<String>, span: Span) {
         let message = message.into();
         let file = self.env.file;
-        let seen = (self.diagnostics.iter()).any(|(f, d)| {
+        let seen = (self.diagnostics.iter()).any(|Report { file: f, d, .. }| {
             *f == file && d.span.start == span.start && d.message == message && d.is_error()
         });
         if !seen {
@@ -2624,8 +2643,8 @@ impl Checker {
     fn unreachable_since(&self, mark: usize, within: Span) -> Vec<Span> {
         let file = self.env.file;
         (self.diagnostics[mark..].iter())
-            .filter(|(f, d)| *f == file && Self::is_unreachable_in(d, within))
-            .map(|(_, d)| d.span)
+            .filter(|r| r.file == file && Self::is_unreachable_in(&r.d, within))
+            .map(|r| r.d.span)
             .collect()
     }
 
@@ -2652,7 +2671,7 @@ impl Checker {
         let every = |span: &Span| per_member.iter().all(|w| w.contains(span));
         let mut i = mark;
         while i < self.diagnostics.len() {
-            let (f, d) = &self.diagnostics[i];
+            let Report { file: f, d, .. } = &self.diagnostics[i];
             if *f == file && Self::is_unreachable_in(d, within) && !every(&d.span) {
                 self.diagnostics.remove(i);
                 for (start, end) in &mut self.body_diagnostics {
@@ -2677,7 +2696,7 @@ impl Checker {
         let seen = self
             .diagnostics
             .iter()
-            .any(|(f, d)| *f == file && d.span == span && d.message == message);
+            .any(|Report { file: f, d, .. }| *f == file && d.span == span && d.message == message);
         if !seen {
             self.warning(message, span);
         }
@@ -4445,7 +4464,9 @@ impl Checker {
     /// variables it declared.
     pub fn take_diagnostics(&mut self) -> Vec<(u32, Diagnostic)> {
         self.flush_ambiguous();
-        std::mem::take(&mut self.diagnostics)
+        (std::mem::take(&mut self.diagnostics).into_iter())
+            .map(Report::shown)
+            .collect()
     }
 
     /// Report the ambiguous calls found (`Checker::ambiguous`).
@@ -4503,7 +4524,7 @@ impl Checker {
             && !self.out.union_calls.contains_key(&id)
             && !self.out.union_conflicts.contains(&id);
         let errors = (self.diagnostics.get(reported..))
-            .is_some_and(|new| new.iter().any(|(_, d)| d.is_error()));
+            .is_some_and(|new| new.iter().any(|r| r.d.is_error()));
         unserved && errors
     }
 
@@ -4846,12 +4867,15 @@ impl Checker {
             let start = start.max(n);
             let end = end.min(self.diagnostics.len());
             if start < end {
-                self.rescued
-                    .extend(self.diagnostics[start..end].iter().cloned());
+                // (Rescued, it is its body's and no candidate's: with
+                // no fact, as when the facts were indices cut here.)
+                self.rescued.extend(
+                    (self.diagnostics[start..end].iter())
+                        .map(|r| Report::plain(r.file, r.d.clone())),
+                );
             }
         }
         self.diagnostics.truncate(n);
-        self.init_block_errors.retain(|i| *i < n);
     }
 
     fn flush_ambiguous(&mut self) {
@@ -4873,7 +4897,7 @@ impl Checker {
         let kept = std::mem::take(&mut self.kept_ambiguous);
         self.ambiguous.splice(0..0, kept);
         let mut seen: rustc_hash::FxHashSet<AmbiguousKey> = Default::default();
-        for (file, id, d) in std::mem::take(&mut self.ambiguous) {
+        for (id, r) in std::mem::take(&mut self.ambiguous) {
             // (A call whose check reported an error at it already, as one
             // checked again after its block failed, its receiver unknown
             // (#1507's review: an `Object` member from that check): its
@@ -4881,9 +4905,9 @@ impl Checker {
             let reported = self
                 .diagnostics
                 .iter()
-                .any(|(f, x)| *f == file && x.is_error() && x.span == d.span);
+                .any(|x| x.file == r.file && x.d.is_error() && x.d.span == r.d.span);
             if !reported && seen.insert(id) {
-                self.diagnostics.push((file, d));
+                self.diagnostics.push(r);
             }
         }
         // The `&.`s every check of which found a receiver that cannot be
@@ -4913,7 +4937,7 @@ impl Checker {
             .collect();
         dead.sort_by_key(|(f, s, _)| (*f, s.end - s.start, s.start));
         for (file, span, found) in dead {
-            let reported = self.diagnostics.iter().any(|(f, d)| {
+            let reported = self.diagnostics.iter().any(|Report { file: f, d, .. }| {
                 *f == file
                     && d.severity == Severity::Error
                     && ((span.start <= d.span.start && d.span.end <= span.end)
@@ -5584,10 +5608,10 @@ impl Checker {
                 self.kept_ambiguous.len(),
                 self.ambiguous.len(),
             ],
-            errors: errors(&mut self.diagnostics.iter().map(|(_, d)| d))
-                + errors(&mut self.rescued.iter().map(|(_, d)| d))
-                + errors(&mut self.kept_ambiguous.iter().map(|(_, _, d)| d))
-                + errors(&mut self.ambiguous.iter().map(|(_, _, d)| d)),
+            errors: errors(&mut self.diagnostics.iter().map(|r| &r.d))
+                + errors(&mut self.rescued.iter().map(|r| &r.d))
+                + errors(&mut self.kept_ambiguous.iter().map(|(_, r)| &r.d))
+                + errors(&mut self.ambiguous.iter().map(|(_, r)| &r.d)),
         }
     }
 
@@ -5617,20 +5641,15 @@ impl Checker {
                 error,
                 fails_candidate,
             };
-        let first = mark.lens[0].min(self.diagnostics.len());
-        let spared = &self.init_block_errors;
-        let now = (self.diagnostics[first..].iter().enumerate())
-            .filter(|(_, (_, d))| d.is_error())
-            .map(move |(i, (f, d))| {
-                read(Store::Diagnostics, *f, d, !spared.contains(&(first + i)))
-            });
+        let now = (past(&self.diagnostics, mark.lens[0]).iter())
+            .map(move |r| read(Store::Diagnostics, r.file, &r.d, !r.facts.spares_candidates));
         let rescued = (past(&self.rescued, mark.lens[1]).iter())
-            .map(move |(f, d)| read(Store::Rescued, *f, d, false));
+            .map(move |r| read(Store::Rescued, r.file, &r.d, false));
         let kept = (past(&self.kept_ambiguous, mark.lens[2]).iter())
-            .map(move |(f, _, d)| read(Store::KeptAmbiguous, *f, d, false));
+            .map(move |(_, r)| read(Store::KeptAmbiguous, r.file, &r.d, false));
         let at_end = (past(&self.ambiguous, mark.lens[3]).iter())
-            .map(move |(f, _, d)| read(Store::Ambiguous, *f, d, false));
-        now.chain((rescued.chain(kept).chain(at_end)).filter(|r| r.error.is_error()))
+            .map(move |(_, r)| read(Store::Ambiguous, r.file, &r.d, false));
+        (now.chain(rescued).chain(kept).chain(at_end)).filter(|r| r.error.is_error())
     }
 
     /// The errors reported since `mark` (`errors_since`), with their
@@ -9230,7 +9249,7 @@ impl Checker {
                 // (Once, not once per member.)
                 let file = self.env.file;
                 let reported = (self.diagnostics.iter())
-                    .any(|(f, d)| *f == file && d.span == span && d.message == text);
+                    .any(|r| r.file == file && r.d.span == span && r.d.message == text);
                 if !reported {
                     self.error(&text, span);
                 }
@@ -11152,7 +11171,7 @@ impl Checker {
                 }
                 // (A call refused for itself keeps its own error alone.)
                 if (self.ambiguous.iter())
-                    .any(|(_, k, d)| *k == AmbiguousKey::Node(id) && d.is_error())
+                    .any(|(k, r)| *k == AmbiguousKey::Node(id) && r.d.is_error())
                 {
                     continue;
                 }
@@ -16511,7 +16530,7 @@ impl Checker {
         // alone (#1348).
         if self.out.union_conflicts.contains(&expr.id) {
             let reported = (self.ambiguous.iter())
-                .any(|(f, k, _)| *f == self.env.file && *k == AmbiguousKey::Node(expr.id));
+                .any(|(k, r)| r.file == self.env.file && *k == AmbiguousKey::Node(expr.id));
             if !reported {
                 let d = Diagnostic::error(
                     format!(
@@ -19378,7 +19397,7 @@ impl Checker {
             let known = self
                 .diagnostics
                 .iter()
-                .any(|(f, d)| *f == file && d.span == span && d.severity == Severity::Error);
+                .any(|r| r.file == file && r.d.span == span && r.d.severity == Severity::Error);
             if !known {
                 self.error(msg, span);
             }
@@ -20412,9 +20431,9 @@ impl Checker {
         }
         let mark = self.diagnostics.len();
         self.instantiation_exits(span, recv, method, targs, name, vars);
-        let found: Vec<(u32, Diagnostic)> = self.diagnostics.split_off(mark);
-        if let Some((_, d)) = found.into_iter().find(|(_, d)| d.is_error()) {
-            self.refuse_table(at, d.message, d.span);
+        let found: Vec<Report> = self.diagnostics.split_off(mark);
+        if let Some(r) = found.into_iter().find(|r| r.d.is_error()) {
+            self.refuse_table(at, r.d.message, r.d.span);
         }
     }
 
@@ -26649,8 +26668,8 @@ impl Checker {
         let mark = self.diagnostics.len();
         self.report_left(scope.owner, vec![l], &scope.what);
         let key = AmbiguousKey::Left(scope.span.start, index);
-        for (file, d) in self.diagnostics.split_off(mark) {
-            self.write_report(file, d, Shown::AtEnd(key));
+        for r in self.diagnostics.split_off(mark) {
+            self.write_report(r.file, r.d, Shown::AtEnd(key));
         }
     }
 
@@ -28308,9 +28327,9 @@ impl Checker {
     fn bare_super_readings(&mut self, expr: &Expr, reported: usize) {
         match self.diagnostics[reported..]
             .iter_mut()
-            .find(|(_, d)| d.is_error())
+            .find(|r| r.d.is_error())
         {
-            Some((_, d)) => d.message.push_str(BARE_SUPER_HINT),
+            Some(r) => r.d.message.push_str(BARE_SUPER_HINT),
             None => self.error(BARE_SUPER_BOTH, expr.span),
         }
     }
@@ -29373,7 +29392,8 @@ impl Checker {
     pub fn into_output(mut self) -> (World, Output, Vec<(u32, Diagnostic)>) {
         self.flush_ambiguous();
         self.flush_drain_sites();
-        (self.world, self.out, self.diagnostics)
+        let shown = (self.diagnostics.into_iter()).map(Report::shown).collect();
+        (self.world, self.out, shown)
     }
 
     pub(crate) fn resolve_path_pub(

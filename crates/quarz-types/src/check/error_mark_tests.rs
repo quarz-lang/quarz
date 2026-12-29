@@ -14,8 +14,8 @@ fn checker() -> Checker {
     Checker::new(declarer.world, vec![None])
 }
 
-fn error(text: &str) -> (u32, Diagnostic) {
-    (0, Diagnostic::error(text, Span::new(0, 0)))
+fn error(text: &str) -> Report {
+    Report::plain(0, Diagnostic::error(text, Span::new(0, 0)))
 }
 
 fn texts(c: &Checker, mark: &ErrorMark) -> Vec<String> {
@@ -90,8 +90,8 @@ fn each_error_is_read_with_its_store() {
     };
     let scan = |c: &Checker, mark: &ErrorMark| -> Vec<String> {
         (c.diagnostics[mark.lens[0]..].iter())
-            .filter(|(_, d)| d.is_error())
-            .map(|(_, d)| d.message.clone())
+            .filter(|r| r.d.is_error())
+            .map(|r| r.d.message.clone())
             .collect()
     };
     let text = |s: &str| s.to_string();
@@ -187,9 +187,9 @@ fn an_error_says_whether_it_fails_a_candidate() {
             (Store::Ambiguous, text("deferred"), false),
         ]
     );
-    // A check thrown away cuts the indices with the diagnostics (an
-    // error written where a spared one was fails), and rescues the
-    // lazily checked body's error, which then fails none.
+    // A check thrown away takes the spared error with it (an error
+    // written where it was fails), and rescues the lazily checked
+    // body's error, which then fails none.
     c.truncate_diagnostics(mark.lens[0]);
     for later in ["first", "second", "third", "fourth"] {
         c.error(later, at);
@@ -205,4 +205,33 @@ fn an_error_says_whether_it_fails_a_candidate() {
             (Store::Ambiguous, text("deferred"), false),
         ]
     );
+    // The fact is the report's own, not its place's (#2240). A report
+    // removed before a spared error leaves it spared (as
+    // `keep_unreachable_of_every` removes a warning)...
+    let mark = c.error_mark();
+    c.warning("removed", at);
+    c.sparing_candidates = true;
+    c.error("spared", at);
+    c.sparing_candidates = false;
+    c.error("fails", at);
+    c.diagnostics.remove(mark.lens[0]);
+    assert_eq!(
+        fails(&c, &mark),
+        [
+            (Store::Diagnostics, text("spared"), false),
+            (Store::Diagnostics, text("fails"), true),
+        ]
+    );
+    // ... and once the reports are taken (the end of a session's
+    // input), an error written where a spared one was fails.
+    let taken = c.take_diagnostics();
+    assert!(taken.iter().any(|(_, d)| d.message == "spared"));
+    let mark = c.error_mark();
+    assert_eq!(mark.lens[0], 0);
+    for later in [
+        "first", "second", "third", "fourth", "fifth", "sixth", "seventh",
+    ] {
+        c.error(later, at);
+    }
+    assert!(c.errors_since(&mark).all(|r| r.fails_candidate));
 }
