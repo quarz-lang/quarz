@@ -28076,27 +28076,24 @@ impl Checker {
                 .is_some_and(|x| cycle_exts.contains(&x))
         };
         let cands = if cands.iter().any(|(k, _)| in_cycle(self, *k)) {
-            let trial = self.trial_begin();
-            let reported = trial.diags;
-            let last = (self.last_winner, self.last_tied.take());
             let initish = m.name == "initialize" || (m.name == "deinitialize" && !m.singleton);
-            self.resolve_overloads_as(expr, &call, &self_ty, cands.clone(), true, None, initish);
-            // (One candidate is the winner when the call fits it.)
-            let fits = !self.diagnostics[reported..]
-                .iter()
-                .any(|(_, d)| d.is_error());
-            let trial_errors: Vec<String> = self.diagnostics[reported..]
-                .iter()
-                .filter(|(_, d)| d.is_error())
-                .map(|(_, d)| d.message.clone())
+            let attempt = self.attempt(LastFitIs::Saved, |c| {
+                c.resolve_overloads_as(expr, &call, &self_ty, cands.clone(), true, None, initish);
+            });
+            // (The errors shown at once alone, as the scan of
+            // `diagnostics` this was, #2227's D1.)
+            let trial_errors: Vec<String> = (self.errors_since(&attempt.mark))
+                .filter(|(store, _, _)| *store == Store::Diagnostics)
+                .map(|(_, _, d)| d.message.clone())
                 .collect();
+            // (One candidate is the winner when the call fits it.)
+            let fits = trial_errors.is_empty();
             let winner = self
                 .last_winner
                 .filter(|(id, _)| *id == expr.id)
                 .map(|(_, w)| w)
                 .or_else(|| (cands.len() == 1 && fits).then(|| cands[0].0));
-            (self.last_winner, self.last_tied) = last;
-            self.trial_undo(&trial, trial_oracle::Site::CheckSuper);
+            self.trial_undo(&attempt.trial, trial_oracle::Site::CheckSuper);
             // (An ambiguity among them, a cycle's candidate in it: no
             // order, the cycle's error too.)
             let ambiguous = trial_errors.iter().any(|m| m.contains("is ambiguous"));
