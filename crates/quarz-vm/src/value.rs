@@ -1995,6 +1995,9 @@ pub enum ClosureBody {
         /// A method handle's (docs/14 §5): called as a call of it
         /// dispatches, not by name.
         method: Option<MethodId>,
+        /// `.:name` that names a function (#1980): `method` is called
+        /// itself, not looked up on `recv` (which is `nil`).
+        function: bool,
     },
     Native(NativeBlock),
 }

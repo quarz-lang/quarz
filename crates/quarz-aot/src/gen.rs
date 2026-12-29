@@ -67,7 +67,7 @@ pub(crate) const OPS: &[(&str, &[Ty])] = {
         ("qz_op_make_block", &[I, I, I, I]),
         ("qz_op_make_block_at", &[I, I, I, I, P]),
         ("qz_op_end_stack_block", &[I, I]),
-        ("qz_op_method_ref", &[I, I, I, I]),
+        ("qz_op_method_ref", &[I, I, I, I, I]),
         ("qz_op_symbol_proc", &[I, I, I, I, P, I]),
         ("qz_op_make_array", &[I, P, I]),
         ("qz_op_make_hash", &[I, P, I]),
@@ -4132,6 +4132,7 @@ impl<B: Builder> Gen<'_, B> {
                 recv,
                 name,
                 method,
+                function,
             } => (
                 "qz_op_method_ref",
                 vec![
@@ -4139,6 +4140,7 @@ impl<B: Builder> Gen<'_, B> {
                     w(self, *recv),
                     w(self, *name),
                     id(self, IdKind::Method, opt(*method)),
+                    w(self, u32::from(*function)),
                 ],
             ),
             Inst::SymbolProc {

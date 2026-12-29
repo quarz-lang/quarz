@@ -1,0 +1,115 @@
+# #1980: `.:name` without a receiver is a procedure of what an implicit
+# call of `name` finds: a function (a top-level `def`, a built-in), which
+# it calls with no `self` (one an `extension Kernel` gives runs on the
+# `Kernel` module), or a method of `self` (`self.:name`).
+def double(x: Int) -> Int = x * 2
+def twice(x: Int) -> Int = x * 2
+def twice(x: String) -> String = x + x
+def scaled(x: Int, *, by: Int, d: Int = 1) -> Int = x * by * d
+def opt(x: Int, y: Int = 10) -> Int = x + y
+def apply(x: Int, &f: (Int) -> Int) -> Int = f.call(x)
+def chained(x: Int) -> Int = double(double(x))
+def shout(s: String)
+  puts s.upcase
+end
+
+# A top-level `def`, as a value and as a block.
+f = .:double
+puts f.call(21)
+p [1, 2, 3].map(&.:double)
+puts apply(5, &.:double)
+p f.arity
+p f.inspect
+
+# A built-in function, and a function with no result.
+out = .:puts
+out.call
+say = .:shout
+say.call("quiet")
+["a", "b"].each(&.:shout)
+
+# The first of two overloads; a keyword in the type; a default the call
+# gives; a function that calls functions.
+t = .:twice
+puts t.call(4)
+s = .:scaled
+puts s.call(2, by: 3)
+o = .:opt
+puts o.call(1, 2)
+c = .:chained
+puts c.call(3)
+
+# In a function: functions only.
+def user(xs: Array[Int]) -> Array[Int]
+  g = .:double
+  xs.map(&.:double).map { |x| g.call(x) }
+end
+p user([1, 2])
+
+# In a class: a method of `self` before a function, a function where
+# `self` has none, a private method.
+class Counter
+  @base: Int
+  def initialize(@base: Int); end
+  def double(x: Int) -> Int = x + @base
+  def own -> (Int) -> Int = .:double
+  def top -> (Int) -> Int = .:twice
+  def hidden_ref -> (Int) -> Int = .:hidden
+  def mapped(xs: Array[Int]) -> Array[Int] = xs.map(&.:double)
+  private def hidden(x: Int) -> Int = x - @base
+end
+k = Counter.new(100)
+puts k.own.call(1)
+puts k.top.call(1)
+puts k.hidden_ref.call(1)
+p k.mapped([1, 2])
+
+# A subclass's override is what the method's reference calls; the
+# function's is the function whatever `self` is.
+class Loud < Counter
+  override def double(x: Int) -> Int = x * 1000
+end
+puts Loud.new(0).own.call(2)
+puts Loud.new(0).top.call(2)
+
+# A reference outlives where it was made, and two are two procedures.
+def make -> (Int) -> Int = .:double
+m = make
+puts m.call(7)
+puts m == make
+puts m == m
+
+# A function an `extension Kernel` gives is the `Kernel` module's method:
+# through a reference too, its `self` is the module.
+module Shouting
+  extension Kernel
+    def self.yell(x: Int) -> String = "#{self == Kernel}:#{x}"
+  end
+end
+using Shouting
+puts yell(1)
+ye = .:yell
+puts ye.call(2)
+puts [3, 4].map(&.:yell).join(" ")
+
+# In a block with a receiver `.:name` is refused (decided 2026-12-30):
+# the block that calls the name, and the named object's reference, are
+# what is written there.
+class Inner
+  def inner(x: Int) -> Int = x + 1
+end
+class Wrap
+  @n: Int
+  def initialize(@n: Int); end
+  def outer(x: Int) -> Int = x + @n
+  def go -> Array[Int]
+    me = self
+    Inner.new.instance_exec do
+      a = self.:inner
+      b = me.:outer
+      c = ->(x: Int) { double(x) }
+      [a.call(1), b.call(1), c.call(1)]
+    end
+  end
+end
+p Wrap.new(50).go

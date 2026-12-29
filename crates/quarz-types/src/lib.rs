@@ -28,7 +28,7 @@ use quarz_syntax::ast::{Expr, ExprKind, Program};
 use quarz_syntax::{parse_with_bases, Diagnostic, SourceFile};
 
 pub use check::{
-    BlockPass, CallRecord, CallTarget, ConstTarget, ErrorMark, Forward, Forwarded, Output,
+    BlockPass, CallRecord, CallTarget, ConstTarget, ErrorMark, Forward, Forwarded, Output, RefSelf,
     SelfOwner, VarRef,
 };
 pub use declare::CogDecl;

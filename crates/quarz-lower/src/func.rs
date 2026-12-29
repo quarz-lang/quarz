@@ -2439,8 +2439,34 @@ impl<'a> FnBuilder<'a> {
                 }
                 v
             }
-            MethodRef { recv, name } => {
-                let r = self.expr(recv);
+            MethodRef { recv, name, form } => {
+                // `.:name` (#1980), by whose the method the checker chose
+                // is (`World::reference_self`): a function takes no
+                // receiver (the procedure calls it itself, the `function`
+                // mark); one of an `extension Kernel` is the `Kernel`
+                // module's, as for the bare call; otherwise it is
+                // `self.:name`. (No method: a reference the checker
+                // refused, lowered for a compile-time run, as `self.:name`
+                // refused is.)
+                let whose = match (form, self.out.calls.get(&e.id)) {
+                    (quarz_syntax::ast::RefForm::Implicit, Some(CallTarget::Method { method })) => {
+                        Some(self.world.reference_self(*method))
+                    }
+                    _ => None,
+                };
+                let function = whose == Some(quarz_types::RefSelf::Function);
+                let r = match whose {
+                    Some(quarz_types::RefSelf::Function) => self.nil(),
+                    Some(quarz_types::RefSelf::Kernel) => {
+                        let dst = self.reg();
+                        self.emit(Inst::ClassRef {
+                            dst,
+                            class: self.world.builtin.kernel,
+                        });
+                        dst
+                    }
+                    Some(quarz_types::RefSelf::This) | None => self.expr(recv),
+                };
                 let name = self.str_const(name);
                 let dst = self.reg();
                 // The method the checker typed it by, dispatched as a call
@@ -2472,6 +2498,7 @@ impl<'a> FnBuilder<'a> {
                             recv: r,
                             name,
                             method: Some(m),
+                            function,
                         });
                         self.term(Term::Jump(join));
                         self.switch(no);
@@ -2527,6 +2554,7 @@ impl<'a> FnBuilder<'a> {
                     recv: r,
                     name,
                     method,
+                    function,
                 });
                 dst
             }

@@ -1613,6 +1613,16 @@ impl<'src> Parser<'src> {
                     expr = self.parse_method_call_after_dot(expr, safe_nav, start)?;
                 }
                 T::DotColon => {
+                    let dot = self.peek().clone();
+                    // (After a newline the lexer let through: the
+                    // leading-dot rule.)
+                    let form = if (self.lexer).newline_between(self.last_span_end, dot.span.start) {
+                        RefForm::LineStart(dot.span)
+                    } else if dot.space_before {
+                        RefForm::Spaced
+                    } else {
+                        RefForm::Attached
+                    };
                     self.bump();
                     let name = self.parse_method_name()?;
                     let span = self.span_from(start);
@@ -1621,8 +1631,23 @@ impl<'src> Parser<'src> {
                         ExprKind::MethodRef {
                             recv: Box::new(expr),
                             name,
+                            form,
                         },
                     );
+                }
+                // `x&.:name`: the lexer gave `&` and `.:` (a block argument
+                // is `&.:name` where an argument begins).
+                T::Amp
+                    if !self.peek().space_before
+                        && matches!(self.kind_at(1), T::DotColon)
+                        && !self.peek_at(1).space_before =>
+                {
+                    let at = self.peek().span;
+                    let end = self.peek_at(1).span;
+                    return Err(self.error_at(
+                        "there is no `&.:`: `x.:name` needs a value that is not `nil`; test it for `nil` first",
+                        Span::new(at.start as usize, end.end as usize),
+                    ));
                 }
                 T::ColonColon => match self.kind_at(1).clone() {
                     T::Const(name) if !matches!(self.kind_at(2), T::LParen) => {
@@ -2313,6 +2338,22 @@ impl<'src> Parser<'src> {
                 Ok(self.node(start, ExprKind::Float(value)))
             }
             T::StringBegin(_) => self.parse_string_literal(),
+            // `.:name` where an expression begins: the name as an implicit
+            // call finds it (docs/01 §2).
+            T::DotColon => {
+                self.bump();
+                let name = self.parse_method_name()?;
+                let recv = self.node(Span::empty(start.start as usize), ExprKind::SelfRef);
+                let span = self.span_from(start);
+                Ok(self.node(
+                    span,
+                    ExprKind::MethodRef {
+                        recv: Box::new(recv),
+                        name,
+                        form: RefForm::Implicit,
+                    },
+                ))
+            }
             T::Symbol(name) => {
                 self.bump();
                 Ok(self.node(start, ExprKind::Symbol(name)))

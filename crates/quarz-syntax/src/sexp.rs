@@ -488,7 +488,14 @@ pub fn expr_to_sexp(expr: &Expr, out: &mut String) {
                 }
             });
         }
-        MethodRef { recv, name } => list(out, "methodref", |o| {
+        MethodRef {
+            name,
+            form: RefForm::Implicit,
+            ..
+        } => list(out, "funcref", |o| {
+            let _ = write!(o, " {name}");
+        }),
+        MethodRef { recv, name, .. } => list(out, "methodref", |o| {
             o.push(' ');
             expr_to_sexp(recv, o);
             let _ = write!(o, " {name}");

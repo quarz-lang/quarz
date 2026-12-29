@@ -9525,6 +9525,170 @@ fn a_reference_to_a_method_with_its_own_type_parameter_is_refused_2088() {
     ok("r: () -> Array[Int] = [1].:firsts\np r.call");
 }
 
+/// #1980: `.:name` without a receiver names what an implicit call of
+/// `name` finds (a method of `self`, the file's `def`, a built-in), by a
+/// reference's own choice among them; its type is the handle's.
+#[test]
+fn function_reference_names_what_an_implicit_call_finds() {
+    let defs = "def double(x: Int) -> Int = x * 2\ndef twice(x: Int) -> Int = x * 2\ndef twice(x: String) -> String = x + x\ndef kw(x: Int, *, by: Int, d: Int = 1) -> Int = x * by * d\n";
+    ok(&format!("{defs}f: (Int) -> Int = .:double\nys: Array[Int] = [1, 2].map(&.:double)\ng: () -> Void = .:puts\n"));
+    // (The first of two overloads, a keyword in the type, a default left
+    // out: as `obj.:name`.)
+    err(
+        &format!("{defs}t: Int = .:twice\n"),
+        "cannot assign (Int) -> Int to `t` of type Int",
+    );
+    err(
+        &format!("{defs}t: Int = .:kw\n"),
+        "cannot assign (Int, *, by: Int) -> Int to `t` of type Int",
+    );
+    // A method of `self` before a function, in a class; a function where
+    // `self` has none.
+    ok(&format!("{defs}class C\n  def double(x: String) -> String = x\n  def a -> (String) -> String = .:double\n  def b -> (Int) -> Int = .:twice\nend\n"));
+    // A private method of `self` is named as its call is.
+    ok("class P\n  def pub -> (Int) -> Int = .:hidden\n  private def hidden(x: Int) -> Int = x\nend\n");
+    // In a function there is no `self`: functions only.
+    ok(&format!(
+        "{defs}def user -> Int\n  f = .:double\n  f.call(1)\nend\n"
+    ));
+    err(
+        &format!("{defs}def user\n  f = .:inspect\nend\n"),
+        "a function has no `self`: `inspect` is a method of an object, not a function; reference it on one (`x.:inspect`)",
+    );
+}
+
+/// #1980: what `.:name` refuses, as `obj.:name` does, and an undefined
+/// name.
+#[test]
+fn function_reference_refusals() {
+    err(
+        "f = .:nope\n",
+        "undefined method or function `nope` (in `.:nope`)",
+    );
+    err(
+        "def each_one(x: Int, &blk: (Int) -> Int) -> Int = blk.call(x)\nf = .:each_one\n",
+        "each_one(x: Int, &blk: (Int) -> Int) -> Int requires a block, which a reference cannot give it (in `.:each_one`): call it with its block where it is needed",
+    );
+    err(
+        "def pick[T](x: T) -> T = x\nf = .:pick\n",
+        "`pick` has a type parameter of its own (`T`), which a reference cannot decide (in `.:pick`): write a block that calls it",
+    );
+    // (No reference is `shareable`, S1: as `&obj.:work`.)
+    err(
+        "def work -> Int = 1\nt = Task.spawn(&.:work)\n",
+        "`Task.spawn` runs the block in a task: pass a `shareable () -> Int`",
+    );
+    // (In a task's block, a method of `self` reads `self`.)
+    err(
+        "class C\n  def m -> Int = 1\n  def run\n    Task.spawn { f = .:m; f.call }\n  end\nend\n",
+        "`self` has the non-shareable type C and cannot be captured by a `Task.spawn` block",
+    );
+}
+
+/// #1980: the reference goes through the call's protocol for `self`
+/// (`implicit_self_answering`, `implicit_self_reached`), and is refused
+/// inside a block with a receiver (decided 2026-12-30), where the two
+/// review rounds of #2266 found the reference of an enclosing `self`'s
+/// method unsound: each of their shapes.
+#[test]
+fn function_reference_and_the_self_it_reaches() {
+    // (A method of the object being made, before its fields: used.)
+    err(
+        "class A\n  @x: String\n  def initialize\n    f = .:show\n    f.call\n    @x = \"set\"\n  end\n  def show\n    puts @x\n  end\nend\n",
+        "the object is used before field `@x` is assigned",
+    );
+    // (A function of this file inside `static(...)`, as its call.)
+    err(
+        "def double(x: Int) -> Int = x * 2\nA = static([1, 2].map { |x| f = .:double; f.call(x) })\n",
+        "`double` is a function of this file, not yet compiled when `static(...)` runs",
+    );
+    let refused = |name: &str| {
+        format!("`.:{name}` cannot be written in a block with a receiver, where the name may be the receiver's, an enclosing `self`'s or a function: write a block that calls `{name}`, or name the object (`x.:{name}`)")
+    };
+    // (H2: an enclosing `self` being made.)
+    err(
+        "class I\nend\nclass A\n  @x: String\n  def initialize\n    I.new.instance_exec do\n      f = .:show\n      f.call\n    end\n    @x = \"set\"\n  end\n  def show\n    puts @x\n  end\nend\n",
+        &refused("show"),
+    );
+    // (S1a: in a field's default.)
+    err(
+        "class I\nend\nclass D\n  @f: () -> String = I.new.instance_exec { .:show }\n  @x: String\n  def initialize\n    @x = \"a\"\n  end\n  def show -> String = @x\nend\n",
+        &refused("show"),
+    );
+    // (S1b: on a path that ends in `raise`.)
+    err(
+        "class I\nend\nclass A\n  @x: String\n  def initialize(c: Bool)\n    if c\n      I.new.instance_exec { f = .:show; puts f.call }\n      raise \"x\"\n    end\n    @x = \"set\"\n  end\n  def show -> String = @x\nend\n",
+        &refused("show"),
+    );
+    // (H3: a block given to a union; D1: a generic block on one.)
+    let union = "class P\n  def m(x: Int) -> Int = x + 1\nend\nclass Q\n  def m(x: Int) -> Int = x + 2\nend\ndef m(x: Int) -> Int = x * 100\n";
+    err(
+        &format!(
+            "{union}def run(r: P | Q) -> Int\n  r.instance_exec {{ f = .:m; f.call(1) }}\nend\n"
+        ),
+        &refused("m"),
+    );
+    err(
+        &format!("{union}def gen[T](x: T, &b: T.() -> Int) -> Int = x.instance_exec(&b)\ndef run(r: P | Q) -> Int = gen(r) {{ f = .:m; f.call(1) }}\n"),
+        &refused("m"),
+    );
+    // (The receiver's own method and a function too: the place decides.)
+    err(
+        "def double(x: Int) -> Int = x * 2\nclass I\n  def i(x: Int) -> Int = x\nend\nI.new.instance_exec { [.:i, .:double] }\n",
+        &refused("i"),
+    );
+    err(
+        "def double(x: Int) -> Int = x * 2\nclass I\nend\nI.new.instance_exec { .:double }\n",
+        &refused("double"),
+    );
+    // (In a block without a receiver inside one, too.)
+    err(
+        "def double(x: Int) -> Int = x * 2\nclass I\nend\nI.new.instance_exec { [1].map(&.:double) }\n",
+        &refused("double"),
+    );
+}
+
+/// #1980 (A1, L1): after a value, `.:name` stays that value's reference,
+/// a space before it or at the start of the next line; where the value
+/// has no such method, the error says how the function's is written. The
+/// one at a line's start is reported at the `.:`.
+#[test]
+fn spaced_reference_is_the_receivers_with_a_hint() {
+    // (`return .:f`, `yield .:f`: the bare keyword's value is the
+    // receiver.)
+    err(
+        "def double(x: Int) -> Int = x * 2\ndef f -> (Int) -> Int\n  return .:double\nend\n",
+        "undefined method `double` for Nothing: `.:double` after `return` is the method of what `return` gives; write `return (.:double)` to return the function",
+    );
+    err(
+        "def double(x: Int) -> Int = x * 2\ndef g(&: ((Int) -> Int) -> Void)\n  yield .:double\nend\n",
+        "undefined method `double` for Nil: `.:double` after `yield` is the method of what `yield` gives; write `yield(.:double)` to pass the function",
+    );
+    let defs =
+        "def double(x: Int) -> Int = x * 2\nclass C\n  def d(x: Int) -> Int = x\nend\nc = C.new\n";
+    // (Unchanged: the receiver's.)
+    ok(&format!(
+        "{defs}f: (Int) -> Int = c .:d\ng: (Int) -> Int = c\n  .:d\n"
+    ));
+    err(
+        &format!("{defs}p .:double\n"),
+        "undefined method `double` for Nil: `.:double` after a name is that name's method; write `p(.:double)` to pass the function",
+    );
+    // (A variable, not a name that is called: no hint.)
+    let errs = diagnostics(&format!("{defs}c .:double\n"));
+    assert_eq!(errs.len(), 1, "{errs:?}");
+    assert!(
+        errs[0].ends_with("undefined method `double` for C"),
+        "{errs:?}"
+    );
+    err_at(
+        &format!("{defs}n = 1\n.:double\n"),
+        "undefined method `double` for Int: a `.:` at the start of a line continues the line before; write `(.:double)`",
+        7,
+    );
+    ok(&format!("{defs}n = 1\n(.:double)\np(.:double)\n"));
+}
+
 #[test]
 fn reraise_block_params_narrowing() {
     ok("begin\n  raise \"x\"\nrescue ArgumentError\n  raise\nend");

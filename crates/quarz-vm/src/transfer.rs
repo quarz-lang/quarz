@@ -193,6 +193,7 @@ enum ProcBody {
         recv: Ix,
         name: String,
         method: Option<MethodId>,
+        function: bool,
     },
 }
 
@@ -464,10 +465,16 @@ fn export_value(
                     *d,
                     among.as_deref().cloned().unwrap_or_default(),
                 ),
-                ClosureBody::BoundMethod { recv, name, method } => ProcBody::BoundMethod {
+                ClosureBody::BoundMethod {
+                    recv,
+                    name,
+                    method,
+                    function,
+                } => ProcBody::BoundMethod {
                     recv: p(recv),
                     name: name.to_string(),
                     method: *method,
+                    function: *function,
                 },
                 ClosureBody::Native(_) => return Err(not_transferable(interp, &v)),
             };
@@ -1021,10 +1028,16 @@ fn import_node(interp: &Interp, node: Node, built: &mut [Option<Built>]) -> Valu
                         d,
                         (!among.is_empty()).then(|| Rc::new(among)),
                     ),
-                    ProcBody::BoundMethod { recv, name, method } => ClosureBody::BoundMethod {
+                    ProcBody::BoundMethod {
+                        recv,
+                        name,
+                        method,
+                        function,
+                    } => ClosureBody::BoundMethod {
                         recv: value(built, recv),
                         name: Rc::from(name),
                         method,
+                        function,
                     },
                 },
                 frame: f.and_then(|f| frame(built, f)),

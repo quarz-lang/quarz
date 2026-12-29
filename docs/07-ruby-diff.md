@@ -77,7 +77,7 @@ A summary of the things someone who knows Ruby will first stumble on when starti
 - `Task.spawn`, `Task`, `Task.scope`, `Task.blocking`, `Channel`, `Channel.select`, `Atom` (`Supervisor` is planned)
 - `Result[T, E]`
 - `Shareable` (an automatically derived marker)
-- `obj.:method` (method reference)
+- `obj.:method` (method reference), and `.:name` for a function or a method of `self` (Ruby: `method(:name)`)
 - Blocks with a receiver (`Html.() -> Void`, run with `instance_exec`) for DSLs, and `using M do ... end`
 - Nil-returning variants such as `[]?` and `gets?`
 - `static def` methods, which a class body's `static` statement runs while the program is compiled, generating typed members of the class (`def_method`, `def_class_method`, `def_initialize`, `def_field`; [14-metaprogramming.md](14-metaprogramming.md))

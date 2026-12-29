@@ -699,6 +699,7 @@ impl Interp {
         recv: Reg,
         name: u32,
         method: Option<MethodId>,
+        function: bool,
     ) {
         let tag = self.new_tag();
         regs[dst as usize] = Value::Proc(Rc::new(Closure {
@@ -706,6 +707,7 @@ impl Interp {
                 recv: regs[recv as usize].clone(),
                 name: Rc::from(self.str_const(f, name)),
                 method,
+                function,
             },
             frame: None,
             self_val: Value::Nil,
