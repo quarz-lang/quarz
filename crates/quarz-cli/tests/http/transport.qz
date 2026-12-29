@@ -22,6 +22,8 @@ def by(res: HTTP::Client::Response) -> String = res.headers["x-by"] || "-"
 
 EARLY = HTTP::Client.new
 FILTERED = HTTP::Client.new(allow_address: HTTP::Client.public_only)
+UNVERIFIED = HTTP::Client.new(tls: TLS::Config.new(verify: false))
+PROXIED = HTTP::Client.new(proxy: HTTP::Proxy.new("http://proxy.test"))
 
 p HTTP::Transport.installed.nil?
 HTTP::Transport.install(Empty.new("program"))
@@ -30,8 +32,8 @@ puts by(EARLY.get("http://up.test/early"))
 puts by(HTTP.get("http://up.test/module"))
 puts by(HTTP::Client.new.get("http://up.test/late"))
 puts by(HTTP::Client.new(transport: Empty.new("own")).get("http://up.test/own"))
-begin
-  FILTERED.get("http://up.test/")
+[FILTERED, UNVERIFIED, PROXIED].each do |c|
+  c.get("http://up.test/")
 rescue ArgumentError => e
   puts e.message
 end

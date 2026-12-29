@@ -267,6 +267,9 @@ module HTTP
     # The connection read from; nil for a reader of bytes.
     def io -> IO? = @io
 
+    # Whether it reads a [Transport]'s response.
+    def source? -> Bool = !@source.nil?
+
     def self.of(bytes: Bytes) -> Reader = Reader.new(nil, bytes)
 
     def buffered -> Int = @buf.size - @pos
@@ -424,10 +427,11 @@ module HTTP
 
     # :nodoc:
     # Read what is left when it is at most `max` bytes; otherwise give the
-    # body up. A failed read gives it up too.
+    # body up. A failed read gives it up too, and a [Transport]'s body is
+    # given up at once: there is no connection to keep.
     def discard(max: Int)
       whole = begin
-        !@failed && drain(max)
+        !@failed && !@reader.source? && drain(max)
       rescue StandardError
         false
       end
@@ -453,7 +457,8 @@ module HTTP
 
     # The length of the body in bytes as its `Content-Length` gives it,
     # or nil when the request has none (a chunked body, or a parsed
-    # request with no body). A body made by [.of] has its bytes' size.
+    # request with no body), and for a [Transport]'s response. A body made
+    # by [.of] has its bytes' size.
     def size -> Int? = @length
 
     # Whether it has been read to the end.
@@ -465,8 +470,10 @@ module HTTP
     # Whether a read failed (bad framing, the client stopped sending).
     def failed? -> Bool = @failed
 
-    # How much of a Content-Length body is left (nil when chunked).
-    def remaining -> Int? = @chunked ? nil : @remaining
+    # How much of a Content-Length body is left (nil when the length is
+    # not known: chunked, or read to the connection's end or from a
+    # [Transport]).
+    def remaining -> Int? = @chunked || @until_eof ? nil : @remaining
 
     # The next piece of the body, up to `max` bytes; empty at its end.
     def read_chunk(max: Int = 16_384) -> Bytes
@@ -2822,19 +2829,22 @@ module HTTP
 
     # Why `req` cannot be sent, or nil when it can. Asked before the first
     # request, whose refusal the client raises as an [ArgumentError], and
-    # before each redirect's, a [Client::RedirectError]. The headers are
-    # the caller's, before the client's own changes ([#round_trip]).
+    # before each redirect's, a [Client::RedirectError]. The headers and
+    # the URL are the caller's, before the client's own changes
+    # ([#round_trip]).
     abstract def refusal(req: Client::Request) -> String?
 
     # Sends `req` and returns once the response's headers have come, the
     # body not read. It follows no redirect. The request's headers have a
-    # `User-Agent` and no `Host`, `Content-Length` or `Transfer-Encoding`:
-    # those are the transport's to make.
+    # `User-Agent` and no `Host`, `Content-Length` or `Transfer-Encoding`
+    # (those are the transport's to make), and its URL no user information
+    # and no fragment, as on a connection.
     #
-    # An exception it raises reaches the caller as it is, so it should be
-    # a [Client::Error] ([Client::ConnectError] when the request could not
-    # be sent). Its task may be cancelled (`read_timeout` and `timeout`):
-    # it then gives the request up in an `ensure`.
+    # It should raise a [Client::Error] ([Client::ConnectError] when the
+    # request could not be sent), which reaches the caller as it is; a
+    # [Task::Timeout] is taken for the client's `read_timeout`. Its task
+    # may be cancelled (`read_timeout` and `timeout`): it then gives the
+    # request up in an `ensure`.
     abstract def round_trip(req: Client::Request) -> Answer
 
     # What came back of a request: the status, the header fields, and
@@ -2851,15 +2861,17 @@ module HTTP
 
     # A response's body, read piece by piece by the client.
     module Source
-      # The next piece, waiting for it; empty at the body's end. An
-      # exception reaches the caller as it is: a [Client::Error] for a
-      # body that failed.
+      # The next piece, waiting for it; empty at the body's end. A body
+      # that failed or was cut short raises a [Client::Error], which
+      # reaches the caller as it is: the client does not compare the
+      # length with a `Content-Length` (the platform may have decoded the
+      # body), so it cannot tell.
       abstract def read -> Bytes
 
       # The body is given up before its end: the request may be dropped.
       # Called at most once, and not after [#read] gave the end. It may
       # run when the response is dropped (in a `deinitialize`), so it must
-      # not wait.
+      # neither wait nor raise.
       abstract def close -> Void
     end
 
@@ -3252,7 +3264,7 @@ module HTTP
 
       # Done with the body: what is left is read when it is little (64
       # KiB), so that the connection can be kept; otherwise the
-      # connection is closed.
+      # connection is closed. A [Transport]'s body is given up at once.
       def close
         body.discard(65_536)
       end
@@ -3385,7 +3397,9 @@ module HTTP
     # or a `proxy` other than the environment's. With one of them, making
     # a client with `transport:` raises [ArgumentError], and so does each
     # request that would go through the program's transport. The
-    # environment's proxy is not used, and `connect_timeout`,
+    # environment's proxy is not used. Nor is one given with the same
+    # value: it cannot be told from the environment's, so it does not
+    # raise. `connect_timeout`,
     # `write_timeout`, `max_header_bytes`, `max_idle_per_host`,
     # `idle_timeout`, `fast_fallback` and `tls`'s `alpn` have no effect.
     # `read_timeout` then bounds sending the request and waiting for the
@@ -3677,20 +3691,25 @@ module HTTP
     private def transported(req: Request, transport: Transport) -> Response
       headers = own_headers(req)
       raise ArgumentError, BAD_HEADER unless HTTP.valid_headers?(headers)
-      sent = Request.new(req.method, req.url, headers: headers, body: req.body)
-      answer = begin
-        Task.timeout(@read_timeout) { transport.round_trip(sent) }
+      # (No user information leaves, as on a connection.)
+      sent = Request.new(req.method, req.url.with(userinfo: nil, fragment: nil), headers: headers, body: req.body)
+      answer, lease = begin
+        # (The lease is made where the answer is, so that the body is given
+        # up when the task is cancelled as the answer comes.)
+        Task.timeout(@read_timeout) do
+          got = transport.round_trip(sent)
+          source = got.body
+          [got, source ? SourceLease.new(source) : nil]
+        end
       rescue Task::Timeout
         raise TimeoutError.new("the response's headers took longer than #{@read_timeout}")
       end
-      source = answer.body
-      reader = Reader.new(nil, source: source)
+      reader = Reader.new(nil, source: answer.body)
       reader.read_timeout = @read_timeout
-      if source.nil? || Client.no_body?(req.method, answer.status)
-        source.close if source
+      if lease.nil? || Client.no_body?(req.method, answer.status)
+        lease.finish(false) if lease
         body = Body.new(reader, 0, false, @max_body_bytes, client: true)
       else
-        lease = SourceLease.new(source)
         body = Body.new(reader, nil, false, @max_body_bytes, until_eof: true, client: true)
         body.on_end = ->(whole: Bool) { lease.finish(whole) }
       end

@@ -31,7 +31,8 @@ class HttpTransportTest < Test::Case
     include HTTP::Transport
 
     @log: Atom[Array[String]]
-    def initialize(@log: Atom[Array[String]]); end
+    @caller: Atom[Task[Shareable]?]
+    def initialize(@log: Atom[Array[String]], @caller: Atom[Task[Shareable]?]); end
 
     def refusal(req: HTTP::Client::Request) -> String?
       req.url.path == "/refused" ? "no #{req.url.path}" : nil
@@ -40,7 +41,8 @@ class HttpTransportTest < Test::Case
     def round_trip(req: HTTP::Client::Request) -> HTTP::Transport::Answer
       path = req.url.path
       fields = req.headers.entries.map { |f| "#{f.name.downcase}=#{f.value}" }.sort.join(",")
-      @log.update { |a| a.push("#{req.method} #{path} #{fields}") }
+      extra = "#{req.url.userinfo}#{req.url.fragment}"
+      @log.update { |a| a.push("#{req.method} #{path} #{fields}#{extra}") }
       case path
       when "/parts" then answer(200, path, ["ab", "cd", "ef"])
       when "/fail" then answer(200, path, ["ab", "FAIL"])
@@ -54,6 +56,10 @@ class HttpTransportTest < Test::Case
           @log.update { |a| a.push("gave up /slow") }
         end
         answer(200, path, [])
+      when "/cancelled"
+        # The answer comes as the caller's task is cancelled.
+        @caller.get&.cancel
+        answer(200, path, ["late"])
       when "/down" then raise HTTP::Client::ConnectError.new("down")
       else
         if path.start_with?("/to/")
@@ -71,12 +77,13 @@ class HttpTransportTest < Test::Case
   end
 
   @log: Atom[Array[String]] = Atom[Array[String]].new([])
+  @caller: Atom[Task[Shareable]?] = Atom[Task[Shareable]?].new(nil)
 
   BASE = "http://up.test"
 
   def client(max_redirects: Int = 10, max_body_bytes: Int = 1000, timeout: Duration? = nil,
              read_timeout: Duration = 30.seconds) -> HTTP::Client
-    HTTP::Client.new(transport: Fake.new(@log), max_redirects: max_redirects, max_body_bytes: max_body_bytes,
+    HTTP::Client.new(transport: Fake.new(@log, @caller), max_redirects: max_redirects, max_body_bytes: max_body_bytes,
                      timeout: timeout, read_timeout: read_timeout, user_agent: "t")
   end
 
@@ -116,6 +123,37 @@ class HttpTransportTest < Test::Case
     assert_equal ["close /no-content", "close /parts"], closes
   end
 
+  def test_an_answer_that_comes_as_the_task_is_cancelled_is_closed
+    c = client
+    caller = @caller
+    t = Task.spawn do
+      caller.set(Task.current)
+      c.get("#{BASE}/cancelled").status
+    end
+    ended = begin
+      t.await.to_s
+    rescue Task::Cancelled
+      "cancelled"
+    end
+    assert_equal "cancelled", ended
+    assert_equal ["close /cancelled"], closes
+  end
+
+  def test_the_body_has_no_known_size
+    body = client.get("#{BASE}/parts").body
+    assert_nil body.size
+    assert_nil body.remaining
+    assert_equal "ab", body.read_chunk.decode
+    body.discard(1000)
+    assert_equal ["close /parts"], closes
+  end
+
+  def test_user_information_and_fragment_do_not_leave
+    res = client.get("http://user:pass@up.test/parts#frag")
+    assert_equal "abcdef", res.body.read
+    assert_equal ["GET /parts user-agent=t"], @log.value
+  end
+
   def test_headers_that_frame_the_request_are_dropped
     client.request(HTTP::Client::Request.post("#{BASE}/parts", "x",
                                               headers: {"Host" => "h", "Content-Length" => "9",
@@ -127,7 +165,9 @@ class HttpTransportTest < Test::Case
   def test_redirects
     assert_equal "abcdef", client.get("#{BASE}/to/parts").body.read
     assert_equal 302, client(max_redirects: 0).get("#{BASE}/to/parts").status
+    assert_equal ["close /to/parts", "close /to/parts"], closes
     assert_raise(HTTP::Client::TooManyRedirects) { client(max_redirects: 1).get("#{BASE}/to/to/parts") }
+    assert_equal ["close /to/to/parts", "close /to/parts"], closes.drop(2)
   end
 
   def test_refusals
@@ -143,8 +183,12 @@ class HttpTransportTest < Test::Case
     res = client.get("#{BASE}/fail")
     e = assert_raise(HTTP::Client::ConnectError) { res.body.read }
     assert_equal "the body failed", e.message
+    res.close
+    assert_equal ["close /fail"], closes
     big = client(max_body_bytes: 3).get("#{BASE}/parts")
     assert_raise(HTTP::Client::ResponseTooLarge) { big.body.read }
+    big.close
+    assert_equal ["close /fail", "close /parts"], closes
   end
 
   def test_timeouts
@@ -153,10 +197,14 @@ class HttpTransportTest < Test::Case
     assert_equal 2, @log.value.count { |l| l == "gave up /slow" }
     res = client(read_timeout: 20.ms).get("#{BASE}/slow-body")
     assert_raise(HTTP::Client::TimeoutError) { res.body.read }
+    res.close
+    assert_equal ["close /slow-body"], closes
+    # (A caller's own limit stays its own.)
+    assert_raise(Task::Timeout) { Task.timeout(20.ms) { client.get("#{BASE}/slow") } }
   end
 
   def test_settings_for_connections_are_refused
-    t = Fake.new(@log)
+    t = Fake.new(@log, @caller)
     e = assert_raise(ArgumentError) { HTTP::Client.new(transport: t, allow_address: HTTP::Client.public_only) }
     assert_equal "`allow_address` is for the client's own connections: an HTTP::Transport cannot honour it", e.message
     assert_raise(ArgumentError) { HTTP::Client.new(transport: t, tls: TLS::Config.new(verify: false)) }

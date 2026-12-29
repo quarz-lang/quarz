@@ -138,7 +138,6 @@ fn proxy_from_env_with_networks() {
     );
 }
 
-/// The `User-Agent` names this version.
 /// A transport installed for the program, interpreted and compiled
 /// (`tests/http/transport.qz`; a client's own is
 /// `std/test/http_transport_test.qz`).
@@ -146,6 +145,10 @@ fn proxy_from_env_with_networks() {
 fn a_transport_installed_for_the_program() {
     let expected = "true\nfalse\nprogram /early\nprogram /module\nprogram /late\nown /own\n\
                     `allow_address` is for the client's own connections: \
+                    an HTTP::Transport cannot honour it\n\
+                    `tls` is for the client's own connections: \
+                    an HTTP::Transport cannot honour it\n\
+                    `proxy` is for the client's own connections: \
                     an HTTP::Transport cannot honour it\n\
                     an HTTP::Transport is installed already\nprogram /still\n";
     let run = |cmd: &mut Command| {
@@ -175,6 +178,7 @@ fn a_transport_installed_for_the_program() {
     assert_eq!(printed, expected);
 }
 
+/// The `User-Agent` names this version.
 #[test]
 fn user_agent_names_the_version() {
     let http =
