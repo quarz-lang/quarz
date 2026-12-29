@@ -318,7 +318,7 @@ pub(crate) fn gen_function<B: Builder>(
     // Unboxed numbers: the state of each register at each block's
     // entry, and an SSA variable per register for each kind.
     let entry_states = unbox::analyze(f, methods, classes, builtin, typed_all);
-    let live = unbox::liveness(f);
+    let live = unbox::liveness(f).to_lists(f.nregs as usize);
     let last_reads = quarz_ir::live::last_reads_from(f, &live);
     let nregs_usize = f.nregs.max(1) as usize;
     let ivars: Vec<B::Var> = (0..nregs_usize).map(|_| b.declare_var(Ty::I64)).collect();

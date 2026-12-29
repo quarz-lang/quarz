@@ -78,13 +78,14 @@ fn mark_in(f: &mut Function) {
     }
     // The array holds the element wherever the element is read later.
     let live = live::liveness(f);
-    for (blk, live) in f.blocks.iter().zip(&live) {
-        for (ii, here) in live.iter().enumerate() {
+    for (bi, blk) in f.blocks.iter().enumerate() {
+        for ii in 0..live.points(bi) {
+            let here = live.at(bi, ii);
             let inst = blk.insts.get(ii);
             arrays.retain(|&b, a| {
                 let a = a.expect("an array");
-                !here[b as usize]
-                    || (here[a as usize] && inst.is_none_or(|i| {
+                !here.has(b)
+                    || (here.has(a) && inst.is_none_or(|i| {
                         !i.defs().contains(&a)
                             && !matches!(i, Inst::ArrayPush { arr, .. } if *arr == a)
                             && !matches!(i, Inst::OwnedCall { recv: VarLoc::Reg(r), .. } if *r == a)

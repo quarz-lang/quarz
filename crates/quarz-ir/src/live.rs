@@ -27,70 +27,192 @@ pub fn successors(b: &Block) -> Vec<BlockId> {
     v
 }
 
-/// Liveness: `result[b][i][r]` says whether register `r` may be read
+/// One of `liveness`'s sets: the registers that may be read before being
+/// written from one point on.
+#[derive(Clone, Copy)]
+pub struct LiveSet<'a>(&'a [u64]);
+
+impl LiveSet<'_> {
+    /// Whether `r` is in the set. (A register the function does not have
+    /// is in none.)
+    pub fn has(self, r: Reg) -> bool {
+        (self.0.get(r as usize / 64)).is_some_and(|w| w >> (r % 64) & 1 == 1)
+    }
+}
+
+/// `liveness`'s result: a set for each point of each block, as bit sets
+/// (one word for 64 registers).
+pub struct Liveness {
+    /// Words in a set.
+    words: usize,
+    /// Per block, where its first set starts in `bits`, and one more
+    /// entry for the end.
+    starts: Vec<usize>,
+    bits: Vec<u64>,
+}
+
+impl Liveness {
+    /// The points of block `b`: its instructions and its terminator.
+    pub fn points(&self, b: usize) -> usize {
+        (self.starts[b + 1] - self.starts[b]) / self.words.max(1)
+    }
+
+    /// The set at point `i` of block `b`, if the block has that point.
+    pub fn try_at(&self, b: usize, i: usize) -> Option<LiveSet<'_>> {
+        if b + 1 >= self.starts.len() || i >= self.points(b) {
+            return None;
+        }
+        let from = self.starts[b] + i * self.words;
+        Some(LiveSet(&self.bits[from..from + self.words]))
+    }
+
+    /// The set at point `i` of block `b`.
+    pub fn at(&self, b: usize, i: usize) -> LiveSet<'_> {
+        self.try_at(b, i).expect("a point of the block")
+    }
+
+    /// Whether `r` may be read before being written from point `i` of
+    /// block `b` on.
+    pub fn get(&self, b: usize, i: usize, r: Reg) -> bool {
+        self.at(b, i).has(r)
+    }
+
+    /// Every set as a list of `nregs` answers, `result[b][i][r]`: for the
+    /// compiled back end, which copies a point's set and reads it by
+    /// index.
+    pub fn to_lists(&self, nregs: usize) -> Vec<Vec<Vec<bool>>> {
+        (0..self.starts.len() - 1)
+            .map(|b| {
+                (0..self.points(b))
+                    .map(|i| {
+                        let at = self.at(b, i);
+                        (0..nregs).map(|r| at.has(r as Reg)).collect()
+                    })
+                    .collect()
+            })
+            .collect()
+    }
+}
+
+/// Liveness: `result.get(b, i, r)` says whether register `r` may be read
 /// before being written from instruction `i` of block `b` on (index
 /// `insts.len()` stands for the terminator). A block's handler can be
 /// entered from any of its instructions, so what the handler reads is
 /// live throughout the block.
-pub fn liveness(f: &Function) -> Vec<Vec<Vec<bool>>> {
-    let nregs = f.nregs as usize;
+///
+/// The sets at each block's entry are the least solution of what the
+/// walk of a block computes from the sets of the blocks after it. A
+/// block's walk, taken as a whole, is `(out - written) | read | handler`:
+/// `out` the union over its successors (its handler among them),
+/// `written` the registers its instructions write, `read` those an
+/// instruction or the terminator reads with no write before in the
+/// block, and `handler` the handler's own set, which every instruction
+/// adds again (so a block with a handler and no instruction adds it only
+/// as part of `out`).
+pub fn liveness(f: &Function) -> Liveness {
     let nblocks = f.blocks.len();
-    let mut live_in: Vec<Vec<bool>> = vec![vec![false; nregs]; nblocks];
+    // (At least one word, so that a block's points can be counted from
+    // its sets' length in a function without registers.)
+    let words = (f.nregs as usize).div_ceil(64).max(1);
+    let set = |bits: &mut [u64], r: Reg| bits[r as usize / 64] |= 1 << (r % 64);
+    let clear = |bits: &mut [u64], r: Reg| bits[r as usize / 64] &= !(1 << (r % 64));
     let uses_defs: Vec<Vec<(Regs, Regs)>> = f
         .blocks
         .iter()
         .map(|blk| blk.insts.iter().map(|i| (i.uses(), i.defs())).collect())
         .collect();
-    let or_into = |live: &mut [bool], other: &[bool]| {
-        for (l, v) in live.iter_mut().zip(other) {
-            *l |= *v;
-        }
-    };
-    // The live set at the end of a block, then stepping backwards.
-    let walk = |bi: usize, live_in: &[Vec<bool>], visit: &mut dyn FnMut(&[bool])| {
-        let blk = &f.blocks[bi];
-        let mut live = vec![false; nregs];
-        for s in successors(blk) {
-            or_into(&mut live, &live_in[s as usize]);
-        }
+    // Per block: `read` and `written`, each `words` long.
+    let mut read = vec![0u64; nblocks * words];
+    let mut written = vec![0u64; nblocks * words];
+    for (bi, blk) in f.blocks.iter().enumerate() {
+        let read = &mut read[bi * words..(bi + 1) * words];
+        let written = &mut written[bi * words..(bi + 1) * words];
         if let Some(r) = blk.term.uses() {
-            live[r as usize] = true;
+            set(read, r);
         }
-        let handler: Option<&Vec<bool>> = blk.handler.map(|h| &live_in[h.block as usize]);
-        visit(&live);
         for (u, d) in uses_defs[bi].iter().rev() {
             for r in d {
-                live[*r as usize] = false;
+                clear(read, *r);
+                set(written, *r);
             }
             for r in u {
-                live[*r as usize] = true;
+                set(read, *r);
             }
-            if let Some(h) = handler {
-                or_into(&mut live, h);
+        }
+    }
+    let succs: Vec<Vec<BlockId>> = f.blocks.iter().map(successors).collect();
+    // The union of the sets at the entry of `bi`'s successors.
+    let out_of = |bi: usize, live_in: &[u64], out: &mut [u64]| {
+        out.fill(0);
+        for s in &succs[bi] {
+            let from = &live_in[*s as usize * words..(*s as usize + 1) * words];
+            for (o, v) in out.iter_mut().zip(from) {
+                *o |= *v;
             }
-            visit(&live);
         }
     };
+    let mut live_in = vec![0u64; nblocks * words];
+    let mut next = vec![0u64; words];
     let mut changed = true;
     while changed {
         changed = false;
         for bi in (0..nblocks).rev() {
-            let mut last = vec![false; nregs];
-            walk(bi, &live_in, &mut |l| last.clone_from_slice(l));
-            if last != live_in[bi] {
-                live_in[bi] = last;
+            out_of(bi, &live_in, &mut next);
+            let handler = (f.blocks[bi].handler)
+                .filter(|_| !uses_defs[bi].is_empty())
+                .map(|h| h.block as usize);
+            for w in 0..words {
+                let mut v = (next[w] & !written[bi * words + w]) | read[bi * words + w];
+                if let Some(h) = handler {
+                    v |= live_in[h * words + w];
+                }
+                next[w] = v;
+            }
+            let mine = &mut live_in[bi * words..(bi + 1) * words];
+            if mine != &next[..] {
+                mine.copy_from_slice(&next);
                 changed = true;
             }
         }
     }
-    (0..nblocks)
-        .map(|bi| {
-            let mut per_inst = Vec::with_capacity(f.blocks[bi].insts.len() + 1);
-            walk(bi, &live_in, &mut |l| per_inst.push(l.to_vec()));
-            per_inst.reverse();
-            per_inst
-        })
-        .collect()
+    // Each block's sets: the one at its end, then stepping backwards.
+    let mut starts = Vec::with_capacity(nblocks + 1);
+    let mut at = 0;
+    for blk in &f.blocks {
+        starts.push(at);
+        at += (blk.insts.len() + 1) * words;
+    }
+    starts.push(at);
+    let mut bits = vec![0u64; at];
+    let mut live = vec![0u64; words];
+    for (bi, blk) in f.blocks.iter().enumerate() {
+        out_of(bi, &live_in, &mut live);
+        if let Some(r) = blk.term.uses() {
+            set(&mut live, r);
+        }
+        let row = |i: usize| starts[bi] + i * words..starts[bi] + (i + 1) * words;
+        bits[row(blk.insts.len())].copy_from_slice(&live);
+        let handler = blk.handler.map(|h| h.block as usize);
+        for (i, (u, d)) in uses_defs[bi].iter().enumerate().rev() {
+            for r in d {
+                clear(&mut live, *r);
+            }
+            for r in u {
+                set(&mut live, *r);
+            }
+            if let Some(h) = handler {
+                for (l, v) in live.iter_mut().zip(&live_in[h * words..(h + 1) * words]) {
+                    *l |= *v;
+                }
+            }
+            bits[row(i)].copy_from_slice(&live);
+        }
+    }
+    Liveness {
+        words,
+        starts,
+        bits,
+    }
 }
 
 /// `RegLive`'s `edges`: per block, per register.
@@ -154,7 +276,7 @@ impl<'f> RegLive<'f> {
 
     /// Whether `r` may be read before being written from instruction `i`
     /// of block `b` on (`i` the block's length: its terminator), as
-    /// `liveness(f)[b][i][r]`.
+    /// `liveness(f).get(b, i, r)`.
     pub fn live_before(&mut self, b: usize, i: usize, r: Reg) -> bool {
         if !self.live_in.contains_key(&r) {
             if self.edges.is_none() {
@@ -171,7 +293,7 @@ impl<'f> RegLive<'f> {
             if insts * self.f.nregs as usize <= 1 << 16 {
                 assert_eq!(
                     live,
-                    liveness(self.f)[b][i][r as usize],
+                    liveness(self.f).get(b, i, r),
                     "RegLive disagrees with liveness on r{r} at block {b}, instruction {i}"
                 );
             }
@@ -250,6 +372,12 @@ impl<'f> RegLive<'f> {
 /// last time: it reads them once, and nothing reads them after it before
 /// they are written again (by itself, possibly). Such a value can be moved out of its register.
 pub fn last_reads_from(f: &Function, live: &[Vec<Vec<bool>>]) -> Vec<Vec<Vec<Reg>>> {
+    last_reads_by(f, |b, i, r| live[b][i][r as usize])
+}
+
+/// `last_reads_from`, with the liveness as a question: whether `r` is
+/// live from point `i` of block `b` on.
+fn last_reads_by(f: &Function, live: impl Fn(usize, usize, Reg) -> bool) -> Vec<Vec<Vec<Reg>>> {
     f.blocks
         .iter()
         .enumerate()
@@ -259,14 +387,13 @@ pub fn last_reads_from(f: &Function, live: &[Vec<Vec<bool>>]) -> Vec<Vec<Vec<Reg
                 .enumerate()
                 .map(|(ii, inst)| {
                     let uses = inst.uses();
-                    let after = &live[bi][ii + 1];
                     let defs = inst.defs();
                     // Dead after it, or overwritten by it.
                     let mut out: Vec<Reg> = uses
                         .iter()
                         .copied()
                         .filter(|r| {
-                            (!after[*r as usize] || defs.contains(r))
+                            (!live(bi, ii + 1, *r) || defs.contains(r))
                                 && uses.iter().filter(|u| *u == r).count() == 1
                         })
                         .collect();
@@ -281,7 +408,8 @@ pub fn last_reads_from(f: &Function, live: &[Vec<Vec<bool>>]) -> Vec<Vec<Vec<Reg
 
 /// `last_reads_from` with its own liveness.
 pub fn last_reads(f: &Function) -> Vec<Vec<Vec<Reg>>> {
-    last_reads_from(f, &liveness(f))
+    let live = liveness(f);
+    last_reads_by(f, |b, i, r| live.get(b, i, r))
 }
 
 /// The natives that update a uniquely referenced receiver in place
