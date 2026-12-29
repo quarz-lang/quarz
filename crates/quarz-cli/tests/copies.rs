@@ -88,6 +88,17 @@ fn updates_of_unshared_collections_copy_nothing() {
     check("in_place.qz", 0);
 }
 
+/// #2254: an update chained on another update's result
+/// (`x = x.delete(k).put(k, v)`) is in place at every link: the first
+/// link's result moves out of its receiver's register, which is dead,
+/// instead of staying there beside the copy the second link updates.
+/// (Before, 2, 1 and 0 copies a round for the first three forms, by
+/// which registers the loop's other values shared.)
+#[test]
+fn chained_updates_copy_nothing() {
+    check("chained_updates.qz", 0);
+}
+
 /// #1180: a keyword argument the caller does not read again moves into
 /// the call, as a positional one does: through a direct call, a call by
 /// name and `with` on a data type with its own `initialize` (#1181), on
