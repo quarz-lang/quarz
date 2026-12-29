@@ -927,7 +927,7 @@ pub trait StaticHost {
     /// asked for added some.
     fn error_mark(&self) -> ErrorMark;
     /// Whether an error was reported since `mark`.
-    fn errors_since(&self, mark: &ErrorMark) -> bool;
+    fn erred_since(&self, mark: &ErrorMark) -> bool;
     /// The errors reported since `mark`, with their files.
     fn new_errors(&self, mark: &ErrorMark) -> Vec<(u32, Diagnostic)>;
     /// The constants whose own check reported an error, whenever it ran:

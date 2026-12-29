@@ -1093,6 +1093,47 @@ pub struct ErrorMark {
     errors: usize,
 }
 
+/// Which of the four stores an error sits in while the program is
+/// checked (`Checker::errors_since`), in the order `ErrorMark` counts
+/// them. An error is written into `Diagnostics` or `Ambiguous`
+/// (`Checker::write_report`). A lazily checked body's then moves: its
+/// refusal from `Ambiguous` to `KeptAmbiguous` as soon as the body is
+/// checked (`keep_lazy_body`), its error from `Diagnostics` to `Rescued`
+/// when a check around the body is thrown away (`truncate_diagnostics`).
+/// Once checking is done, `flush_ambiguous` empties the other three
+/// into `diagnostics` (the deferred ones it does not drop,
+/// `Store::deferred`), and the stores say nothing more.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Store {
+    Diagnostics,
+    Rescued,
+    KeptAmbiguous,
+    Ambiguous,
+}
+
+impl Store {
+    /// Whether the error is one reported once checking is done
+    /// (`Shown::AtEnd`), which `flush_ambiguous` may drop then: one for
+    /// each key, and none where an error of the same file and span is
+    /// reported already.
+    pub fn deferred(self) -> bool {
+        matches!(self, Store::KeptAmbiguous | Store::Ambiguous)
+    }
+}
+
+/// When a report is shown (`Checker::write_report`).
+#[derive(Clone, Copy, Debug)]
+enum Shown {
+    /// At once, into `diagnostics`: a check thrown away takes it along
+    /// (`truncate_diagnostics`, which rescues a lazily checked body's),
+    /// and an error among them is what the scans of `diagnostics` that
+    /// decide whether a candidate fits see.
+    Now,
+    /// Once checking is done (`flush_ambiguous`), one for each key: kept
+    /// with the check as the tables are, and not seen by those scans.
+    AtEnd(AmbiguousKey),
+}
+
 impl ErrorMark {
     /// The errors over all stores, which orders two marks of one gate.
     pub fn errors(&self) -> usize {
@@ -2433,8 +2474,30 @@ impl Checker {
         if undecided && expected_shareable && !message.contains("not yet known") {
             message.push_str(" (the type is not yet known here, and it must be Shareable: annotate it, as `a: Array[Int] = []`)");
         }
-        self.diagnostics
-            .push((self.env.file, Diagnostic::error(message, span)));
+        self.write_report(self.env.file, Diagnostic::error(message, span), Shown::Now);
+    }
+
+    /// The one function that writes a report (an error or a warning) into
+    /// the stores while a program is checked: `diagnostics` for one shown
+    /// at once, `ambiguous` for one shown at the end. What moves a report
+    /// between the stores afterwards (`truncate_diagnostics`,
+    /// `keep_lazy_body`, `flush_ambiguous`) does not write one. The two
+    /// places that take reports back out of `diagnostics` to defer an
+    /// error do write here again: `report_left_at` each of them, under
+    /// its key, and `check_class_object_instantiation` the first error's
+    /// text and span alone, through `refuse_table`.
+    fn write_report(&mut self, file: u32, d: Diagnostic, shown: Shown) {
+        match shown {
+            Shown::Now => self.diagnostics.push((file, d)),
+            Shown::AtEnd(key) => self.ambiguous.push((file, key, d)),
+        }
+    }
+
+    /// `write_report` of each, shown at once (`Shown::Now`).
+    fn write_reports(&mut self, reports: impl IntoIterator<Item = (u32, Diagnostic)>) {
+        for (file, d) in reports {
+            self.write_report(file, d, Shown::Now);
+        }
     }
 
     /// `error`, unless the same error is reported where this place starts
@@ -2454,13 +2517,15 @@ impl Checker {
     /// An error in `file`, which is not the environment's (a `static`
     /// statement reported after its check).
     pub(crate) fn error_in(&mut self, file: u32, message: impl Into<String>, span: Span) {
-        self.diagnostics
-            .push((file, Diagnostic::error(message, span)));
+        self.write_report(file, Diagnostic::error(message, span), Shown::Now);
     }
 
     fn warning(&mut self, message: impl Into<String>, span: Span) {
-        self.diagnostics
-            .push((self.env.file, Diagnostic::warning(message, span)));
+        self.write_report(
+            self.env.file,
+            Diagnostic::warning(message, span),
+            Shown::Now,
+        );
     }
 
     /// The places of the "unreachable code" warnings given since
@@ -3509,13 +3574,11 @@ impl Checker {
                         // extension or the class including the module, or
                         // the subclass (#549). The method's `new` is named.
                         let (file, at) = self.reach_source(sid, cid);
-                        self.diagnostics.push((
+                        self.error_in(
                             file,
-                            Diagnostic::error(
-                                format!("{new_in} in `{cname}{sep}{mname}` reaches `{sname}`, whose values the runtime makes (`{sname}` is not built with `new`): do not make `{sname}` conform to `{cname}`, or override `{mname}` for it"),
-                                at,
-                            ),
-                        ));
+                            format!("{new_in} in `{cname}{sep}{mname}` reaches `{sname}`, whose values the runtime makes (`{sname}` is not built with `new`): do not make `{sname}` conform to `{cname}`, or override `{mname}` for it"),
+                            at,
+                        );
                     }
                     continue;
                 }
@@ -3565,13 +3628,11 @@ impl Checker {
                             let iname = init
                                 .map(|i| self.world.class(self.world.method(i).owner).name.clone())
                                 .unwrap_or_else(|| cname.clone());
-                            self.diagnostics.push((
+                            self.error_in(
                                 near.file,
-                                Diagnostic::error(
-                                    format!("`super` in `{oname}{sep}{mname}` runs {new_in} in `{cname}{sep}{mname}` with `{sname}` for `self`, but `{sname}#initialize` does not take its arguments: keep the parameters of `{iname}#initialize` in an `initialize` of `{sname}`, or do not call `super`"),
-                                    *at,
-                                ),
-                            ));
+                                format!("`super` in `{oname}{sep}{mname}` runs {new_in} in `{cname}{sep}{mname}` with `{sname}` for `self`, but `{sname}#initialize` does not take its arguments: keep the parameters of `{iname}#initialize` in an `initialize` of `{sname}`, or do not call `super`"),
+                                *at,
+                            );
                         }
                     }
                     continue;
@@ -3662,23 +3723,21 @@ impl Checker {
                             (false, true) => base,
                         }
                     };
-                    self.diagnostics.push((
+                    self.error_in(
                         s.file,
-                        Diagnostic::error(
-                            if from_extension && !via_extension && !pinned {
-                                // (Bound statically: a class method of the
-                                // class's own does not replace it, #526.)
-                                format!("{what}{kept} does not take the arguments of {new_in} in the extension's `{cname}{sep}{mname}`, which runs for `{sname}` wherever it is called (an extension's method is bound statically, so a class method of `{sname}`'s own does not replace it): {keep}, or build `{sname}` outside the extension")
-                            } else if via_extension || pinned {
-                                // (Witnesses are fixed: a subclass's own class
-                                // method does not replace one, #504.)
-                                format!("{what}{kept} does not take the arguments of {new_in} in `{cname}{sep}{mname}`, which runs for `{sname}` through its conformance by an extension: {keep}, or make `{sname}` conform on its own (its own `include` of the module)")
-                            } else {
-                                format!("{what}{kept} does not take the arguments of {new_in} in `{cname}{sep}{mname}`, which `{sname}` inherits: {keep}, or override `{}{mname}` in `{sname}`", if singleton { "self." } else { "" })
-                            },
-                            s.span,
-                        ),
-                    ));
+                        if from_extension && !via_extension && !pinned {
+                            // (Bound statically: a class method of the
+                            // class's own does not replace it, #526.)
+                            format!("{what}{kept} does not take the arguments of {new_in} in the extension's `{cname}{sep}{mname}`, which runs for `{sname}` wherever it is called (an extension's method is bound statically, so a class method of `{sname}`'s own does not replace it): {keep}, or build `{sname}` outside the extension")
+                        } else if via_extension || pinned {
+                            // (Witnesses are fixed: a subclass's own class
+                            // method does not replace one, #504.)
+                            format!("{what}{kept} does not take the arguments of {new_in} in `{cname}{sep}{mname}`, which runs for `{sname}` through its conformance by an extension: {keep}, or make `{sname}` conform on its own (its own `include` of the module)")
+                        } else {
+                            format!("{what}{kept} does not take the arguments of {new_in} in `{cname}{sep}{mname}`, which `{sname}` inherits: {keep}, or override `{}{mname}` in `{sname}`", if singleton { "self." } else { "" })
+                        },
+                        s.span,
+                    );
                 }
             }
         }
@@ -3799,14 +3858,12 @@ impl Checker {
     fn report_super_uses(&mut self, uses: Vec<(Span, Span)>) {
         let file = self.env.file;
         for (block, used) in uses {
-            self.diagnostics.push((
-                file,
-                Diagnostic::error(
-                    "the block given to `super` may run before the parent's `initialize` has finished: it cannot use the object (pass what it needs in local variables or arguments)",
-                    block,
-                )
-                .with_note("it uses the object here", file, used),
-            ));
+            let d = Diagnostic::error(
+                "the block given to `super` may run before the parent's `initialize` has finished: it cannot use the object (pass what it needs in local variables or arguments)",
+                block,
+            )
+            .with_note("it uses the object here", file, used);
+            self.write_report(file, d, Shown::Now);
         }
     }
 
@@ -3877,10 +3934,11 @@ impl Checker {
                 place
             };
             let file = self.env.file;
-            self.diagnostics.push((
+            self.write_report(
                 file,
                 Diagnostic::error(message, l.at).with_note(place, file, l.leave),
-            ));
+                Shown::Now,
+            );
         }
     }
 
@@ -5013,7 +5071,7 @@ impl Checker {
                     }
                 }
             }
-            if self.errors_since(&errors_before) {
+            if self.erred_since(&errors_before) {
                 failed.insert(stmt.class);
             }
             self.static_done[i] = true;
@@ -5077,7 +5135,7 @@ impl Checker {
             let world = std::mem::take(&mut self.world);
             let mut declarer = crate::declare::Declarer::with_world(world);
             declarer.recheck_conformance(&due);
-            self.diagnostics.append(&mut declarer.diagnostics);
+            self.write_reports(std::mem::take(&mut declarer.diagnostics));
             self.world = std::mem::take(&mut declarer.world);
             self.world.freeze_ancestors(true);
             self.world.static_events.push(StaticEvent::Conformance(due));
@@ -5169,7 +5227,7 @@ impl Checker {
             let world = std::mem::take(&mut self.world);
             let mut declarer = crate::declare::Declarer::with_world(world);
             declarer.recheck_conformance(&due);
-            self.diagnostics.append(&mut declarer.diagnostics);
+            self.write_reports(std::mem::take(&mut declarer.diagnostics));
             self.world = std::mem::take(&mut declarer.world);
             self.world.freeze_ancestors(true);
             self.world.static_events.push(StaticEvent::Conformance(due));
@@ -5343,7 +5401,7 @@ impl Checker {
             Some(CallTarget::Method { method }) => *method,
             Some(CallTarget::Super { method }) if stmt.hook.is_some() => *method,
             _ => {
-                if !self.errors_since(&errors_before) {
+                if !self.erred_since(&errors_before) {
                     self.error_in(
                         stmt.file,
                         "a statement in a class body must call a `static def` class method",
@@ -5442,34 +5500,41 @@ impl Checker {
         }
     }
 
-    /// Whether an error was reported since `mark` (`error_mark`).
-    pub(crate) fn errors_since(&self, mark: &ErrorMark) -> bool {
+    /// Whether an error was reported since `mark` (`error_mark`): by the
+    /// count (`ErrorMark`'s doc).
+    pub(crate) fn erred_since(&self, mark: &ErrorMark) -> bool {
         self.error_mark().errors > mark.errors
     }
 
-    /// The errors reported since `mark`, with their files, in the order of
-    /// the stores `error_mark` reads.
+    /// The errors reported since `mark`, each with the store it sits in
+    /// now and its file, in the order of the stores `error_mark` reads:
+    /// the one typed read of them. A caller that asks about some of the
+    /// stores only (the errors shown at once, the deferred ones)
+    /// filters by the store, at the call.
+    pub(crate) fn errors_since<'a>(
+        &'a self,
+        mark: &ErrorMark,
+    ) -> impl Iterator<Item = (Store, u32, &'a Diagnostic)> + 'a {
+        fn past<T>(store: &[T], at: usize) -> &[T] {
+            &store[at.min(store.len())..]
+        }
+        let now = (past(&self.diagnostics, mark.lens[0]).iter())
+            .map(|(f, d)| (Store::Diagnostics, *f, d));
+        let rescued =
+            (past(&self.rescued, mark.lens[1]).iter()).map(|(f, d)| (Store::Rescued, *f, d));
+        let kept = (past(&self.kept_ambiguous, mark.lens[2]).iter())
+            .map(|(f, _, d)| (Store::KeptAmbiguous, *f, d));
+        let at_end =
+            (past(&self.ambiguous, mark.lens[3]).iter()).map(|(f, _, d)| (Store::Ambiguous, *f, d));
+        (now.chain(rescued).chain(kept).chain(at_end)).filter(|(_, _, d)| d.is_error())
+    }
+
+    /// The errors reported since `mark` (`errors_since`), with their
+    /// files.
     pub(crate) fn new_errors(&self, mark: &ErrorMark) -> Vec<(u32, Diagnostic)> {
-        let from = |len: usize, at: usize| at.min(len);
-        let mut out: Vec<(u32, Diagnostic)> = Vec::new();
-        out.extend(
-            self.diagnostics[from(self.diagnostics.len(), mark.lens[0])..]
-                .iter()
-                .cloned(),
-        );
-        out.extend(
-            self.rescued[from(self.rescued.len(), mark.lens[1])..]
-                .iter()
-                .cloned(),
-        );
-        for (f, _, d) in &self.kept_ambiguous[from(self.kept_ambiguous.len(), mark.lens[2])..] {
-            out.push((*f, d.clone()));
-        }
-        for (f, _, d) in &self.ambiguous[from(self.ambiguous.len(), mark.lens[3])..] {
-            out.push((*f, d.clone()));
-        }
-        out.retain(|(_, d)| d.is_error());
-        out
+        (self.errors_since(mark))
+            .map(|(_, file, d)| (file, d.clone()))
+            .collect()
     }
 
     fn fresh_env(
@@ -6294,7 +6359,7 @@ impl Checker {
         self.world.consts[cid as usize].ty = Some(t.clone());
         self.world.consts[cid as usize].checking = false;
         self.keep_lazy_body(body_mark);
-        if self.errors_since(&errors_before) {
+        if self.erred_since(&errors_before) {
             self.consts_with_errors.push(cid);
         }
         t
@@ -7058,8 +7123,7 @@ impl Checker {
             )
         };
         let d = Diagnostic::error(text, span);
-        self.ambiguous
-            .push((self.env.file, AmbiguousKey::Node(id), d));
+        self.write_report(self.env.file, d, Shown::AtEnd(AmbiguousKey::Node(id)));
     }
 
     // ----- variables -------------------------------------------------------------
@@ -7158,8 +7222,7 @@ impl Checker {
             ),
             span,
         );
-        self.ambiguous
-            .push((self.env.file, AmbiguousKey::Node(id), d));
+        self.write_report(self.env.file, d, Shown::AtEnd(AmbiguousKey::Node(id)));
     }
 
     /// Add `found` to node `id`'s `Output::union_methods`.
@@ -7916,8 +7979,7 @@ impl Checker {
     /// make the method given the enclosing block fail to match.
     fn refuse_table(&mut self, id: NodeId, text: String, span: Span) {
         let d = Diagnostic::error(text, span);
-        self.ambiguous
-            .push((self.env.file, AmbiguousKey::Node(id), d));
+        self.write_report(self.env.file, d, Shown::AtEnd(AmbiguousKey::Node(id)));
     }
 
     /// #1344's "the same method": `from` and `to` are one method at run time
@@ -7988,8 +8050,7 @@ impl Checker {
             ),
             span,
         );
-        self.ambiguous
-            .push((self.env.file, AmbiguousKey::Node(id), d));
+        self.write_report(self.env.file, d, Shown::AtEnd(AmbiguousKey::Node(id)));
     }
 
     /// Refuse a use of method `m` from this file when it is the standard
@@ -8378,8 +8439,7 @@ impl Checker {
                 ),
                 span,
             );
-            self.ambiguous
-                .push((self.env.file, AmbiguousKey::Node(id), d));
+            self.write_report(self.env.file, d, Shown::AtEnd(AmbiguousKey::Node(id)));
             return;
         }
         if !table.iter().any(|(d, _)| *d == cid) {
@@ -11489,7 +11549,7 @@ impl Checker {
         let t = self.check_expr(&f.comprehension, expected);
         // (A comprehension that does not check has reported: it is no
         // reading to compare.)
-        if !self.errors_since(&reported) {
+        if !self.erred_since(&reported) {
             self.note_reading(expr.id, expr.span, Reading::For { each: false });
         }
         t
@@ -13317,7 +13377,7 @@ impl Checker {
         };
         std::mem::swap(&mut d.world, &mut self.world);
         for (_, diag) in d.diagnostics {
-            self.diagnostics.push((self.env.file, diag));
+            self.write_report(self.env.file, diag, Shown::Now);
         }
         if let Some(t) = &t {
             self.check_bounds_deep(t, te.span);
@@ -16327,8 +16387,7 @@ impl Checker {
                     ),
                     expr.span,
                 );
-                self.ambiguous
-                    .push((self.env.file, AmbiguousKey::Node(expr.id), d));
+                self.write_report(self.env.file, d, Shown::AtEnd(AmbiguousKey::Node(expr.id)));
             }
             return result;
         }
@@ -16482,7 +16541,7 @@ impl Checker {
     /// ambiguities among them (#577), which a trial around the caller
     /// counts and undoes as any.
     fn report_probe(&mut self, probe: &Probe) {
-        self.diagnostics.extend(probe.errors.iter().cloned());
+        self.write_reports(probe.errors.iter().cloned());
         for _ in 0..probe.ambiguities {
             self.extension_ambiguities += 1;
             self.table_journal.push(TableUndo::ExtensionAmbiguity);
@@ -17002,7 +17061,7 @@ impl Checker {
                         }
                         let failed = self.error_mark();
                         let t = self.check_call_on(expr, call, m, implicit_self, expected);
-                        let failed = self.errors_since(&failed);
+                        let failed = self.erred_since(&failed);
                         refused |= failed;
                         unreachable.push(self.unreachable_since(warned, expr.span));
                         if let Some(prev) = ends.take() {
@@ -18128,8 +18187,7 @@ impl Checker {
                 ),
                 expr.span,
             );
-            self.ambiguous
-                .push((self.env.file, AmbiguousKey::Node(expr.id), d));
+            self.write_report(self.env.file, d, Shown::AtEnd(AmbiguousKey::Node(expr.id)));
         }
     }
 
@@ -18532,8 +18590,7 @@ impl Checker {
             if let Some(message) = message {
                 seen.settled = true;
                 let d = Diagnostic::error(message, expr.span);
-                self.ambiguous
-                    .push((self.env.file, AmbiguousKey::Node(expr.id), d));
+                self.write_report(self.env.file, d, Shown::AtEnd(AmbiguousKey::Node(expr.id)));
             }
         }
         self.logical_seen.insert(expr.id, seen);
@@ -18663,13 +18720,13 @@ impl Checker {
         };
         match culprit {
             Some((file, dspan, what_decl)) => {
-                self.diagnostics.push((
+                self.error_in(
                     file,
-                    Diagnostic::error(
-                        format!("{what_decl} makes a run-time test of {test_place} unanswerable: {reason}"),
-                        dspan,
+                    format!(
+                        "{what_decl} makes a run-time test of {test_place} unanswerable: {reason}"
                     ),
-                ));
+                    dspan,
+                );
             }
             None if place.is_none() => self.error(reason, span),
             // (An earlier input's test, with no declaration of this input to
@@ -18763,7 +18820,7 @@ impl Checker {
                 );
                 match culprit {
                     Some((file, span)) => {
-                        self.diagnostics.push((file, Diagnostic::error(text, span)))
+                        self.write_report(file, Diagnostic::error(text, span), Shown::Now)
                     }
                     None => self.error(text, Span::empty(0)),
                 }
@@ -24507,8 +24564,11 @@ impl Checker {
                                     ),
                                     e.span,
                                 );
-                                self.ambiguous
-                                    .push((self.env.file, AmbiguousKey::Node(e.id), d));
+                                self.write_report(
+                                    self.env.file,
+                                    d,
+                                    Shown::AtEnd(AmbiguousKey::Node(e.id)),
+                                );
                             }
                             if before != mid
                                 && base.is_none()
@@ -24549,11 +24609,11 @@ impl Checker {
                                         ),
                                         e.span,
                                     );
-                                    self.ambiguous.push((
+                                    self.write_report(
                                         self.env.file,
-                                        AmbiguousKey::Node(e.id),
                                         d,
-                                    ));
+                                        Shown::AtEnd(AmbiguousKey::Node(e.id)),
+                                    );
                                 }
                             }
                         }
@@ -24610,8 +24670,11 @@ impl Checker {
                                     ),
                                     e.span,
                                 );
-                                self.ambiguous
-                                    .push((self.env.file, AmbiguousKey::Node(e.id), d));
+                                self.write_report(
+                                    self.env.file,
+                                    d,
+                                    Shown::AtEnd(AmbiguousKey::Node(e.id)),
+                                );
                             }
                         }
                         // (Class objects: what each member found, which no
@@ -24898,7 +24961,7 @@ impl Checker {
                 expr.span,
             );
         }
-        if !self.errors_since(&errors_before) {
+        if !self.erred_since(&errors_before) {
             self.out
                 .static_exprs
                 .insert(expr.id, (self.env.file, class, inner.clone()));
@@ -26277,7 +26340,7 @@ impl Checker {
                 format!("a field initializer runs while the object is built: compute the value without the object ({place} lets it leave here)"),
                 at,
             );
-            self.ambiguous.push((self.env.file, key, d));
+            self.write_report(self.env.file, d, Shown::AtEnd(key));
             return;
         }
         self.env.leave_log.push((at, kind.clone()));
@@ -26443,7 +26506,7 @@ impl Checker {
         self.report_left(scope.owner, vec![l], &scope.what);
         let key = AmbiguousKey::Left(scope.span.start, index);
         for (file, d) in self.diagnostics.split_off(mark) {
-            self.ambiguous.push((file, key, d));
+            self.write_report(file, d, Shown::AtEnd(key));
         }
     }
 
@@ -29213,8 +29276,8 @@ impl crate::StaticHost for Checker {
     fn error_mark(&self) -> ErrorMark {
         Checker::error_mark(self)
     }
-    fn errors_since(&self, mark: &ErrorMark) -> bool {
-        Checker::errors_since(self, mark)
+    fn erred_since(&self, mark: &ErrorMark) -> bool {
+        Checker::erred_since(self, mark)
     }
     fn new_errors(&self, mark: &ErrorMark) -> Vec<(u32, Diagnostic)> {
         Checker::new_errors(self, mark)
@@ -29388,7 +29451,7 @@ impl crate::StaticHost for Checker {
         let world = std::mem::take(&mut self.world);
         let mut declarer = crate::declare::Declarer::with_world(world);
         declarer.recheck_classes(classes);
-        self.diagnostics.append(&mut declarer.diagnostics);
+        self.write_reports(std::mem::take(&mut declarer.diagnostics));
         self.world = std::mem::take(&mut declarer.world);
         self.world.freeze_ancestors(true);
         self.world
@@ -29397,7 +29460,7 @@ impl crate::StaticHost for Checker {
     }
 
     fn report_errors(&mut self, errors: Vec<crate::FileDiagnostic>) {
-        self.diagnostics.extend(errors);
+        self.write_reports(errors);
     }
 
     fn record_inherited_constructors(&mut self) {

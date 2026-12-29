@@ -386,7 +386,7 @@ impl Runner {
         // either way. (By statement: one refused pair holds back the
         // statement's other missing words, which the next check reports.)
         let missing = std::mem::take(&mut self.missing_words);
-        if result.is_ok() && !host.errors_since(&errors) {
+        if result.is_ok() && !host.erred_since(&errors) {
             if let Some(first) = missing.into_iter().next() {
                 result = Err(StaticFailure {
                     message: first,
@@ -1874,7 +1874,7 @@ impl Runner {
             for m in round.unchecked {
                 let before = host.error_mark();
                 host.ensure_method_checked(m);
-                if host.errors_since(&before) {
+                if host.erred_since(&before) {
                     self.bad_methods
                         .insert(m, (before.errors(), host.new_errors(&before)));
                 }
@@ -1882,7 +1882,7 @@ impl Runner {
             for c in round.unchecked_consts {
                 let before = host.error_mark();
                 host.ensure_const_checked(c);
-                if host.errors_since(&before) {
+                if host.erred_since(&before) {
                     self.bad_consts.insert(c);
                 }
             }
@@ -2976,7 +2976,7 @@ impl Runner {
                 notes: Vec::new(),
             });
         }
-        if host.errors_since(&errors_before) {
+        if host.erred_since(&errors_before) {
             return Err(StaticFailure {
                 message: self.blocked_message(host, &callee_name, errors_before.errors()),
                 notes: Vec::new(),

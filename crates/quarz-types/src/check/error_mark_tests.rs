@@ -34,13 +34,13 @@ fn a_check_thrown_away_after_the_mark_leaves_no_error() {
     let n = c.diagnostics.len();
     c.diagnostics.push(error("in the trial"));
     c.truncate_diagnostics(n);
-    assert!(!c.errors_since(&mark));
+    assert!(!c.erred_since(&mark));
     assert!(texts(&c, &mark).is_empty());
     // An `ambiguous` refusal of a trial thrown away (`discard_tables`).
     let tables = c.table_mark();
     c.refuse_table(1, "refused in the trial".to_string(), Span::new(0, 0));
     c.discard_tables(tables);
-    assert!(!c.errors_since(&mark));
+    assert!(!c.erred_since(&mark));
 }
 
 #[test]
@@ -58,7 +58,7 @@ fn a_move_between_stores_keeps_the_count() {
     c.truncate_diagnostics(n);
     // (Its `ambiguous` refusal went to `kept_ambiguous` with the body.)
     assert_eq!(c.error_mark().errors(), after_body.errors());
-    assert!(c.errors_since(&mark));
+    assert!(c.erred_since(&mark));
     assert_eq!(texts(&c, &mark), ["lazy body", "lazy refusal"]);
 }
 
@@ -76,4 +76,77 @@ fn a_move_and_a_new_error_are_each_counted_once() {
     c.diagnostics.push(error("new"));
     assert_eq!(c.error_mark().errors(), mark.errors() + 2);
     assert_eq!(texts(&c, &mark), ["new", "lazy body"]);
+}
+
+/// The typed read names the store each error sits in now, with its
+/// file, and a scan of `diagnostics` past the mark sees only the first
+/// store's: the plan note's table for a lazily checked body (#2227).
+#[test]
+fn each_error_is_read_with_its_store() {
+    let stores = |c: &Checker, mark: &ErrorMark| -> Vec<(Store, u32, String)> {
+        c.errors_since(mark)
+            .map(|(s, f, d)| (s, f, d.message.clone()))
+            .collect()
+    };
+    let scan = |c: &Checker, mark: &ErrorMark| -> Vec<String> {
+        (c.diagnostics[mark.lens[0]..].iter())
+            .filter(|(_, d)| d.is_error())
+            .map(|(_, d)| d.message.clone())
+            .collect()
+    };
+    let text = |s: &str| s.to_string();
+    let at = Span::new(0, 0);
+    let mut c = checker();
+    c.write_report(0, Diagnostic::error("before", at), Shown::Now);
+    // The outer trial's mark.
+    let mark = c.error_mark();
+    // An inner trial, in which a lazily checked body is first checked:
+    // its error shown at once is in `diagnostics`, its deferred refusal
+    // in `kept_ambiguous` as soon as the body is checked.
+    let inner = (c.diagnostics.len(), c.table_mark());
+    let body = c.lazy_body_mark();
+    c.write_report(3, Diagnostic::error("lazy body", at), Shown::Now);
+    c.write_report(
+        4,
+        Diagnostic::error("lazy refusal", at),
+        Shown::AtEnd(AmbiguousKey::Node(2)),
+    );
+    c.keep_lazy_body(body);
+    // A warning is not an error.
+    c.warning("a warning", at);
+    assert_eq!(
+        stores(&c, &mark),
+        [
+            (Store::Diagnostics, 3, text("lazy body")),
+            (Store::KeptAmbiguous, 4, text("lazy refusal")),
+        ]
+    );
+    assert_eq!(scan(&c, &mark), ["lazy body"]);
+    // The inner trial is thrown away: the body's error is in `rescued`,
+    // which the scan does not see and the mark does.
+    c.truncate_diagnostics(inner.0);
+    c.discard_tables(inner.1);
+    // (`error` and `refuse_table` report in the file being checked.)
+    let own = c.env.file;
+    c.error("in the outer trial", at);
+    c.refuse_table(3, text("refused at the end"), at);
+    let found = stores(&c, &mark);
+    assert_eq!(
+        found,
+        [
+            (Store::Diagnostics, own, text("in the outer trial")),
+            (Store::Rescued, 3, text("lazy body")),
+            (Store::KeptAmbiguous, 4, text("lazy refusal")),
+            (Store::Ambiguous, own, text("refused at the end")),
+        ]
+    );
+    assert_eq!(scan(&c, &mark), ["in the outer trial"]);
+    let deferred: Vec<bool> = found.iter().map(|(s, _, _)| s.deferred()).collect();
+    assert_eq!(deferred, [false, false, true, true]);
+    let read: Vec<(u32, String)> = (c.new_errors(&mark).into_iter())
+        .map(|(f, d)| (f, d.message))
+        .collect();
+    let expected: Vec<(u32, String)> = found.into_iter().map(|(_, f, m)| (f, m)).collect();
+    assert_eq!(read, expected);
+    assert!(c.erred_since(&mark));
 }
