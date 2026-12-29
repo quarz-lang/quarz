@@ -153,6 +153,8 @@ imports! {
     fn await_promise(i: u32, g: u32, op: u32, out: *mut u32);
     fn respond(i: u32, g: u32, out: *mut u32);
     fn respond_error(ptr: *const u8, len: usize, out: *mut u32);
+    fn body_started(out: *mut u32);
+    fn body_ended(out: *mut u32);
     fn generation(i: u32, out: *mut u32);
 }
 
@@ -497,6 +499,18 @@ pub fn register(m: &mut super::Registry<NativeFn>) {
         let message = string(i, a.arg(0), "message")?;
         let mut out = Out::default();
         let s = unsafe { sys::respond_error(message.as_ptr(), message.len(), out.as_mut_ptr()) };
+        check(i, s, &out)?;
+        Ok(Value::Nil)
+    });
+    native!(m, "JS.body_started", |i, _, _| {
+        let mut out = Out::default();
+        let s = unsafe { sys::body_started(out.as_mut_ptr()) };
+        check(i, s, &out)?;
+        Ok(Value::Nil)
+    });
+    native!(m, "JS.body_ended", |i, _, _| {
+        let mut out = Out::default();
+        let s = unsafe { sys::body_ended(out.as_mut_ptr()) };
         check(i, s, &out)?;
         Ok(Value::Nil)
     });

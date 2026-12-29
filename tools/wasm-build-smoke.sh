@@ -84,7 +84,8 @@ add js_unavailable wasmtime "$tests/wasm/js_unavailable.qz" "$root" "$tests/wasm
 # Serving (`JS.serve`, #1681), through the glue's pool of instances:
 # requests to the handler, reused instances and new ones; the pool at
 # its cap (503 at once, or served after a wait); an abort and a timeout
-# (504); the idle memory limit; a top level that leaves a task (one
+# (504); a body written past the time an event has after its response;
+# the idle memory limit; a top level that leaves a task (one
 # event per instance); the two ways an event ends its instance; a
 # program that does not serve (its top level once); a top level that
 # raises (500, run again on the next request); a request aborted, or
@@ -94,6 +95,7 @@ s=$tests/wasm
 add js_serve-fetch fetch "$s/js_serve.qz" "$root" "$s/js_serve.out" 0 \
   "/hello /await /after /raise /request /promise /nested /rebind /in-event /slow,/hello /hello /left /hello"
 add js_serve-busy fetch "$s/js_serve.qz" "$root" "$s/js_serve-busy.out" 0 "--env QUARZ_MAX_INSTANCES=1 --env QUARZ_BUSY_WAIT=0 /slow,/hello"
+add js_serve-body fetch "$s/js_serve.qz" "$root" "$s/js_serve-body.out" 0 "--faster 20 /body,/hello@2000 /long-after,/hello@2400 /body-raise,/hello@2400"
 add js_serve-wait fetch "$s/js_serve.qz" "$root" "$s/js_serve-wait.out" 0 "--env QUARZ_MAX_INSTANCES=1 /slow,/hello"
 add js_serve-abort fetch "$s/js_serve.qz" "$root" "$s/js_serve-abort.out" 0 "/wait!500 /hello"
 add js_serve-timeout fetch "$s/js_serve.qz" "$root" "$s/js_serve-timeout.out" 0 "--env QUARZ_REQUEST_TIMEOUT=1000 /wait /hello"

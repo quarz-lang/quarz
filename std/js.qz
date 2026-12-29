@@ -224,6 +224,54 @@ module JS
     scope.spawn(&block) if scope
   end
 
+  # As [JS.wait_until], for a task that writes the response's body (into
+  # the writable side of a JS `TransformStream` whose readable side is the
+  # body, say). On a Worker, an instance is dropped when its event is still
+  # running 35 s after the response; while such a task runs, that time does
+  # not count, so a body may take as long as its client stays. Outside an
+  # event it raises [RuntimeError].
+  #
+  # ```quarz no_run
+  # JS.serve do |event|
+  #   stream = JS.global.get("TransformStream").construct
+  #   writer = stream.get("writable").call("getWriter")
+  #   JS.write_body do
+  #     60.times do |i|
+  #       Task.timeout(30.seconds) { writer.call("write", "part #{i}\n".to_bytes).await }
+  #       Task.sleep(1.seconds)
+  #     end
+  #     writer.call("close").await
+  #   end
+  #   JS.global.get("Response").construct(stream.get("readable"))
+  # end
+  # ```
+  #
+  # A write waits until its piece is read. Give each a limit, as above:
+  # one into a body that was not the response waits for ever, and holds
+  # its instance. (After an exception from the handler, which answers 500,
+  # the task has the 35 s of any other.)
+  #
+  # A client that leaves is noticed at the next write, whose promise then
+  # rejects: until then the task holds its instance, which takes no other
+  # request. So a body that pauses for long is better written to now and
+  # then.
+  def self.write_body(&block: shareable () -> Void) -> Void
+    unless in_event?
+      raise RuntimeError.new("JS.write_body outside an event: it writes a response's body, inside a handler")
+    end
+    scope = AFTER_SCOPE.value
+    if scope
+      scope.spawn do
+        body_started
+        begin
+          block.call
+        ensure
+          body_ended
+        end
+      end
+    end
+  end
+
   # One event: the handler run in the after-scope, its value the
   # response, its exception a 500 (the glue logs what it says).
   private def self.run_event(handler: shareable (Value) -> Value, event: Value)
@@ -245,6 +293,11 @@ module JS
   private native def self.respond(response: Value) -> Void
 
   private native def self.respond_error(message: String) -> Void
+
+  # A [JS.write_body] task began, or ended.
+  private native def self.body_started -> Void
+
+  private native def self.body_ended -> Void
 
   # JS's `globalThis`.
   native def self.global -> Value
