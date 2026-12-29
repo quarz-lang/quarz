@@ -593,6 +593,13 @@ impl<'src> Lexer<'src> {
         rest.starts_with(b"__END__") && matches!(rest.get(7), None | Some(b'\n') | Some(b'\r'))
     }
 
+    /// Whether the source has a newline between two offsets of spans
+    /// (which count from `base`).
+    pub(crate) fn newline_between(&self, from: u32, to: u32) -> bool {
+        let at = |o: u32| o.saturating_sub(self.base) as usize;
+        (self.bytes.get(at(from)..at(to))).is_some_and(|b| b.contains(&b'\n'))
+    }
+
     /// After a newline, a line starting with `.foo` or `&.foo` continues the
     /// previous expression (leading-dot method chain).
     fn leading_dot_ahead(&self) -> bool {
@@ -1099,6 +1106,9 @@ impl<'src> Lexer<'src> {
             (b'&', Some(b'&'), Some(b'=')) => (OpAssign(self::OpAssign::AndAnd), 3),
             (b'&', Some(b'&'), _) => (AndAnd, 2),
             (b'&', Some(b'='), _) => (OpAssign(self::OpAssign::Amp), 2),
+            // (`&.:name` is `&` and the reference `.:name`, a block
+            // argument: there is no safe reference.)
+            (b'&', Some(b'.'), Some(b':')) => (Amp, 1),
             (b'&', Some(b'.'), _) => (SafeNav, 2),
             (b'&', _, _) => (Amp, 1),
             (b'|', Some(b'|'), Some(b'=')) => (OpAssign(self::OpAssign::OrOr), 3),
@@ -1918,6 +1928,18 @@ mod tests {
             kinds_of("a\n..b"),
             vec![ident("a"), Newline, DotDot, ident("b"), Eof]
         );
+    }
+
+    /// #1980: `&.:` is `&` and `.:` (a block argument that is a
+    /// reference); `&.` before anything else is safe navigation.
+    #[test]
+    fn amp_before_a_reference() {
+        assert_eq!(
+            kinds("f(&.:b)"),
+            vec![ident("f"), LParen, Amp, DotColon, ident("b"), RParen, Eof]
+        );
+        assert_eq!(kinds("a&.b"), vec![ident("a"), SafeNav, ident("b"), Eof]);
+        assert_eq!(kinds("a.:b"), vec![ident("a"), DotColon, ident("b"), Eof]);
     }
 
     fn kinds_of(src: &str) -> Vec<TokenKind> {

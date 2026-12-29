@@ -1501,7 +1501,8 @@ impl Interp {
                 recv,
                 name,
                 method,
-            } => self.op_method_ref(f, act, regs, *dst, *recv, *name, *method),
+                function,
+            } => self.op_method_ref(f, act, regs, *dst, *recv, *name, *method, *function),
             Inst::SymbolProc {
                 dst,
                 name,
@@ -1675,9 +1676,14 @@ impl Interp {
             ClosureBody::BoundMethod {
                 recv,
                 method: Some(m),
+                function,
                 ..
             } => self.invoke(
-                self.resolve_dynamic(recv, *m)?,
+                // (A function: itself, as `CallKind::Function`.)
+                match function {
+                    true => *m,
+                    false => self.resolve_dynamic(recv, *m)?,
+                },
                 recv.clone(),
                 args,
                 kw.unwrap_or_default(),

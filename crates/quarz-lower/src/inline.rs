@@ -2016,11 +2016,13 @@ pub(crate) fn rewrite_with(
             recv,
             name,
             method,
+            function,
         } => Inst::MethodRef {
             dst: r(dst),
             recv: r(recv),
             name: cst(*name),
             method: *method,
+            function: *function,
         },
         Inst::SymbolProc {
             dst,

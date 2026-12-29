@@ -37,6 +37,22 @@ pub struct Expr {
     pub kind: ExprKind,
 }
 
+/// How a `.:` reference was written (`ExprKind::MethodRef`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum RefForm {
+    /// `recv.:name`
+    Attached,
+    /// `recv .:name`: whitespace before the `.:`, on the receiver's line.
+    /// The receiver's reference all the same; kept for the error's hint.
+    Spaced,
+    /// The `.:` (its span) is the first token of its line and continues
+    /// the line before (the leading-dot rule). Kept for the error's hint
+    /// and its place.
+    LineStart(Span),
+    /// `.:name`, where an expression begins: no receiver written.
+    Implicit,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum ExprKind {
     // ----- literals -----
@@ -81,10 +97,13 @@ pub enum ExprKind {
 
     // ----- calls -----
     Call(Box<Call>),
-    /// `recv.:name`
+    /// `recv.:name`, or `.:name` (`RefForm::Implicit`): the name as an
+    /// implicit call finds it, a method of `self` or a function. `recv` is
+    /// then a `self` the parser made, of no width, at the `.:`.
     MethodRef {
         recv: Box<Expr>,
         name: String,
+        form: RefForm,
     },
     Yield(Vec<Arg>),
     Super {

@@ -302,6 +302,7 @@ impl Lowerer {
                                         recv: args[0],
                                         name,
                                         method: Some(*method),
+                                        function: false,
                                     });
                                 }
                             }

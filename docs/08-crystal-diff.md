@@ -32,7 +32,7 @@ Crystal is the closest relative of Quarz: a statically typed, compiled language 
 | Reopening classes | Allowed anywhere, for the whole program | Not allowed. Methods are added to existing types with `extension`, active where `using` is in effect |
 | Making an existing type conform to a module | Reopen it and include the module (`struct Int32; include M; ...; end`), everywhere; untyped parameters also accept anything with the right methods (duck typing) | `extension Int; include M; ...; end`: active in its program (or cog) when written at the top level, or where `using` brings in the module that declares it; the conformance holds wherever the value goes; parameters are typed, so a value must conform |
 | Type aliases | `alias UserId = Int32` | `type UserId = Int` |
-| Method references | `->obj.method` | `obj.:method` |
+| Method references | `->obj.method`, `->name` | `obj.:method`, `.:name` |
 | Blocks with a receiver (DSLs) | `with obj yield`: the block's implicit receiver is `obj`, whatever the block | The receiver is part of the block's type (`Html.() -> Void`), and the block is run with `obj.instance_exec(&block)` |
 | Macros | `macro`, `{{ }}`, `@type`, annotations | None. Code generation by the compiler only for `data`, `attr_*` and friends |
 | Narrowing fields | Instance variables are not narrowed (assign to a local first) | Immutable fields and `data` fields are narrowed; `var` fields are not |

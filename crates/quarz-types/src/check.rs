@@ -75,6 +75,21 @@ pub struct CallRecord {
     pub conflict: bool,
 }
 
+/// Whose the method named by a reference without a receiver (`.:name`)
+/// is, which says what the procedure holds as its receiver
+/// (`World::reference_self`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RefSelf {
+    /// A function (a top-level `def`, a built-in `Kernel` function): no
+    /// receiver; the procedure calls the method itself.
+    Function,
+    /// A function an `extension Kernel` gives: a method of the `Kernel`
+    /// module, which is its receiver, as for the bare call (#885).
+    Kernel,
+    /// A method of the current `self`: `self.:name`.
+    This,
+}
+
 /// What a call expression was resolved to.
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub enum CallTarget {
@@ -12052,7 +12067,12 @@ impl Checker {
                 self.implicit_self_reached(expr, &call.name, uses, call.recv.is_none());
                 t
             }
-            MethodRef { recv, name } => {
+            MethodRef {
+                recv,
+                name,
+                form: RefForm::Implicit,
+            } => self.check_function_ref(expr, recv, name),
+            MethodRef { recv, name, form } => {
                 let rt = self.check_expr(recv, None);
                 let rt = self.resolve(&rt);
                 // (A bare generic class object gets fresh variables, as the
@@ -12060,6 +12080,51 @@ impl Checker {
                 // alike, #1871.)
                 let rt = self.fresh_receiver(rt, name);
                 let all = self.world.lookup_methods(&rt, name);
+                // (`p .:double`, or a `.:double` that begins a line: the
+                // receiver's reference, as written (docs/01 §2); where the
+                // receiver has no such method, the error says how the
+                // function's reference is written.)
+                if all.is_empty() {
+                    let undefined = self.undefined_reference(name, &rt);
+                    match (form, &recv.kind) {
+                        (RefForm::LineStart(dot), _) => {
+                            self.error(
+                                format!("{undefined}: a `.:` at the start of a line continues the line before; write `(.:{name})`"),
+                                *dot,
+                            );
+                            return Type::Nothing;
+                        }
+                        // (A name that is called, not a variable: `p`,
+                        // `puts`, a method of `self`.)
+                        (RefForm::Spaced, ExprKind::Call(c))
+                            if c.recv.is_none() && c.args.is_empty() && c.block.is_none() =>
+                        {
+                            let f = &c.name;
+                            self.error(
+                                format!("{undefined}: `.:{name}` after a name is that name's method; write `{f}(.:{name})` to pass the function"),
+                                expr.span,
+                            );
+                            return Type::Nothing;
+                        }
+                        // (`return .:f`, `yield .:f`: the reference of
+                        // what the bare keyword gives.)
+                        (RefForm::Spaced, ExprKind::Return(None)) => {
+                            self.error(
+                                format!("{undefined}: `.:{name}` after `return` is the method of what `return` gives; write `return (.:{name})` to return the function"),
+                                expr.span,
+                            );
+                            return Type::Nothing;
+                        }
+                        (RefForm::Spaced, ExprKind::Yield(args)) if args.is_empty() => {
+                            self.error(
+                                format!("{undefined}: `.:{name}` after `yield` is the method of what `yield` gives; write `yield(.:{name})` to pass the function"),
+                                expr.span,
+                            );
+                            return Type::Nothing;
+                        }
+                        _ => {}
+                    }
+                }
                 self.reference_of(expr, recv, name, rt, all)
             }
             Yield(args) => self.check_yield(expr, args),
@@ -17772,6 +17837,65 @@ impl Checker {
         names
     }
 
+    /// What a reference `recv.:name` says when the receiver's type has no
+    /// method of the name.
+    fn undefined_reference(&self, name: &str, rt: &Type) -> String {
+        format!("undefined method `{name}` for {}", self.name(rt))
+    }
+
+    /// The type of `.:name`, a reference written without a receiver: the
+    /// name as an implicit call finds it (docs/01 §2), by the call's own
+    /// candidates (`implicit_candidates`) and a reference's own choice
+    /// among them (`reference_of`), with the call's protocol for the
+    /// `self` it reaches (`implicit_self_answering` before,
+    /// `implicit_self_reached` after). Refused inside a block with a
+    /// receiver (decided 2026-12-30, #1980: there the name may be an
+    /// enclosing `self`'s, whose use by a reference the call's protocol
+    /// does not cover), so the `self` that answers is always the current
+    /// one. `recv` is the `self` the parser made: checked, as a `self`
+    /// the program wrote (its leave, its capture), only when the
+    /// reference names a method of it (`World::reference_self`); the
+    /// call's own check of that `self` is then not repeated.
+    fn check_function_ref(&mut self, expr: &Expr, recv: &Expr, name: &str) -> Type {
+        if !self.env.receivers.is_empty() {
+            self.error(
+                format!("`.:{name}` cannot be written in a block with a receiver, where the name may be the receiver's, an enclosing `self`'s or a function: write a block that calls `{name}`, or name the object (`x.:{name}`)"),
+                expr.span,
+            );
+            return Type::Nothing;
+        }
+        let recv_ty = self.env.self_type.clone();
+        let recv_ty = self.fresh_receiver(recv_ty, name);
+        let cands = self.world.lookup_methods(&recv_ty, name);
+        let uses = self.self_uses.len();
+        // (No block with a receiver around: the current `self` answers.)
+        self.implicit_self_answering(expr.id, expr.span, name, &recv_ty, cands.is_empty());
+        let (cands, self_methods) = self.implicit_candidates(name, cands, true, false, expr.span);
+        if cands.is_empty() {
+            let msg = if self_methods.is_empty() {
+                format!("undefined method or function `{name}` (in `.:{name}`)")
+            } else {
+                format!("a function has no `self`: `{name}` is a method of an object, not a function; reference it on one (`x.:{name}`)")
+            };
+            self.error(msg, expr.span);
+            return Type::Nothing;
+        }
+        let t = self.reference_of(expr, recv, name, recv_ty, cands);
+        let Some(CallTarget::Method { method }) = self.out.calls.get(&expr.id) else {
+            return t;
+        };
+        // (A method of the current `self`: the reference reads `self`, as
+        // `self.:name` does, with a written `self`'s leave and capture;
+        // `implicit_self_reached` then only completes the `SelfUse`
+        // records.)
+        let this = self.world.reference_self(*method) == RefSelf::This;
+        if this && !t.is_nothing() {
+            self.check_expr(recv, None);
+        }
+        self.implicit_self_reached(expr, name, uses, !this);
+        t
+    }
+
     /// The type of a reference `recv.:name`, `rt` being the receiver's
     /// type and `all` the methods the name finds on it, in the call's
     /// order (`World::lookup_methods`): the candidates that need no block,
@@ -17789,10 +17913,7 @@ impl Checker {
         all: Vec<(MethodId, HashMap<TypeParamId, Type>)>,
     ) -> Type {
         let Some((first, _)) = all.first().cloned() else {
-            self.error(
-                format!("undefined method `{name}` for {}", self.name(&rt)),
-                expr.span,
-            );
+            self.error(self.undefined_reference(name, &rt), expr.span);
             return Type::Nothing;
         };
         // A procedure's type cannot say it takes a block, and the

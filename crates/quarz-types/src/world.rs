@@ -4335,6 +4335,21 @@ impl World {
             || self.class(m.owner).kind == ClassKind::Main
     }
 
+    /// Whose `mid` is when a reference without a receiver (`.:name`,
+    /// outside a block with a receiver) names it: what the procedure
+    /// holds as its receiver. The one decision of it, for the checker,
+    /// the lowering and the capture analysis.
+    pub fn reference_self(&self, mid: MethodId) -> crate::check::RefSelf {
+        use crate::check::RefSelf;
+        if self.kernel_extension_function(mid) {
+            RefSelf::Kernel
+        } else if self.takes_no_self(mid) {
+            RefSelf::Function
+        } else {
+            RefSelf::This
+        }
+    }
+
     /// Whether `mid` is a function an `extension Kernel` gives (its
     /// `def self.name`), which a bare call finds where the extension is
     /// active (#885) and which runs with the `Kernel` module as its `self`,

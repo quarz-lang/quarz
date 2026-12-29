@@ -441,10 +441,15 @@ pub const STACK_CLOSURE_SIZE: u32 = crate::rc::Rc::<crate::value::Closure>::IN_P
 pub const STACK_CLOSURE_ALIGN_LOG2: u8 =
     crate::rc::Rc::<crate::value::Closure>::IN_PLACE_ALIGN.trailing_zeros() as u8;
 
-op_entry!(qz_op_method_ref(dst: u32, recv: u32, name: u32, method: u32) |rt, act, f, pool, regs| {
-    rt.op_method_ref(f, act, regs, dst, recv, name, opt(method));
-    Ok(())
-});
+op_entry!(
+    /// `function`: 1 for a `.:name` that names a function with no `self`
+    /// (`Inst::MethodRef`).
+    qz_op_method_ref(dst: u32, recv: u32, name: u32, method: u32, function: u32)
+    |rt, act, f, pool, regs| {
+        rt.op_method_ref(f, act, regs, dst, recv, name, opt(method), function != 0);
+        Ok(())
+    }
+);
 
 op_entry!(
     /// `among`: `n` words of `encode_among`.

@@ -613,6 +613,25 @@ fn literals() {
     assert_eq!(sexp("a\n  .b\n  .c"), "(call (call (call _ a) b) c)");
     assert_eq!(sexp("a&.b"), "(call&. (call _ a) b)");
     assert_eq!(sexp("a.:b"), "(methodref (call _ a) b)");
+    // #1980: `.:b` where an expression begins; after a value it is the
+    // value's, a space before it or on the next line.
+    assert_eq!(sexp(".:b"), "(funcref b)");
+    assert_eq!(sexp("x = .:b"), "(= x (funcref b))");
+    assert_eq!(sexp("f(.:b, .:c?)"), "(call _ f (funcref b) (funcref c?))");
+    assert_eq!(sexp("[.:+, .:b!]"), "(array (funcref +) (funcref b!))");
+    assert_eq!(
+        sexp("xs.map(&.:b)"),
+        "(call (call _ xs) map (blockpass (funcref b)))"
+    );
+    assert_eq!(sexp("f(&.:b)"), "(call _ f (blockpass (funcref b)))");
+    assert_eq!(sexp("a .:b"), "(methodref (call _ a) b)");
+    assert_eq!(sexp("a\n  .:b"), "(methodref (call _ a) b)");
+    assert_eq!(sexp("x = 1\n.:b"), "(= x (methodref 1 b))");
+    assert_eq!(sexp("a&.b"), "(call&. (call _ a) b)");
+    assert_eq!(
+        errors("a&.:b"),
+        ["there is no `&.:`: `x.:name` needs a value that is not `nil`; test it for `nil` first"]
+    );
     assert_eq!(sexp("0x1f"), "1fr16");
 }
 

@@ -403,9 +403,22 @@ pub fn walk_expr(e: &Expr, nest: Nest, cx: &mut Cx) {
             walk_call(e, call, nest, cx);
         }
         Call(call) => walk_call(e, call, nest, cx),
-        MethodRef { recv, name } => {
+        MethodRef { recv, name, form } => {
             (cx.visit)(Site::Call(e.id, e.span, false, name), nest);
-            walk_expr(recv, nest, cx)
+            // `.:name` (#1980), as the lowering reads it
+            // (`World::reference_self`): a function, and one of an
+            // `extension Kernel`, read no `self`; otherwise `self.:name`
+            // (a refused one too, as the lowering has it).
+            use quarz_types::{CallTarget, RefSelf};
+            let whose = match (form, cx.out.calls.get(&e.id)) {
+                (quarz_syntax::ast::RefForm::Implicit, Some(CallTarget::Method { method })) => {
+                    cx.world.reference_self(*method)
+                }
+                _ => RefSelf::This,
+            };
+            if whose == RefSelf::This {
+                walk_expr(recv, nest, cx)
+            }
         }
         Yield(args) => walk_args(args, nest, cx),
         Super { args, block } => {

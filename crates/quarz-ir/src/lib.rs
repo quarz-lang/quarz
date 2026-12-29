@@ -1291,12 +1291,19 @@ pub enum Inst {
     /// `recv.:name`: a procedure calling `method` on `recv` as a call of
     /// it dispatches (by signature; the method the checker resolved, or a
     /// method handle's, docs/14 §5), or, without one, `name` found by
-    /// name and arity.
+    /// name and arity. `function`: `.:name` that names a function with
+    /// no `self` (#1980: a top-level `def`, a built-in `Kernel`
+    /// function): the procedure calls `method` itself, not looked up on
+    /// a receiver, as `CallKind::Function` does; `recv` then holds
+    /// `nil`. (Not one an `extension Kernel` gives: a method of the
+    /// `Kernel` module, which `recv` holds, without the mark.)
     MethodRef {
         dst: Reg,
         recv: Reg,
         name: u32,
         method: Option<MethodId>,
+        #[serde(default)]
+        function: bool,
     },
     /// `&:name`
     /// `&:name`: a procedure calling `name` on its argument; `method`
