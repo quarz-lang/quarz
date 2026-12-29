@@ -91,7 +91,6 @@ impl Checker {
             bang_meanings,
             body_diagnostics,
             rescued,
-            init_block_errors,
             sparing_candidates,
             out,
             infer,
@@ -192,7 +191,6 @@ impl Checker {
             ("bang_meanings".into(), unordered(bang_meanings.iter())),
             ("body_diagnostics".into(), ordered(body_diagnostics)),
             ("rescued".into(), ordered(rescued)),
-            ("init_block_errors".into(), ordered(init_block_errors)),
             ("block_readings".into(), ordered(block_readings)),
             ("union_readings".into(), ordered(union_readings)),
         ];
