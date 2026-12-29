@@ -727,6 +727,69 @@ fn run_both(name: &str, src: &str) -> Vec<(Option<i32>, String, String)> {
         .collect()
 }
 
+/// A `deinitialize` that waits when a constant is first used runs before
+/// the constant's initializer starts, not at a call's end inside it,
+/// where its use of the constant was "used by its own initializer"
+/// (#2065, docs/03 §4), on both back ends:
+/// - `stack`: a top-level value's, held back by a stack exhaustion, when
+///   an `at_exit` block first uses `NAME`, before any call of the block
+///   ends (a call's end would run the queue, and hide the point), with a
+///   temporary alive across the point (the literal before it in the
+///   array, under the tests' `QUARZ_VERIFY=moves`);
+///   the `deinitialize` uses `NAME` itself, which evaluates it there,
+///   and the block's use reads the value: one `initializer`;
+/// - `task`: a discarded task's value held by a top-level `if` (#2222's
+///   route, which failed under `quarz run` only);
+/// - `other`: another task's `deinitialize` while the initializer's task
+///   sleeps inside it waits for the constant, as before;
+/// - `inside`: an object the initializer itself releases, whose
+///   `deinitialize` uses the constant: an error still, as any use of a
+///   constant by its own initializer.
+///
+/// (`task` and `other` print in one order because their task runs on the
+/// main task's worker: the tests run with `QUARZ_THREADS=1`,
+/// `.cargo/config.toml`.)
+#[test]
+fn a_waiting_deinitialize_runs_before_a_constants_initializer_starts() {
+    let stack = "class D\n  def deinitialize\n    puts \"fin #{NAME}\"\n  end\nend\n\
+def name_of -> String\n  puts \"initializer\"\n  \"n\".upcase\nend\nNAME = name_of\n\
+at_exit { puts [\"a string of the heap, a temporary\", NAME].join(\": \") }\n\
+t = D.new\ndef rec(n: Int) -> Int\n  rec(n + 1) + 1\nend\nrec(0)\n";
+    let task = "class Loud\n  include Shareable\n  @n: Int\n  def initialize(@n: Int); end\n\
+  def deinitialize\n    puts \"deinit #{@n} #{OTHER}\"\n  end\nend\n\
+def other_of -> String\n  puts \"initializer\"\n  \"o\".upcase\nend\nOTHER = other_of\n\
+if ARGV.size == 0\n  Task.spawn { Loud.new(40) }\nend\nTask.sleep(50.ms)\nputs \"after #{OTHER}\"\n";
+    let other = "class Loud\n  include Shareable\n  def deinitialize\n    puts \"deinit #{SLOW}\"\n  end\nend\n\
+def slow -> Int\n  Task.sleep(100.ms)\n  5\nend\nSLOW = slow\n\
+t = Task.spawn do\n  Task.sleep(20.ms)\n  Loud.new\n  nil\nend\nputs SLOW\nt.await\n";
+    let inside = "class D\n  def deinitialize\n    puts \"fin #{LATE}\"\n  end\nend\n\
+def make -> Int\n  D.new\n  7\nend\nLATE = make + 1\nputs LATE\n";
+    let own = "is used by its own initializer";
+    // (name, the program, status, standard output, what standard error
+    // holds, whether it holds the refusal of a constant's own use)
+    let rows = [
+        ("stack", stack, 1, "initializer\nfin N\na string of the heap, a temporary: N\n", "SystemStackError", false),
+        ("task", task, 0, "initializer\ndeinit 40 O\nafter O\n", "", false),
+        ("other", other, 0, "5\ndeinit 5\n", "", false),
+        (
+            "inside",
+            inside,
+            0,
+            "8\n",
+            "warning: deinitialize raised RuntimeError: constant `LATE` is used by its own initializer",
+            true,
+        ),
+    ];
+    for (name, src, status, out, err, refused) in rows {
+        for (code, o, e) in run_both(&format!("const-first-use-{name}"), src) {
+            assert_eq!(code, Some(status), "{name}: {e}");
+            assert_eq!(o, out, "{name}: {e}");
+            assert!(e.contains(err), "{name}: {e}");
+            assert_eq!(e.contains(own), refused, "{name}: {e}");
+        }
+    }
+}
+
 const DEINIT_R: &str = "class R\n  @name: String\n  def initialize(@name: String); end\n  def name -> String = @name\n  def deinitialize -> Void\n    puts \"fin #{@name}\"\n  end\nend\ndef noop(&blk: () -> Void) -> Void\n  blk.call\nend\n";
 
 /// A method left by an exception nobody catches: its local is finalized

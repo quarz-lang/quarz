@@ -3,10 +3,11 @@
 //! a native updating a collection, in compiled code between two loads),
 //! so the object is not finalized there: it is rebuilt from its fields and
 //! queued, and the queue runs at the next point where user code may run:
-//! a call's end (once its activation is gone too), a `Release`, or the
-//! end of a statement or a pass (`ClearRegs`), in the interpreter or
-//! compiled code. The queue and the table of classes are per thread: an object
-//! released on a worker is finalized on it.
+//! a call's end (once its activation is gone too), a `Release`, the
+//! end of a statement or a pass (`ClearRegs`), or a constant's first
+//! use, before its initializer starts (`Interp::const_value`, #2065), in
+//! the interpreter or compiled code. The queue and the table of classes
+//! are per thread: an object released on a worker is finalized on it.
 
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
