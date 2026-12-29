@@ -250,11 +250,20 @@ fn set_dir(name: &str) -> PathBuf {
 /// `quarz ARGS` on `prog` in `dir` with `env`: its standard output and
 /// error, with the run times taken out.
 fn quarz_in(dir: &Path, args: &[&str], env: &[(&str, &str)]) -> String {
-    let out = Command::new(env!("CARGO_BIN_EXE_quarz"))
+    run_in(Path::new(env!("CARGO_BIN_EXE_quarz")), dir, args, env)
+}
+
+/// `quarz_in` with the executable `exe`. The switches that keep a set
+/// from being made or kept are taken out of the environment the tests
+/// were started in, so that only `env` sets one (#1851: a run that
+/// inherited one kept no entry).
+fn run_in(exe: &Path, dir: &Path, args: &[&str], env: &[(&str, &str)]) -> String {
+    let out = Command::new(exe)
         .args(args)
         .current_dir(dir)
         .env("QUARZ_THREADS", "1")
         .env_remove("QUARZ_NO_STD_CACHE")
+        .env_remove("QUARZ_NO_PRELUDE_CACHE")
         .env_remove("QUARZ_NO_CACHE")
         .envs(env.iter().copied())
         .output()
@@ -601,18 +610,8 @@ fn a_set_entry_is_kept_per_executable_and_not_without_the_prelude_cache() {
     let original = set_entry(&cache);
     let copy = dir.join("quarz-copy");
     std::fs::copy(env!("CARGO_BIN_EXE_quarz"), &copy).unwrap();
-    let out = Command::new(&copy)
-        .args(["test", "prog_test.qz"])
-        .current_dir(&dir)
-        .env("QUARZ_THREADS", "1")
-        .env("QUARZ_CACHE_DIR", &cache)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    let copied = run_in(&copy, &dir, &["test", "prog_test.qz"], &env);
+    assert!(copied.starts_with("status Some(0)"), "{copied}");
     let copies = set_entries(&cache);
     assert_eq!(copies.len(), 1, "the copy's entry only: {copies:?}");
     assert_ne!(copies[0], original, "the copy made its own entry");
