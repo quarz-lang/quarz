@@ -174,7 +174,7 @@ jobs:
   #
   # A pull request that changes only documentation (`docs/**`, `*.md`, as
   # tools/ci-docs-only.sh decides) runs none of a job's steps after the decision,
-  # here and in `wasm` (and `checks` its Lean stage), and the job passes:
+  # here and in `wasm-part` (and `checks` its Lean stage), and the job passes:
   # its check is still reported under its name, which a skipped job
   # (`if:` on the job) would not keep for a matrix.
   test:
@@ -307,10 +307,19 @@ jobs:
   # (tools/wasm-smoke.sh). The tools are the versions the target was
   # made with (wasi-sdk for coro's assembly, Binaryen for Asyncify,
   # wasmtime), cached by version.
-  wasm:
-    name: WebAssembly (wasm32-wasip1)
+  #
+  # In three parts, side by side (#1958): the lints with the harness and
+  # `quarz` for wasm, and the compiled programs in two shards
+  # (tools/wasm-build-smoke.sh), each building the host's `quarz` and
+  # both runtimes for itself. `wasm` below is the check for all three.
+  wasm-part:
+    name: wasm (${{ matrix.part }})
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [quarz, compiled-1, compiled-2]
     env:
       # The archives' sha256, as their releases give them.
       WASI_SDK: "34"
@@ -336,7 +345,9 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         if: steps.changes.outputs.run == 'true'
         with:
-          key: wasm32-wasip1
+          # (The two shards build the same: one cache, which one saves.)
+          shared-key: wasm-${{ matrix.part == 'quarz' && 'quarz' || 'compiled' }}
+          save-if: ${{ matrix.part != 'compiled-2' && github.ref == 'refs/heads/main' }}
       - uses: actions/cache@v6
         if: steps.changes.outputs.run == 'true'
         id: wasm-tools
@@ -372,7 +383,7 @@ jobs:
           echo "$HOME/.wasm-tools/binaryen/bin" >> "$GITHUB_PATH"
           echo "$HOME/.wasm-tools/wasmtime" >> "$GITHUB_PATH"
       - name: Clippy
-        if: steps.changes.outputs.run == 'true'
+        if: steps.changes.outputs.run == 'true' && matrix.part == 'quarz'
         # (quarz-cli's integration tests are native only: its library and
         # binary are linted for wasm.)
         run: |
@@ -383,28 +394,30 @@ jobs:
           # others.)
           cargo clippy -p quarz-vm-jspi --all-targets --features crypto,test-hooks --target wasm32-wasip1 -- -D warnings
       - name: Harness
-        if: steps.changes.outputs.run == 'true'
+        if: steps.changes.outputs.run == 'true' && matrix.part == 'quarz'
         run: cargo run --release -p quarz-wasm-harness --target wasm32-wasip1
       - name: Build quarz
-        if: steps.changes.outputs.run == 'true'
+        if: steps.changes.outputs.run == 'true' && matrix.part == 'quarz'
         run: cargo build --release -p quarz-cli --no-default-features --features crypto --target wasm32-wasip1
       - name: Programs
-        if: steps.changes.outputs.run == 'true'
+        if: steps.changes.outputs.run == 'true' && matrix.part == 'quarz'
         run: tools/wasm-smoke.sh target/wasm32-wasip1/release/quarz.wasm
       - uses: actions/setup-node@v7
-        if: steps.changes.outputs.run == 'true'
+        if: steps.changes.outputs.run == 'true' && matrix.part != 'quarz'
         with:
           # (JSPI, which `--js` modules switch tasks with, is on by
           # default from Node 25, #1682.)
           node-version: "26"
       - name: Compiled programs
-        if: steps.changes.outputs.run == 'true'
+        if: steps.changes.outputs.run == 'true' && matrix.part != 'quarz'
         # (`quarz build --target wasm32-wasip1`, #1680: the host's `quarz`
         # and the two runtimes built for the target, each in a cargo
         # invocation of its own: Asyncify's for wasmtime, JSPI's for
         # `--js` on Node, #1682. They have `test-hooks` here only, for the
         # smoke's panic test, #1708: no module that ships has it. Every
         # native symbol the host names must be defined in each, #1712.)
+        env:
+          WASM_SMOKE_SHARD: ${{ matrix.part == 'compiled-1' && '1/2' || '2/2' }}
         run: |
           cargo build --release -p quarz-vm --no-default-features --features crypto,test-hooks --target wasm32-wasip1
           cargo build --release -p quarz-vm-jspi --features crypto,test-hooks --target wasm32-wasip1
@@ -412,3 +425,20 @@ jobs:
           tools/wasm-native-symbols.sh target/wasm32-wasip1/release/libquarz_vm_jspi.a
           cargo build -p quarz-cli
           tools/wasm-build-smoke.sh target/debug/quarz
+
+  # The check the branch's rules name, for the parts above: it succeeds
+  # when each of them did. (`always()`: a job skipped because one it needs
+  # failed or was cancelled counts as passed for a required check.)
+  wasm:
+    name: WebAssembly (wasm32-wasip1)
+    needs: wasm-part
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every part succeeded
+        env:
+          RESULT: ${{ needs.wasm-part.result }}
+        run: |
+          echo "the parts: $RESULT"
+          [ "$RESULT" = success ]

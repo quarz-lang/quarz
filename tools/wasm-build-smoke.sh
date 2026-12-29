@@ -32,9 +32,18 @@
 # --no-default-features --features crypto,test-hooks`, then the same
 # with `-p quarz-vm-jspi` and without `--no-default-features`).
 #
+# WASM_SMOKE_SHARD=k/n runs one of n parts, as CI's jobs do, each cell in
+# exactly one: the cells of one build together, and the builds dealt out
+# in turn, those with the Asyncify pass (which take about three to four times
+# as long) apart from the others, so that each part has its share of both.
+#
 #   tools/wasm-build-smoke.sh path/to/host/quarz
 set -u
 quarz=$(realpath "$1")
+shard=${WASM_SMOKE_SHARD:-1/1}
+[[ $shard =~ ^([1-9])/([1-9])$ ]] && [ "${BASH_REMATCH[1]}" -le "${BASH_REMATCH[2]}" ] ||
+  { echo "FAIL: WASM_SMOKE_SHARD=$shard is not k/n"; exit 1; }
+part=${BASH_REMATCH[1]} parts=${BASH_REMATCH[2]}
 root=$(cd "$(dirname "$0")/.." && pwd)
 tests=$root/crates/quarz-cli/tests
 out=$(mktemp -d)
@@ -133,6 +142,26 @@ export QUARZ_CACHE=$out/cache
 add wasm_cog wasmtime "" "$out/app" "$tests/wasm_cog/app.out" 0
 dup=$(cut -d'|' -f1 "$out/specs" | sort | uniq -d)
 [ -z "$dup" ] || { echo "FAIL: programs listed twice: $dup"; exit 1; }
+# This part's cells, the others dropped from the list.
+all=$(wc -l < "$out/specs")
+declare -A part_of
+asyncify=0 js=0
+while IFS='|' read -r name how src dir rest; do
+  kind=$how
+  [ "$how" = fetch ] && kind=--js
+  key="$kind|$src|$dir"
+  if [ -z "${part_of[$key]:-}" ]; then
+    if [ "$kind" = --js ]; then
+      part_of[$key]=$((js % parts + 1)) js=$((js + 1))
+    else
+      part_of[$key]=$((asyncify % parts + 1)) asyncify=$((asyncify + 1))
+    fi
+  fi
+  [ "${part_of[$key]}" != "$part" ] || printf '%s|%s|%s|%s|%s\n' "$name" "$how" "$src" "$dir" "$rest"
+done < "$out/specs" > "$out/part"
+mv "$out/part" "$out/specs"
+echo "wasm-build-smoke: part $shard, $(wc -l < "$out/specs") of $all cells"
+mine() { [ -n "${built[$1]:-}" ]; } # whether this part has the cell $1
 
 # Build them all, as many at a time as there are CPUs (a build is mostly
 # wasm-opt, on one thread: with the Asyncify pass but for `--js`), each's
@@ -187,6 +216,7 @@ done 3< "$out/specs"
 # of one function: the type `() -> ()`, exported as `_initialize`, its
 # body `unreachable`, which the message must name: the trap in
 # `_initialize`, not a failure of the glue's before or after it.)
+if mine trap_flush-js; then # (whose glue it takes)
 printf '\0asm\1\0\0\0\1\4\1\x60\0\0\3\2\1\0\7\x0f\1\x0b_initialize\0\0\n\5\1\3\0\0\x0b' > "$out/initfail.wasm"
 sed 's|"\./trap_flush-js\.wasm"|"./initfail.wasm"|' "$out/trap_flush-js.mjs" > "$out/initfail.mjs"
 # (The driver passes for a Worker, so that the first request starts the
@@ -215,9 +245,12 @@ else
   grep -q '^quarz: the program could not start: .*unreachable' "$out/err" || echo "(no message)" >> "$out/got"
   check initfail-fetch node $rc "$out/initfail-worker.out" 70
 fi
+fi
 # The cog's application on the VM too, against the same output.
-cd "$out/app" || exit 1
-"$quarz" run < /dev/null > "$out/got" 2> "$out/err"
-check wasm_cog "quarz run" $? "$tests/wasm_cog/app.out" 0
+if mine wasm_cog; then
+  cd "$out/app" || exit 1
+  "$quarz" run < /dev/null > "$out/got" 2> "$out/err"
+  check wasm_cog "quarz run" $? "$tests/wasm_cog/app.out" 0
+fi
 echo "wasm-build-smoke: $pass passed, $fail failed"
 [ "$fail" = 0 ] && [ "$pass" -gt 0 ]
