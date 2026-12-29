@@ -59,6 +59,14 @@ quarz-ext = { path = "crates/quarz-ext" }
 # debugger: `CARGO_PROFILE_DEV_DEBUG=full cargo build`.
 [profile.dev]
 debug = "line-tables-only"
+# Light optimization (#1715, #1264): a debug `quarz` lowers and verifies
+# every program it runs, and unoptimized that was most of the time of
+# the tests and of `quarz test` in a cog (rotor's start: about 155 s at
+# 0, 22 s at 1). Debug assertions, overflow checks and the QIR verifier
+# stay on. Rebuilds take longer (check.rs touched: 6 to 7 s at 0, 16 s
+# at 1); for a debugger's view of every local:
+# `CARGO_PROFILE_DEV_OPT_LEVEL=0 cargo build`.
+opt-level = 1
 
 # The runtime (the interpreter, and the library compiled programs link)
 # as one codegen unit: faster, and its inlining no longer shifts with
