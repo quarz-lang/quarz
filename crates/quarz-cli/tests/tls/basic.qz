@@ -1,5 +1,6 @@
 # A connection to the test server (tests/tls.rs): ARGV is its port and
 # the certificates' directory.
+require "digest"
 require "tls"
 
 port = ARGV[0].to_i
@@ -20,6 +21,8 @@ rescue IOError => e
   puts "taken over: #{e.message}"
 end
 p tls.alpn, tls.verified?, tls.peer_certificate&.size&.positive?
+# (The certificate is signed with ECDSA and SHA-256.)
+p tls.tls_server_end_point == tls.peer_certificate&.then { |c| Digest::SHA256.digest(c) }
 p tls.is_a?(IO), tls.class
 puts tls.inspect.sub(/:\d+>/, ":PORT>")
 

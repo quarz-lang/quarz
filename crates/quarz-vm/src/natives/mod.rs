@@ -430,6 +430,8 @@ mod text;
 pub mod time;
 #[cfg(feature = "tls")]
 mod tls;
+#[cfg(feature = "tls")]
+mod tls_binding;
 pub mod tls_io;
 #[cfg(target_family = "wasm")]
 #[path = "wasm/unix.rs"]

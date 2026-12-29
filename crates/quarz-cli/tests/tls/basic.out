@@ -4,6 +4,7 @@ taken over: closed stream
 true
 true
 true
+true
 TLSSocket
 #<TLSSocket localhost 127.0.0.1:PORT>
 "hello\n"

@@ -14,7 +14,7 @@ LINES = 30
 server = Task.spawn do
   tls = TLSSocket.accept(listener.accept, server_config)
   # Printed by the main task, after the client's (whatever the workers).
-  seen = [[:server, tls.server_name, tls.alpn, tls.peer_certificate, tls.verified?].inspect,
+  seen = [[:server, tls.server_name, tls.alpn, tls.peer_certificate, tls.tls_server_end_point, tls.verified?].inspect,
           tls.inspect.sub(/:\d+>/, ":PORT>")]
   # Two tasks share the server's socket: each takes whole lines and
   # echoes each whole.
@@ -35,7 +35,7 @@ end
 
 config = TLS::Config.new(roots: ca, alpn: ["http/1.1"])
 tls = TLSSocket.connect(TCPSocket.new("127.0.0.1", port), "localhost", config)
-p [:client, tls.server_name, tls.alpn, tls.peer_certificate.nil?, tls.verified?]
+p [:client, tls.server_name, tls.alpn, tls.peer_certificate.nil?, tls.tls_server_end_point&.size, tls.verified?]
 reader = Task.spawn do
   got: Array[String] = []
   LINES.times { got = got + [tls.gets.chomp] }
