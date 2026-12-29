@@ -92,6 +92,7 @@ impl Checker {
             body_diagnostics,
             rescued,
             init_block_errors,
+            sparing_candidates,
             out,
             infer,
             env,
@@ -289,6 +290,7 @@ impl Checker {
         d.push(("drain_roots".into(), unordered(drain_roots.iter())));
         d.push(("drain_locals".into(), unordered(drain_locals.iter())));
         d.push(("next_body_void".into(), ordered(next_body_void)));
+        d.push(("sparing_candidates".into(), ordered(sparing_candidates)));
         d.push((
             "world.undecided_refusals".into(),
             ordered(&world.undecided_refusals),
