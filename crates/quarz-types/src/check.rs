@@ -12110,266 +12110,7 @@ impl Checker {
                 // alike, #1871.)
                 let rt = self.fresh_receiver(rt, name);
                 let all = self.world.lookup_methods(&rt, name);
-                let Some((first, _)) = all.first().cloned() else {
-                    self.error(
-                        format!("undefined method `{name}` for {}", self.name(&rt)),
-                        expr.span,
-                    );
-                    return Type::Nothing;
-                };
-                // A procedure's type cannot say it takes a block, and the
-                // handle's `call` passes none: the reference names the
-                // candidates a call without a block could take, as `&:name`
-                // does (`requires_block`), and is refused when there is
-                // none: the method would run without its block (#2081).
-                let open: Vec<_> = (all.iter())
-                    .filter(|(m, _)| !self.world.method(*m).requires_block())
-                    .cloned()
-                    .collect();
-                // (None: refused below, once what refuses the name itself
-                // (its visibility, `initialize`) has spoken.)
-                let needs_block = open.is_empty();
-                let cands = if needs_block { all } else { open };
-                let (mid, subst) = cands[0].clone();
-                let (mid, subst) = match self.by_name_choice(&rt, mid, &cands) {
-                    Ok(m) => cands
-                        .iter()
-                        .find(|(k, _)| *k == m)
-                        .cloned()
-                        .unwrap_or((mid, subst)),
-                    Err((a, b, ea, eb)) => {
-                        self.extension_ambiguity(&rt, name, a, b, ea, eb, expr.span);
-                        return Type::Nothing;
-                    }
-                };
-                // (R1: by name there is no argument to choose with, so two
-                // tied extensions' methods on a type parameter are
-                // ambiguous whatever their parameters, #1876's review.)
-                let open: Vec<(usize, MethodId)> = cands
-                    .iter()
-                    .enumerate()
-                    .map(|(i, (m, _))| (i, *m))
-                    .collect();
-                if let Some((x, y)) = self.param_tied_pair(&open, &rt, |_, _| true) {
-                    let ext = |m: MethodId| self.world.method(m).extension;
-                    if let (Some(ea), Some(eb)) = (ext(x), ext(y)) {
-                        let bounds = self.param_tie_bounds(&rt, x, y).unwrap_or_default();
-                        self.error(
-                            format!(
-                                "`.:{name}` is ambiguous: {} and {}, both active here, each define it{bounds}",
-                                self.extension_name(ea),
-                                self.extension_name(eb)
-                            ),
-                            expr.span,
-                        );
-                        return Type::Nothing;
-                    }
-                }
-                // (Another active extension's own method, as specific as
-                // the one named each way: every call that passes what
-                // the named method takes would be ambiguous between the
-                // two, and so is the reference, #2091. Not for a name that needs
-                // a block, refused below. A rival that differs in its
-                // parameters is none: the reference names the first.)
-                if !needs_block {
-                    // (A rival the call's own ranking puts before or
-                    // after the one named is none (a subclass's
-                    // extension, the class's before `Object`'s:
-                    // `beats`), nor one the other overrides. Nor is one
-                    // whose extension does not apply to this receiver:
-                    // its requirement is the error, below.)
-                    let ext_src = self.extension_sources(&rt);
-                    let at = cands.iter().position(|(m, _)| *m == mid).unwrap_or(0);
-                    let rival = if self.requirement_holds_undone(mid, &subst) {
-                        (0..cands.len()).find_map(|i| {
-                            let (y, sy) = cands[i].clone();
-                            let (ea, eb) = self.own_extension_pair(mid, &subst, y, &sy)?;
-                            let ranked = self.beats((at, mid), (i, y), &cands, None, &ext_src, &rt)
-                                || self.beats((i, y), (at, mid), &cands, None, &ext_src, &rt)
-                                || self.overridden_for(mid, &rt).contains(&y)
-                                || self.overridden_for(y, &rt).contains(&mid);
-                            (!ranked && self.requirement_holds_undone(y, &sy))
-                                .then_some((ea, eb, y))
-                        })
-                    } else {
-                        None
-                    };
-                    if let Some((ea, eb, y)) = rival {
-                        let what = format!("`.:{name}`");
-                        // (Kept with the check, as a requirement's below:
-                        // reported inside an overload's search it would
-                        // make the method given the block around fail to
-                        // match, and be lost with that candidate.)
-                        let text = self.own_pair_ambiguity(&what, &rt, ea, eb, mid, y);
-                        self.refuse_table(expr.id, text, expr.span);
-                    }
-                }
-                self.refuse_std_private(mid, expr.span);
-                // (A conditional extension's method: its requirement, as
-                // a call's and `&:m`'s, #1535.)
-                let mref = self.world.method(mid).clone();
-                // (Kept with the check, as `refuse_table`'s: not inside an
-                // overload search, where it would make the method given the
-                // block around fail to match.)
-                if let Some(fault) = self.extension_requirement_faults(&mref, &subst).first() {
-                    let text = format!("{} (in `.:{name}`)", self.requirement_text(name, fault));
-                    self.refuse_table(expr.id, text, expr.span);
-                }
-                // (On a class object with undecided arguments, or a
-                // variant class's: the reference's instantiation, as a
-                // call's, #1535, #1957.)
-                let vars = self.class_object_vars_of(&rt, name);
-                if self.checks_class_side(&rt, name, &vars) {
-                    let written = self.receiver_written(Some(recv));
-                    self.check_class_object_instantiation(
-                        expr.id,
-                        expr.span,
-                        &rt,
-                        Some(mid),
-                        None,
-                        name,
-                        &vars,
-                        written,
-                    );
-                }
-                let m = self.world.method(mid).clone();
-                // Visibility, as a call's (#582): a private method only on
-                // `self`, a protected one also from an instance of its
-                // class.
-                let on_self = matches!(recv.kind, ExprKind::SelfRef);
-                if m.visibility == quarz_syntax::ast::Visibility::Private && !on_self {
-                    self.error(
-                        format!(
-                            "`{name}` is private (in `.:{name}`): it is referenced only on `self`"
-                        ),
-                        expr.span,
-                    );
-                    return Type::Nothing;
-                }
-                // (On a `self` that is not the object's own, #1960.)
-                if on_self && !self.private_self_is_own(expr, &rt) {
-                    if let Some(why) = self.private_variance_refusal(&rt, mid) {
-                        self.error(format!("{why} (in `.:{name}`)"), expr.span);
-                        return Type::Nothing;
-                    }
-                }
-                if m.visibility == quarz_syntax::ast::Visibility::Protected
-                    && !on_self
-                    && !self.may_call_protected(m.owner)
-                {
-                    self.error(
-                        format!(
-                            "`{name}` is protected (in `.:{name}`): it is referenced on another receiver only from an instance of {}",
-                            self.world.class(m.owner).name
-                        ),
-                        expr.span,
-                    );
-                    return Type::Nothing;
-                }
-                // `initialize` runs only from `new` and `super` (docs/01
-                // §3): a reference to it would run it on a made object.
-                if name == "initialize" && !m.singleton {
-                    self.error(
-                        "`initialize` is called only by `new` and by `super` in `initialize` (in `.:initialize`)",
-                        expr.span,
-                    );
-                    return Type::Nothing;
-                }
-                // `JSON.decode[T]` takes `T` written at its call, which a
-                // reference cannot give.
-                if crate::json_decode::is_decode(&self.world, &m) {
-                    self.error(
-                        format!(
-                            "`JSON.{name}` takes the type to decode into written at the call: call it (`JSON.{name}[Args](text)`), there is no reference to it"
-                        ),
-                        expr.span,
-                    );
-                    return Type::Nothing;
-                }
-                if name == "deinitialize" && !m.singleton {
-                    self.error(
-                        format!("{DEINITIALIZE_CALLED} (in `.:deinitialize`)"),
-                        expr.span,
-                    );
-                    return Type::Nothing;
-                }
-                // (`M.:make` on the module itself, as the call `M.make`.)
-                if let Some(ConstTarget::Class(c)) = self.out.const_targets.get(&recv.id).cloned() {
-                    if let Some(msg) = self.module_call_refusal(c, mid) {
-                        self.error(msg, expr.span);
-                        return Type::Nothing;
-                    }
-                }
-                if needs_block {
-                    self.error(
-                        format!(
-                            "{} requires a block, which a reference cannot give it (in `.:{name}`): call it with its block where it is needed",
-                            self.world.method_signature(self.world.method(first))
-                        ),
-                        expr.span,
-                    );
-                    return Type::Nothing;
-                }
-                // A procedure value is not generic: the method's own type
-                // parameters stayed in the reference's type as they were,
-                // and no call of it was accepted (#2088).
-                if let Some(tp) = m.type_params.first() {
-                    self.error(
-                        format!(
-                            "`{name}` has a type parameter of its own (`{}`), which a reference cannot decide (in `.:{name}`): write a block that calls it",
-                            tp.name
-                        ),
-                        expr.span,
-                    );
-                    return Type::Nothing;
-                }
-                let mut subst = subst;
-                subst.insert(SELF_PARAM, Self::self_binding(&self.world, &m, &rt));
-                let params: Vec<Type> = m
-                    .params
-                    .iter()
-                    .filter(|p| p.kind == ParamKind::Positional)
-                    .map(|p| p.ty.subst(&subst))
-                    .collect();
-                // The method's required keywords are the handle's (docs/02
-                // §9); one with a default stays out of its type, and the
-                // handle takes the default.
-                let keywords: Vec<ProcKw> = m
-                    .params
-                    .iter()
-                    .filter(|p| p.kind == ParamKind::KeywordOnly && p.default.is_none())
-                    .map(|p| ProcKw {
-                        name: p.name.clone(),
-                        ty: p.ty.subst(&subst),
-                        required: true,
-                    })
-                    .collect();
-                let ret = self.method_ret(mid).subst(&subst);
-                // A block checked once per type of what it is given may
-                // find another method each time: the reference chooses by
-                // the receiver's class at run time (`union_calls`, as a
-                // call does).
-                if !self.env.blocks.is_empty() && self.union_testable(&rt) {
-                    self.note_union_table(expr.id, vec![(rt.clone(), mid)], expr.span);
-                }
-                let before = self.out.calls.get(&expr.id).cloned();
-                self.table_journal
-                    .push(TableUndo::MethodRefCall(expr.id, before));
-                self.out
-                    .calls
-                    .insert(expr.id, CallTarget::Method { method: mid });
-                self.note_static_call(expr, mid);
-                // (A reference to a range test is one where it is called:
-                // judged as the call is, #1601.)
-                if Self::range_test_name(name) && Self::std_range_method(&self.world, mid) {
-                    self.range_test(&rt, expr.span);
-                }
-                // (`ts[1].:cast` gives what the call gives: judged as the
-                // call is, #1925.)
-                if self.refuse_bare_class_object_result(expr, &rt, &ret) {
-                    return Type::Nothing;
-                }
-                Type::Proc(None, params, Box::new(ret), false, ProcKw::sorted(keywords))
+                self.reference_of(expr, recv, name, rt, all)
             }
             Yield(args) => self.check_yield(expr, args),
             Super { args, block } => self.check_super(expr, args.as_deref(), block.as_deref()),
@@ -18040,6 +17781,281 @@ impl Checker {
         names.sort();
         names.dedup();
         names
+    }
+
+    /// The type of a reference `recv.:name`, `rt` being the receiver's
+    /// type and `all` the methods the name finds on it, in the call's
+    /// order (`World::lookup_methods`): the candidates that need no block,
+    /// the first of them unless an extension's choice by name says
+    /// otherwise (`by_name_choice`), what refuses the name (ambiguities,
+    /// visibility, `initialize`, a required block, a type parameter of
+    /// its own), then the procedure type, the method recorded as the
+    /// expression's target. The one choice of what a reference names.
+    fn reference_of(
+        &mut self,
+        expr: &Expr,
+        recv: &Expr,
+        name: &str,
+        rt: Type,
+        all: Vec<(MethodId, HashMap<TypeParamId, Type>)>,
+    ) -> Type {
+        let Some((first, _)) = all.first().cloned() else {
+            self.error(
+                format!("undefined method `{name}` for {}", self.name(&rt)),
+                expr.span,
+            );
+            return Type::Nothing;
+        };
+        // A procedure's type cannot say it takes a block, and the
+        // handle's `call` passes none: the reference names the
+        // candidates a call without a block could take, as `&:name`
+        // does (`requires_block`), and is refused when there is
+        // none: the method would run without its block (#2081).
+        let open: Vec<_> = (all.iter())
+            .filter(|(m, _)| !self.world.method(*m).requires_block())
+            .cloned()
+            .collect();
+        // (None: refused below, once what refuses the name itself
+        // (its visibility, `initialize`) has spoken.)
+        let needs_block = open.is_empty();
+        let cands = if needs_block { all } else { open };
+        let (mid, subst) = cands[0].clone();
+        let (mid, subst) = match self.by_name_choice(&rt, mid, &cands) {
+            Ok(m) => cands
+                .iter()
+                .find(|(k, _)| *k == m)
+                .cloned()
+                .unwrap_or((mid, subst)),
+            Err((a, b, ea, eb)) => {
+                self.extension_ambiguity(&rt, name, a, b, ea, eb, expr.span);
+                return Type::Nothing;
+            }
+        };
+        // (R1: by name there is no argument to choose with, so two
+        // tied extensions' methods on a type parameter are
+        // ambiguous whatever their parameters, #1876's review.)
+        let open: Vec<(usize, MethodId)> = cands
+            .iter()
+            .enumerate()
+            .map(|(i, (m, _))| (i, *m))
+            .collect();
+        if let Some((x, y)) = self.param_tied_pair(&open, &rt, |_, _| true) {
+            let ext = |m: MethodId| self.world.method(m).extension;
+            if let (Some(ea), Some(eb)) = (ext(x), ext(y)) {
+                let bounds = self.param_tie_bounds(&rt, x, y).unwrap_or_default();
+                self.error(
+                    format!(
+                        "`.:{name}` is ambiguous: {} and {}, both active here, each define it{bounds}",
+                        self.extension_name(ea),
+                        self.extension_name(eb)
+                    ),
+                    expr.span,
+                );
+                return Type::Nothing;
+            }
+        }
+        // (Another active extension's own method, as specific as
+        // the one named each way: every call that passes what
+        // the named method takes would be ambiguous between the
+        // two, and so is the reference, #2091. Not for a name that needs
+        // a block, refused below. A rival that differs in its
+        // parameters is none: the reference names the first.)
+        if !needs_block {
+            // (A rival the call's own ranking puts before or
+            // after the one named is none (a subclass's
+            // extension, the class's before `Object`'s:
+            // `beats`), nor one the other overrides. Nor is one
+            // whose extension does not apply to this receiver:
+            // its requirement is the error, below.)
+            let ext_src = self.extension_sources(&rt);
+            let at = cands.iter().position(|(m, _)| *m == mid).unwrap_or(0);
+            let rival = if self.requirement_holds_undone(mid, &subst) {
+                (0..cands.len()).find_map(|i| {
+                    let (y, sy) = cands[i].clone();
+                    let (ea, eb) = self.own_extension_pair(mid, &subst, y, &sy)?;
+                    let ranked = self.beats((at, mid), (i, y), &cands, None, &ext_src, &rt)
+                        || self.beats((i, y), (at, mid), &cands, None, &ext_src, &rt)
+                        || self.overridden_for(mid, &rt).contains(&y)
+                        || self.overridden_for(y, &rt).contains(&mid);
+                    (!ranked && self.requirement_holds_undone(y, &sy)).then_some((ea, eb, y))
+                })
+            } else {
+                None
+            };
+            if let Some((ea, eb, y)) = rival {
+                let what = format!("`.:{name}`");
+                // (Kept with the check, as a requirement's below:
+                // reported inside an overload's search it would
+                // make the method given the block around fail to
+                // match, and be lost with that candidate.)
+                let text = self.own_pair_ambiguity(&what, &rt, ea, eb, mid, y);
+                self.refuse_table(expr.id, text, expr.span);
+            }
+        }
+        self.refuse_std_private(mid, expr.span);
+        // (A conditional extension's method: its requirement, as
+        // a call's and `&:m`'s, #1535.)
+        let mref = self.world.method(mid).clone();
+        // (Kept with the check, as `refuse_table`'s: not inside an
+        // overload search, where it would make the method given the
+        // block around fail to match.)
+        if let Some(fault) = self.extension_requirement_faults(&mref, &subst).first() {
+            let text = format!("{} (in `.:{name}`)", self.requirement_text(name, fault));
+            self.refuse_table(expr.id, text, expr.span);
+        }
+        // (On a class object with undecided arguments, or a
+        // variant class's: the reference's instantiation, as a
+        // call's, #1535, #1957.)
+        let vars = self.class_object_vars_of(&rt, name);
+        if self.checks_class_side(&rt, name, &vars) {
+            let written = self.receiver_written(Some(recv));
+            self.check_class_object_instantiation(
+                expr.id,
+                expr.span,
+                &rt,
+                Some(mid),
+                None,
+                name,
+                &vars,
+                written,
+            );
+        }
+        let m = self.world.method(mid).clone();
+        // Visibility, as a call's (#582): a private method only on
+        // `self`, a protected one also from an instance of its
+        // class.
+        let on_self = matches!(recv.kind, ExprKind::SelfRef);
+        if m.visibility == quarz_syntax::ast::Visibility::Private && !on_self {
+            self.error(
+                format!("`{name}` is private (in `.:{name}`): it is referenced only on `self`"),
+                expr.span,
+            );
+            return Type::Nothing;
+        }
+        // (On a `self` that is not the object's own, #1960.)
+        if on_self && !self.private_self_is_own(expr, &rt) {
+            if let Some(why) = self.private_variance_refusal(&rt, mid) {
+                self.error(format!("{why} (in `.:{name}`)"), expr.span);
+                return Type::Nothing;
+            }
+        }
+        if m.visibility == quarz_syntax::ast::Visibility::Protected
+            && !on_self
+            && !self.may_call_protected(m.owner)
+        {
+            self.error(
+                format!(
+                    "`{name}` is protected (in `.:{name}`): it is referenced on another receiver only from an instance of {}",
+                    self.world.class(m.owner).name
+                ),
+                expr.span,
+            );
+            return Type::Nothing;
+        }
+        // `initialize` runs only from `new` and `super` (docs/01
+        // §3): a reference to it would run it on a made object.
+        if name == "initialize" && !m.singleton {
+            self.error(
+                "`initialize` is called only by `new` and by `super` in `initialize` (in `.:initialize`)",
+                expr.span,
+            );
+            return Type::Nothing;
+        }
+        // `JSON.decode[T]` takes `T` written at its call, which a
+        // reference cannot give.
+        if crate::json_decode::is_decode(&self.world, &m) {
+            self.error(
+                format!(
+                    "`JSON.{name}` takes the type to decode into written at the call: call it (`JSON.{name}[Args](text)`), there is no reference to it"
+                ),
+                expr.span,
+            );
+            return Type::Nothing;
+        }
+        if name == "deinitialize" && !m.singleton {
+            self.error(
+                format!("{DEINITIALIZE_CALLED} (in `.:deinitialize`)"),
+                expr.span,
+            );
+            return Type::Nothing;
+        }
+        // (`M.:make` on the module itself, as the call `M.make`.)
+        if let Some(ConstTarget::Class(c)) = self.out.const_targets.get(&recv.id).cloned() {
+            if let Some(msg) = self.module_call_refusal(c, mid) {
+                self.error(msg, expr.span);
+                return Type::Nothing;
+            }
+        }
+        if needs_block {
+            self.error(
+                format!(
+                    "{} requires a block, which a reference cannot give it (in `.:{name}`): call it with its block where it is needed",
+                    self.world.method_signature(self.world.method(first))
+                ),
+                expr.span,
+            );
+            return Type::Nothing;
+        }
+        // A procedure value is not generic: the method's own type
+        // parameters stayed in the reference's type as they were,
+        // and no call of it was accepted (#2088).
+        if let Some(tp) = m.type_params.first() {
+            self.error(
+                format!(
+                    "`{name}` has a type parameter of its own (`{}`), which a reference cannot decide (in `.:{name}`): write a block that calls it",
+                    tp.name
+                ),
+                expr.span,
+            );
+            return Type::Nothing;
+        }
+        let mut subst = subst;
+        subst.insert(SELF_PARAM, Self::self_binding(&self.world, &m, &rt));
+        let params: Vec<Type> = m
+            .params
+            .iter()
+            .filter(|p| p.kind == ParamKind::Positional)
+            .map(|p| p.ty.subst(&subst))
+            .collect();
+        // The method's required keywords are the handle's (docs/02
+        // §9); one with a default stays out of its type, and the
+        // handle takes the default.
+        let keywords: Vec<ProcKw> = m
+            .params
+            .iter()
+            .filter(|p| p.kind == ParamKind::KeywordOnly && p.default.is_none())
+            .map(|p| ProcKw {
+                name: p.name.clone(),
+                ty: p.ty.subst(&subst),
+                required: true,
+            })
+            .collect();
+        let ret = self.method_ret(mid).subst(&subst);
+        // A block checked once per type of what it is given may
+        // find another method each time: the reference chooses by
+        // the receiver's class at run time (`union_calls`, as a
+        // call does).
+        if !self.env.blocks.is_empty() && self.union_testable(&rt) {
+            self.note_union_table(expr.id, vec![(rt.clone(), mid)], expr.span);
+        }
+        let before = self.out.calls.get(&expr.id).cloned();
+        self.table_journal
+            .push(TableUndo::MethodRefCall(expr.id, before));
+        self.out
+            .calls
+            .insert(expr.id, CallTarget::Method { method: mid });
+        self.note_static_call(expr, mid);
+        // (A reference to a range test is one where it is called:
+        // judged as the call is, #1601.)
+        if Self::range_test_name(name) && Self::std_range_method(&self.world, mid) {
+            self.range_test(&rt, expr.span);
+        }
+        // (`ts[1].:cast` gives what the call gives: judged as the
+        // call is, #1925.)
+        if self.refuse_bare_class_object_result(expr, &rt, &ret) {
+            return Type::Nothing;
+        }
+        Type::Proc(None, params, Box::new(ret), false, ProcKw::sorted(keywords))
     }
 
     /// The candidates of a call of `name` written without a receiver:
