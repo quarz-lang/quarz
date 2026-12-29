@@ -8,8 +8,11 @@
 # a new instance (its top level runs first), and an event that leaves a
 # task gets its instance dropped. With the smoke's settings: the pool at
 # its cap, an abort and a timeout of `/wait`, the idle memory limit.
-# JS.in_event? in each kind of task (`/in-event`). The requests are the
-# smoke's.
+# JS.in_event? in each kind of task (`/in-event`). JS.write_body's task
+# past the 35 s an event has after its response, and JS.wait_until's cut
+# there, as is a body's after a 500 (`/body`, `/long-after`,
+# `/body-raise`, on a clock 20 times faster). The
+# requests are the smoke's.
 require "js"
 
 ID = Task::Local[String?].new(nil)
@@ -87,6 +90,35 @@ ID.with("top") do
         puts "after in_event? #{JS.in_event?}"
       end
       text("handler #{JS.in_event?} spawned #{spawned}")
+    when "/body"
+      # (A body written for 45 s: past the 35 s an event has after its
+      # response, with another request at 40 s.)
+      stream = JS.global.get("TransformStream").construct
+      writer = stream.get("writable").call("getWriter")
+      JS.write_body do
+        3.times do |i|
+          Task.sleep(15.seconds)
+          writer.call("write", "part #{i} ".to_bytes).await
+        end
+        writer.call("close").await
+      end
+      JS.global.get("Response").construct(stream.get("readable"))
+    when "/body-raise"
+      # (A write nobody reads, as the answer is the 500: dropped as below.)
+      lost = JS.global.get("TransformStream").construct.get("writable").call("getWriter")
+      JS.write_body do
+        Task.timeout(60.seconds) { lost.call("write", "x".to_bytes).await }
+      rescue Task::Timeout
+        puts "never"
+      end
+      raise ArgumentError.new("after write_body")
+    when "/long-after"
+      # (JS.wait_until has the 35 s: dropped at a request 48 s later.)
+      JS.wait_until do
+        Task.sleep(60.seconds)
+        puts "never"
+      end
+      text("dropped later")
     when "/slow"
       Task.sleep(20.milliseconds)
       text("slow")

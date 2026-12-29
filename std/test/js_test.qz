@@ -22,6 +22,8 @@ class JSUnavailableTest < Test::Case
     # (Outside an event, wherever it runs.)
     e = assert_raise(RuntimeError) { JS.wait_until { puts "never" } }
     assert_equal("JS.wait_until outside an event: it runs after a response, inside a handler", e.message)
+    b = assert_raise(RuntimeError) { JS.write_body { puts "never" } }
+    assert_equal("JS.write_body outside an event: it writes a response's body, inside a handler", b.message)
   end
 
   def test_arguments_are_checked_first

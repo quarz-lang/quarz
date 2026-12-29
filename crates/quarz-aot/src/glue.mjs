@@ -168,6 +168,13 @@ const internalError = () => new Response("Internal Server Error\n", { status: 50
 const POLL_FIRST_MS = 5;
 const POLL_MAX_MS = 80;
 const AFTER_RESPONSE_MS = 35_000;
+/// While a task writes the response's body (`JS.write_body`), those 35 s
+/// count from the last beat of a timer of the event's own, this often.
+/// The timer stops with the event: an event the platform ended in the
+/// middle of its body, whose task then never ends, is let go 35 s later,
+/// and one whose body only pauses is not. (The request's `signal` does
+/// not tell: it aborts at the next write after the client left.)
+const BODY_BEAT_MS = 10_000;
 
 /// Run `f` in a macrotask, which lets in what JS settled meanwhile
 /// (a microtask lets nothing in, #1681's probe P4): `setImmediate` where
@@ -481,21 +488,24 @@ function createInstance() {
       respond(i, g) {
         const v = valueOf(i, g);
         const said = describe(v, i);
+        const event = currentEvent;
         const checked = (r) => {
           if (typeof Response !== "function" || r instanceof Response) return r;
           console.error(`quarz: the handler gave ${said}, not a Response`);
-          return internalError();
+          return failure(event);
         };
         const rejected = (e) => {
           console.error(`quarz: the handler's promise rejected: ${e}`);
-          return internalError();
+          return failure(event);
         };
         answer(typeof v?.then === "function" ? Promise.resolve(v).then(checked, rejected) : checked(v));
       },
       respond_error(ptr, len) {
         console.error(`quarz: the handler raised ${text(ptr, len)}`);
-        answer(internalError());
+        answer(failure(currentEvent));
       },
+      body_started: () => bodyStarted(),
+      body_ended: () => bodyEnded(),
       await_promise(i, g, op) {
         Promise.resolve(valueOf(i, g)).then(
           (v) => settlePromise(op, v, false),
@@ -615,6 +625,10 @@ function createInstance() {
   /// `waitUntil`'s 30 s and a margin), past which the instance is
   /// forgotten.
   let deadline;
+  /// How many `JS.write_body` tasks run, and the timer that beats
+  /// meanwhile (`BODY_BEAT_MS`).
+  let bodies = 0;
+  let bodyBeat;
   /// Whether a run is in progress: the module entered, its promise not
   /// yet settled.
   let running = false;
@@ -648,6 +662,50 @@ function createInstance() {
     e.resolve(response);
   }
 
+  /// The 500 of an event whose handler gave no response: nobody reads a
+  /// body it writes, whose writes may then never settle, so the event has
+  /// the 35 s of any other.
+  function failure(event) {
+    if (event !== undefined) {
+      event.failed = true;
+      if (event === currentEvent) stopBeat();
+    }
+    return internalError();
+  }
+
+  /// The event's body is being written: its time after the response
+  /// starts again.
+  function beat() {
+    if (deadline !== undefined && !currentEvent?.failed) deadline = Date.now() + AFTER_RESPONSE_MS;
+  }
+
+  /// (On a Worker only: on Node nothing reads the deadline, and a timer
+  /// would keep a program that waits for ever from being ended.)
+  function bodyStarted() {
+    bodies++;
+    beat();
+    if (!inWorker || bodyBeat !== undefined || currentEvent?.failed) return;
+    // (Another request's sweep may forget the instance, and cannot clear
+    // this event's timer: the timer then clears itself.)
+    const timer = setInterval(() => {
+      if (bodyBeat === timer) beat();
+      else clearInterval(timer);
+    }, BODY_BEAT_MS);
+    bodyBeat = timer;
+  }
+
+  function bodyEnded() {
+    if (bodies > 0) bodies--;
+    beat();
+    if (bodies === 0) stopBeat();
+  }
+
+  /// No timer is left on an instance whose event, or program, ended.
+  function stopBeat() {
+    clearInterval(bodyBeat);
+    bodyBeat = undefined;
+  }
+
   /// End the instance's program with `code`: the output flushed, the
   /// module let go.
   function finish(code) {
@@ -664,6 +722,7 @@ function createInstance() {
   /// stacks, the wrapped exports), so that its memory goes on a Worker;
   /// an event still unanswered answers 500.
   function release() {
+    stopBeat();
     instance = undefined;
     tasks.clear();
     taskEntry = run = begin = eventEntry = undefined;
@@ -728,6 +787,8 @@ function createInstance() {
         answer(internalError());
         currentEvent = undefined;
         deadline = undefined;
+        bodies = 0;
+        stopBeat();
         settleTopLevel();
         return;
       }
