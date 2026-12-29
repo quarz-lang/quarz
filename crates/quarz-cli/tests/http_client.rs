@@ -1,5 +1,6 @@
 //! `HTTP::Client` where the environment matters: `HTTP::Proxy.from_env`
-//! (`tests/http/proxy_env.qz`, with the variables set here), and, opt in,
+//! (`tests/http/proxy_env.qz`, with the variables set here), a transport
+//! installed for the whole program (`tests/http/transport.qz`), and, opt in,
 //! a GET of `QUARZ_HTTP_PUBLIC_URL` through the environment's proxy (not
 //! in CI). The rest of the client's tests are `std/test/http_client_test.qz`.
 
@@ -138,6 +139,42 @@ fn proxy_from_env_with_networks() {
 }
 
 /// The `User-Agent` names this version.
+/// A transport installed for the program, interpreted and compiled
+/// (`tests/http/transport.qz`; a client's own is
+/// `std/test/http_transport_test.qz`).
+#[test]
+fn a_transport_installed_for_the_program() {
+    let expected = "true\nfalse\nprogram /early\nprogram /module\nprogram /late\nown /own\n\
+                    `allow_address` is for the client's own connections: \
+                    an HTTP::Transport cannot honour it\n\
+                    an HTTP::Transport is installed already\nprogram /still\n";
+    let run = |cmd: &mut Command| {
+        for v in PROXY_VARS {
+            cmd.env_remove(v);
+        }
+        let out = cmd.output().expect("run the program");
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8(out.stdout).unwrap()
+    };
+    let quarz = env!("CARGO_BIN_EXE_quarz");
+    let source = program("transport.qz");
+    assert_eq!(run(Command::new(quarz).arg("run").arg(&source)), expected);
+    let exe =
+        Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("transport-{}", std::process::id()));
+    run(Command::new(quarz)
+        .arg("build")
+        .arg(&source)
+        .arg("-o")
+        .arg(&exe));
+    let printed = run(&mut Command::new(&exe));
+    let _ = std::fs::remove_file(&exe);
+    assert_eq!(printed, expected);
+}
+
 #[test]
 fn user_agent_names_the_version() {
     let http =

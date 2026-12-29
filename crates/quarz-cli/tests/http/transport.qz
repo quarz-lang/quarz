@@ -1,0 +1,43 @@
+# The program's transport (`HTTP::Transport.install`), which is for the
+# whole process, so not one of `std/test`'s: a client made before it is
+# installed uses it, and so do `HTTP.get` and a client given none; a
+# client's own `transport:` comes first; a client whose settings are for
+# connections refuses each request; a second install raises.
+require "http"
+
+class Empty
+  include HTTP::Transport
+
+  @name: String
+  def initialize(@name: String); end
+
+  def refusal(req: HTTP::Client::Request) -> String? = nil
+
+  def round_trip(req: HTTP::Client::Request) -> HTTP::Transport::Answer
+    HTTP::Transport::Answer.new(200, HTTP::Headers.empty.put("x-by", "#{@name} #{req.url.path}"), nil)
+  end
+end
+
+def by(res: HTTP::Client::Response) -> String = res.headers["x-by"] || "-"
+
+EARLY = HTTP::Client.new
+FILTERED = HTTP::Client.new(allow_address: HTTP::Client.public_only)
+
+p HTTP::Transport.installed.nil?
+HTTP::Transport.install(Empty.new("program"))
+p HTTP::Transport.installed.nil?
+puts by(EARLY.get("http://up.test/early"))
+puts by(HTTP.get("http://up.test/module"))
+puts by(HTTP::Client.new.get("http://up.test/late"))
+puts by(HTTP::Client.new(transport: Empty.new("own")).get("http://up.test/own"))
+begin
+  FILTERED.get("http://up.test/")
+rescue ArgumentError => e
+  puts e.message
+end
+begin
+  HTTP::Transport.install(Empty.new("second"))
+rescue ArgumentError => e
+  puts e.message
+end
+puts by(HTTP.get("http://up.test/still"))

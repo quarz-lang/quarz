@@ -268,7 +268,7 @@ end
 
 ## 8. Testing
 
-A handler is called directly: `handler.call(HTTP::Server::Request.get("/users/1"))` gives a `Response` to inspect; `HTTP::Server::Request.post("/users", "...")` builds the body (`HTTP::Body.of`) from a string. The library's own tests (`std/test/http_*_test.qz`, `tests/fixtures/builtins/signal.qz`, `tests/threads/http.qz` on four workers, and `tests/http_client.rs` for the client's proxy settings) parse and serialize requests and responses without sockets, and run servers on `port: 0` to check keep-alive, pipelining, chunked bodies, `HEAD`, HTTP/1.0, the limits, `100-continue`, the timeouts, `max_connections`, `shutdown`, UNIX sockets and the router.
+A handler is called directly: `handler.call(HTTP::Server::Request.get("/users/1"))` gives a `Response` to inspect; `HTTP::Server::Request.post("/users", "...")` builds the body (`HTTP::Body.of`) from a string. The library's own tests (`std/test/http_*_test.qz`, `tests/fixtures/builtins/signal.qz`, `tests/threads/http.qz` on four workers, and `tests/http_client.rs` for the client's proxy settings and a transport installed for the program) parse and serialize requests and responses without sockets, and run servers on `port: 0` to check keep-alive, pipelining, chunked bodies, `HEAD`, HTTP/1.0, the limits, `100-continue`, the timeouts, `max_connections`, `shutdown`, UNIX sockets and the router.
 
 ## 9. The Client
 
@@ -305,7 +305,8 @@ module HTTP
                  max_idle_per_host: Int = 4, idle_timeout: Duration = 60.seconds,
                  user_agent: String = "quarz-http/<version>",
                  fast_fallback: Bool = true,             # Socket.tcp's: false, no Happy Eyeballs
-                 allow_address: (shareable (Socket::Address) -> Bool)? = nil)  # see Connecting
+                 allow_address: (shareable (Socket::Address) -> Bool)? = nil,  # see Address filter
+                 transport: Transport? = nil)            # see Transports
     def self.default -> Client                          # made on first use
     def request(req: Request) -> Response
     def get(url: String | URI, headers: Headers | Hash[String, String] = Headers.empty) -> Response   # head, delete alike
@@ -339,6 +340,19 @@ module HTTP
     def self.from_env -> Proxy?
     def proxy_for(target: URI) -> URI?
   end
+
+  module Transport                                      # see Transports
+    include Shareable
+    abstract def refusal(req: Client::Request) -> String?
+    abstract def round_trip(req: Client::Request) -> Answer
+    data Answer(status: Int, headers: Headers, body: Source?)
+    module Source
+      abstract def read -> Bytes                        # the next piece; empty at the end
+      abstract def close -> Void                        # given up before the end; must not wait
+    end
+    def self.install(transport: Transport) -> Void      # the program's, once
+    def self.installed -> Transport?
+  end
 end
 ```
 
@@ -361,6 +375,13 @@ What the client adds to a request: `Host` (from the URL; a request's own is repl
   - the NAT64 well-known prefix `64:ff9b::/96` is judged by the IPv4 address it embeds.
 
   Its limits: a network-specific NAT64 prefix cannot be known; a private service at a global address (the machine's own public one) passes; through a proxy, only the proxy's address is checked, and it must pass too.
+
+**Transports.** Where a program has no sockets, an `HTTP::Transport` sends the client's requests by the platform's own means (quarz#1787: the `cloudflare` cog's, over the `fetch` of Workers).
+- **Which one.** The client's own (`transport:`), else the program's (`HTTP::Transport.install`), else the client's connections. The program's is looked up at each request, so it serves clients made before it was installed, in a constant or by a library, and `HTTP.get`. It is installed once; a second `install` raises `ArgumentError`. It is for what the program runs on, not for a library.
+- **What std keeps:** redirects, `timeout`, `read_timeout`, `max_body_bytes`, `User-Agent`, tracing, and the response's `Body`. The transport is given a request without `Host`, `Content-Length` and `Transfer-Encoding`, and answers with the status, the headers and a `Source` for the body, once the headers have come. The body is read as the program asks for it. A response dropped or closed before its body's end calls `Source#close`, once.
+- **Refusals.** `refusal` says why a request cannot be sent, before the first one (`ArgumentError`) and before each redirect's (`RedirectError`).
+- **Settings only connections can honour** raise `ArgumentError`, since ignoring them would drop a protection silently: `allow_address`, a `tls` whose roots, `min_version` or `verify` are not the defaults, and a `proxy` other than the environment's (given with the same value as the environment's, it cannot be told from it). With `transport:` it is raised when the client is made, with the program's transport at each request.
+- **Settings without effect:** the environment's proxy, `connect_timeout`, `write_timeout`, `max_header_bytes`, `fast_fallback`, `max_idle_per_host`, `idle_timeout` and `tls`'s `alpn`. `read_timeout` bounds sending the request and waiting for the response's headers, together, and each read of the body.
 
 **Redirects** (Go's rules). Up to `max_redirects`: 301, 302 and 303 are followed with `GET` and no body (a `HEAD` stays `HEAD`), 307 and 308 with the same method and body (a `Stream` body cannot be sent again: `RedirectError`). `Location` is resolved against the request's URL (`URI#resolve`). When a redirect leaves the origin (`URI#origin`: scheme, host and port), `Authorization`, `Cookie` and `Proxy-Authorization` are dropped. A redirect's body is drained (or its connection closed) before the next request. More than `max_redirects` is `TooManyRedirects`. A signed request should set `max_redirects: 0` and sign again: the client cannot. The step is `Request#redirected(status, location)`, public so that another transport (the `cloudflare` cog's `fetch`) follows redirects by the same rules; it raises `RedirectError` for a `Location` that `Request.new` would refuse and for a body that cannot be sent again, as the client does, and `ArgumentError` for a status that is not one of the five.
 
