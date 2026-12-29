@@ -258,12 +258,17 @@ module HTTP
     var @budget: Duration? = nil
     # How many bytes have come from the connection.
     var @received: Int = 0
+    # What a [Transport]'s response is read from, in place of a connection.
+    @source: Transport::Source?
 
-    def initialize(@io: IO?, @buf: Bytes = Bytes.new); end
+    def initialize(@io: IO?, @buf: Bytes = Bytes.new, @source: Transport::Source? = nil); end
 
     # :nodoc:
     # The connection read from; nil for a reader of bytes.
     def io -> IO? = @io
+
+    # Whether it reads a [Transport]'s response.
+    def source? -> Bool = !@source.nil?
 
     def self.of(bytes: Bytes) -> Reader = Reader.new(nil, bytes)
 
@@ -284,8 +289,7 @@ module HTTP
 
     # Read more into the buffer; false at the end of the stream.
     def fill -> Bool
-      io = @io
-      return false if io.nil?
+      return false if @io.nil? && @source.nil?
       limit = @read_timeout
       budget = @budget
       if budget
@@ -295,20 +299,27 @@ module HTTP
       began = Time.monotonic
       more = if limit
         begin
-          Task.timeout(limit) { io.read_bytes(16_384) }
+          Task.timeout(limit) { read_more }
         rescue Task::Timeout
           raise Error.new(408, "Request Timeout")
         ensure
           @budget = budget - (Time.monotonic - began) if budget
         end
       else
-        io.read_bytes(16_384)
+        read_more
       end
       return false if more.empty?
       @received += more.size
       @buf = @pos == 0 ? @buf + more : @buf.slice(@pos, @buf.size - @pos) + more
       @pos = 0
       true
+    end
+
+    private def read_more -> Bytes
+      io = @io
+      return io.read_bytes(16_384) if io
+      source = @source
+      source ? source.read : Bytes.new
     end
 
     # Whether the stream ended with nothing buffered.
@@ -416,10 +427,11 @@ module HTTP
 
     # :nodoc:
     # Read what is left when it is at most `max` bytes; otherwise give the
-    # body up. A failed read gives it up too.
+    # body up. A failed read gives it up too, and a [Transport]'s body is
+    # given up at once: there is no connection to keep.
     def discard(max: Int)
       whole = begin
-        !@failed && drain(max)
+        !@failed && !@reader.source? && drain(max)
       rescue StandardError
         false
       end
@@ -445,7 +457,8 @@ module HTTP
 
     # The length of the body in bytes as its `Content-Length` gives it,
     # or nil when the request has none (a chunked body, or a parsed
-    # request with no body). A body made by [.of] has its bytes' size.
+    # request with no body), and for a [Transport]'s response. A body made
+    # by [.of] has its bytes' size.
     def size -> Int? = @length
 
     # Whether it has been read to the end.
@@ -457,8 +470,10 @@ module HTTP
     # Whether a read failed (bad framing, the client stopped sending).
     def failed? -> Bool = @failed
 
-    # How much of a Content-Length body is left (nil when chunked).
-    def remaining -> Int? = @chunked ? nil : @remaining
+    # How much of a Content-Length body is left (nil when the length is
+    # not known: chunked, or read to the connection's end or from a
+    # [Transport]).
+    def remaining -> Int? = @chunked || @until_eof ? nil : @remaining
 
     # The next piece of the body, up to `max` bytes; empty at its end.
     def read_chunk(max: Int = 16_384) -> Bytes
@@ -2769,6 +2784,117 @@ module HTTP
     end
   end
 
+  # How an [HTTP::Client] sends its requests where it has no sockets: a
+  # platform's own way to make a request (the `fetch` of Cloudflare
+  # Workers, given by the `cloudflare` cog), or a test's.
+  #
+  # A client uses the one it was given (`transport:`), else the
+  # program's ([.install]), else its own connections. The client keeps
+  # what does not depend on how a request is sent: redirects, `timeout`,
+  # `read_timeout`, `max_body_bytes`, the `User-Agent` and tracing. The
+  # transport does the rest, so a client's settings for connections do
+  # not apply ([Client.new]).
+  #
+  # ```
+  # class DocText_HTTP
+  #   include HTTP::Transport::Source
+  #   var @parts: Array[Bytes]
+  #   def initialize(@parts: Array[Bytes]); end
+  #
+  #   def read -> Bytes
+  #     part = @parts.first || Bytes.new
+  #     @parts = @parts.drop(1)
+  #     part
+  #   end
+  #
+  #   def close; end
+  # end
+  #
+  # class DocEcho_HTTP
+  #   include HTTP::Transport
+  #
+  #   def refusal(req: HTTP::Client::Request) -> String? = nil
+  #
+  #   def round_trip(req: HTTP::Client::Request) -> HTTP::Transport::Answer
+  #     text = "#{req.method} #{req.url.path}"
+  #     HTTP::Transport::Answer.new(200, HTTP::Headers.empty, DocText_HTTP.new([text.to_bytes]))
+  #   end
+  # end
+  #
+  # client = HTTP::Client.new(transport: DocEcho_HTTP.new)
+  # client.get("https://example.com/a").body.read   # => "GET /a"
+  # ```
+  module Transport
+    include Shareable
+
+    # Why `req` cannot be sent, or nil when it can. Asked before the first
+    # request, whose refusal the client raises as an [ArgumentError], and
+    # before each redirect's, a [Client::RedirectError]. The headers and
+    # the URL are the caller's, before the client's own changes
+    # ([#round_trip]).
+    abstract def refusal(req: Client::Request) -> String?
+
+    # Sends `req` and returns once the response's headers have come, the
+    # body not read. It follows no redirect. The request's headers have a
+    # `User-Agent` and no `Host`, `Content-Length` or `Transfer-Encoding`
+    # (those are the transport's to make), and its URL no user information
+    # and no fragment, as on a connection.
+    #
+    # It should raise a [Client::Error] ([Client::ConnectError] when the
+    # request could not be sent), which reaches the caller as it is; a
+    # [Task::Timeout] is taken for the client's `read_timeout`. Its task
+    # may be cancelled (`read_timeout` and `timeout`): it then gives the
+    # request up in an `ensure`.
+    abstract def round_trip(req: Client::Request) -> Answer
+
+    # What came back of a request: the status, the header fields, and
+    # where to read the body (nil: there is none).
+    data Answer(
+      # The status code.
+      status: Int,
+      # The header fields.
+      headers: Headers,
+      # The body, nil for none.
+      body: Source?
+    )
+    end
+
+    # A response's body, read piece by piece by the client.
+    module Source
+      # The next piece, waiting for it; empty at the body's end. A body
+      # that failed or was cut short raises a [Client::Error], which
+      # reaches the caller as it is: the client does not compare the
+      # length with a `Content-Length` (the platform may have decoded the
+      # body), so it cannot tell.
+      abstract def read -> Bytes
+
+      # The body is given up before its end: the request may be dropped.
+      # Called at most once, and not after [#read] gave the end. It may
+      # run when the response is dropped (in a `deinitialize`), so it must
+      # neither wait nor raise.
+      abstract def close -> Void
+    end
+
+    # :nodoc:
+    INSTALLED = Atom[Transport?].new(nil)
+
+    # Makes `transport` the one of every client of the program that was
+    # not given one, those already made included. Once per program: for
+    # what the program runs on (`Cloudflare::Workers.serve`), not for a
+    # library's own use, which is `transport:`.
+    #
+    # ## Raises
+    #
+    # [ArgumentError] when one is installed already.
+    def self.install(transport: Transport)
+      return nil if INSTALLED.compare_and_set(nil, transport)
+      raise ArgumentError.new("an HTTP::Transport is installed already")
+    end
+
+    # The program's transport, nil when none is installed.
+    def self.installed -> Transport? = INSTALLED.get
+  end
+
   # An HTTP/1.1 client: requests and responses are values, bodies are
   # streamed, and kept connections are pooled per origin. Shareable: one
   # client serves a program's tasks (its pool lives in an [Atom]).
@@ -3138,7 +3264,8 @@ module HTTP
 
       # Done with the body: what is left is read when it is little (64
       # KiB), so that the connection can be kept; otherwise the
-      # connection is closed.
+      # connection is closed. A [Transport]'s body is given up at once.
+      # Reading a body that was given up raises [ProtocolError].
       def close
         body.discard(65_536)
       end
@@ -3189,6 +3316,30 @@ module HTTP
       end
     end
 
+    # :nodoc:
+    # The body of a [Transport]'s response: given up when the response is
+    # dropped before its end.
+    class SourceLease
+      include Unshareable
+
+      @source: Transport::Source
+      var @done: Bool = false
+
+      def initialize(@source: Transport::Source); end
+
+      # The body ended (`whole`: read to its end, else given up).
+      def finish(whole: Bool)
+        return nil if @done
+        @done = true
+        @source.close unless whole
+      end
+
+      # Dropped before the body ended.
+      def deinitialize
+        finish(false)
+      end
+    end
+
     @timeout: Duration?
     @connect_timeout: Duration
     @read_timeout: Duration
@@ -3205,6 +3356,11 @@ module HTTP
     # The addresses connected to: set when the client is made, never
     # after, so every pooled connection was made under it.
     @allow_address: (shareable (Socket::Address) -> Bool)?
+    # What sends the requests, nil for the program's or, without one,
+    # this client's own connections.
+    @transport: Transport?
+    # The setting given that only its own connections can honour.
+    @for_connections: String?
     # The kept connections, by origin and proxy.
     @pool: Atom[Hash[String, Array[Idle]]]
     # `#close` was called: connections are no longer kept.
@@ -3234,6 +3390,21 @@ module HTTP
     # client = HTTP::Client.new(allow_address: HTTP::Client.public_only)
     # client.get("http://127.0.0.1/")   # raises HTTP::Client::ForbiddenAddress
     # ```
+    #
+    # `transport` sends the requests in place of this client's own
+    # connections; without it, the program's does when there is one
+    # ([Transport.install]). A transport cannot honour `allow_address`, a
+    # `tls` whose roots, `min_version` or `verify` are not the defaults,
+    # or a `proxy` other than the environment's. With one of them, making
+    # a client with `transport:` raises [ArgumentError], and so does each
+    # request that would go through the program's transport. The
+    # environment's proxy is not used. Nor is one given with the same
+    # value: it cannot be told from the environment's, so it does not
+    # raise. `connect_timeout`,
+    # `write_timeout`, `max_header_bytes`, `max_idle_per_host`,
+    # `idle_timeout`, `fast_fallback` and `tls`'s `alpn` have no effect.
+    # `read_timeout` then bounds sending the request and waiting for the
+    # response's headers, together, and each read of the body.
     def initialize(*, timeout: Duration? = nil, connect_timeout: Duration = 10.seconds,
                    read_timeout: Duration = 30.seconds, write_timeout: Duration = 30.seconds,
                    max_header_bytes: Int = 65_536, max_body_bytes: Int = 16_777_216,
@@ -3241,7 +3412,20 @@ module HTTP
                    proxy: Proxy? = Proxy.from_env, max_idle_per_host: Int = 4,
                    idle_timeout: Duration = 60.seconds, user_agent: String = USER_AGENT,
                    fast_fallback: Bool = true,
-                   allow_address: (shareable (Socket::Address) -> Bool)? = nil)
+                   allow_address: (shareable (Socket::Address) -> Bool)? = nil,
+                   transport: Transport? = nil)
+      @transport = transport
+      @for_connections = if allow_address
+        "allow_address"
+      elsif tls.roots != TLS::Roots.system || tls.min_version != :tls12 || !tls.verify
+        "tls"
+      elsif proxy && proxy != Proxy.from_env
+        "proxy"
+      else
+        nil
+      end
+      setting = @for_connections
+      raise ArgumentError.new(Client.not_with_transport(setting)) if transport && setting
       @timeout = timeout
       @fast_fallback = fast_fallback
       @allow_address = allow_address
@@ -3262,6 +3446,11 @@ module HTTP
       @user_agent = user_agent
       @pool = Atom[Hash[String, Array[Idle]]].new({})
       @closed = Atom.new(false)
+    end
+
+    # :nodoc:
+    def self.not_with_transport(setting: String) -> String
+      "`#{setting}` is for the client's own connections: an HTTP::Transport cannot honour it"
     end
 
     # A filter for `allow_address` that allows only addresses reachable
@@ -3330,15 +3519,18 @@ module HTTP
     # [Client::Error] (or [ArgumentError] for a request that cannot be
     # sent); a response that is not 2xx is returned as any other.
     def request(req: Request) -> Response
+      transport = @transport || Transport.installed
+      setting = @for_connections
+      raise ArgumentError.new(Client.not_with_transport(setting)) if transport && setting
       limit = @timeout
       if limit
         begin
-          Task.timeout(limit) { follow(req) }
+          Task.timeout(limit) { follow(req, transport) }
         rescue Task::Timeout
           raise TimeoutError.new("the request took longer than #{limit}")
         end
       else
-        follow(req)
+        follow(req, transport)
       end
     end
 
@@ -3398,13 +3590,18 @@ module HTTP
     end
 
     # The redirects followed.
-    private def follow(first: Request) -> Response
+    private def follow(first: Request, transport: Transport?) -> Response
       req = first
       count = 0
       loop do
+        refusal = transport&.refusal(req)
+        if refusal
+          raise ArgumentError.new(refusal) if count == 0
+          raise RedirectError.new("cannot follow a redirect: #{refusal}")
+        end
         # (The block is in `traced_round_trip`, entered only when something
         # listens: a method with a block pays for it when it is entered.)
-        res = Trace.on? ? traced_round_trip(req, count) : round_trip(req)
+        res = Trace.on? ? traced_round_trip(req, count, transport) : round_trip(req, transport)
         return res unless res.redirect? && @max_redirects > 0
         location = res.headers["location"]
         return res if location.nil?
@@ -3455,14 +3652,14 @@ module HTTP
     # not a valid one (a name that is not a token, a value with a control
     # character) or that frames the message ([INJECT_REFUSED]) is left
     # out: a subscriber cannot fail or alter the request.
-    private def traced_round_trip(req: Request, hop: Int) -> Response
+    private def traced_round_trip(req: Request, hop: Int, transport: Transport?) -> Response
       Trace.span("http.client.request", RequestEvent.of(req, nil, hop), kind: :client) do |span|
         sent = req
         span.inject.each do |k, v|
           ok = k.match?(HTTP::TOKEN) && !v.match?(HTTP::CONTROL) && !INJECT_REFUSED.include?(k.downcase)
           sent = sent.header(k, v) if ok && !sent.headers.key?(k)
         end
-        res = round_trip(sent)
+        res = round_trip(sent, transport)
         span.set(RequestEvent.of(req, res.status, hop))
         res
       end
@@ -3471,7 +3668,8 @@ module HTTP
     # One request and its response's headers, on a kept connection or a
     # new one; a kept connection found closed is replaced once. The head
     # is made (and checked) before any connection is taken.
-    private def round_trip(req: Request) -> Response
+    private def round_trip(req: Request, transport: Transport?) -> Response
+      return transported(req, transport) if transport
       proxy_url = @proxy&.proxy_for(req.url)
       absolute = !proxy_url.nil? && req.url.scheme.downcase == "http"
       head, chunked = request_head(req, absolute, proxy_url)
@@ -3489,6 +3687,52 @@ module HTTP
       end
       exchange(req, head, chunked, connect(req.url, proxy_url), key, false)
     end
+
+    # One request and its response's headers, through `transport`.
+    private def transported(req: Request, transport: Transport) -> Response
+      headers = own_headers(req)
+      raise ArgumentError, BAD_HEADER unless HTTP.valid_headers?(headers)
+      # (No user information leaves, as on a connection.)
+      sent = Request.new(req.method, req.url.with(userinfo: nil, fragment: nil), headers: headers, body: req.body)
+      answer, lease = begin
+        # (The lease is made where the answer is, so that the body is given
+        # up when the task is cancelled as the answer comes.)
+        Task.timeout(@read_timeout) do
+          got = transport.round_trip(sent)
+          source = got.body
+          [got, source ? SourceLease.new(source) : nil]
+        end
+      rescue Task::Timeout
+        raise TimeoutError.new("the response's headers took longer than #{@read_timeout}")
+      end
+      reader = Reader.new(nil, source: answer.body)
+      reader.read_timeout = @read_timeout
+      if lease.nil? || Client.no_body?(req.method, answer.status)
+        lease.finish(false) if lease
+        body = Body.new(reader, 0, false, @max_body_bytes, client: true)
+      else
+        body = Body.new(reader, nil, false, @max_body_bytes, until_eof: true, client: true)
+        body.on_end = ->(whole: Bool) { lease.finish(whole) }
+      end
+      Response.new(answer.status, "HTTP/1.1", answer.headers, body, req.url, req)
+    end
+
+    # The request's headers but for those that frame it, which whoever
+    # sends it makes, and with a `User-Agent`.
+    private def own_headers(req: Request) -> Headers
+      headers = req.headers.delete("content-length").delete("transfer-encoding").delete("host")
+      headers.key?("user-agent") ? headers : headers.put("user-agent", @user_agent)
+    end
+
+    # :nodoc:
+    # Whether a response of `status` to `method` has no body, whatever its
+    # headers say.
+    def self.no_body?(method: String, status: Int) -> Bool
+      method == "HEAD" || (status >= 100 && status < 200) || status == 204 || status == 304
+    end
+
+    # :nodoc:
+    BAD_HEADER = "a request header with a control character or a bad name"
 
     # :nodoc:
     # A kept connection found closed before any byte of the response.
@@ -3541,8 +3785,7 @@ module HTTP
       url = req.url
       # No user information on the wire (RFC 9110 §4.2.4).
       target = absolute ? url.with(userinfo: nil, fragment: nil).to_s : req.target
-      headers = req.headers.delete("content-length").delete("transfer-encoding").delete("host")
-      headers = headers.put("user-agent", @user_agent) unless headers.key?("user-agent")
+      headers = own_headers(req)
       chunked = false
       case req.body
       in Content::Empty
@@ -3561,7 +3804,7 @@ module HTTP
         auth = Client.basic(proxy_url)
         headers = headers.put("proxy-authorization", auth) if auth
       end
-      raise ArgumentError, "a request header with a control character or a bad name" unless HTTP.valid_headers?(headers)
+      raise ArgumentError, BAD_HEADER unless HTTP.valid_headers?(headers)
       out = String::Builder.new
       out << "#{req.method} #{target} HTTP/1.1\r\n"
       out << "Host: #{req.host}\r\n"
@@ -3611,8 +3854,7 @@ module HTTP
       keep = version == "HTTP/1.1" && !headers.token?("connection", "close")
       # A 101's connection speaks another protocol from here.
       keep = false if status == 101
-      no_body = req.method == "HEAD" || (status >= 100 && status < 200) || status == 204 || status == 304
-      body = if no_body
+      body = if Client.no_body?(req.method, status)
         Body.new(reader, 0, false, @max_body_bytes, client: true)
       else
         te = headers.all("transfer-encoding")

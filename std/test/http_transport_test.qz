@@ -1,0 +1,216 @@
+# HTTP::Client over an HTTP::Transport: a fake one, which answers from
+# the path and records what it was given.
+require "http"
+require "test"
+
+class HttpTransportTest < Test::Case
+  # The parts of a body, and what happened to it.
+  class Parts
+    include HTTP::Transport::Source
+
+    var @parts: Array[String]
+    @log: Atom[Array[String]]
+    @name: String
+    def initialize(@name: String, @parts: Array[String], @log: Atom[Array[String]]); end
+
+    def read -> Bytes
+      part = @parts.first
+      return Bytes.new if part.nil?
+      @parts = @parts.drop(1)
+      Task.sleep(10.seconds) if part == "SLOW"
+      raise HTTP::Client::ConnectError.new("the body failed") if part == "FAIL"
+      part.to_bytes
+    end
+
+    def close
+      @log.update { |a| a.push("close #{@name}") }
+    end
+  end
+
+  class Fake
+    include HTTP::Transport
+
+    @log: Atom[Array[String]]
+    @caller: Atom[Task[Shareable]?]
+    def initialize(@log: Atom[Array[String]], @caller: Atom[Task[Shareable]?]); end
+
+    def refusal(req: HTTP::Client::Request) -> String?
+      req.url.path == "/refused" ? "no #{req.url.path}" : nil
+    end
+
+    def round_trip(req: HTTP::Client::Request) -> HTTP::Transport::Answer
+      path = req.url.path
+      fields = req.headers.entries.map { |f| "#{f.name.downcase}=#{f.value}" }.sort.join(",")
+      extra = "#{req.url.userinfo}#{req.url.fragment}"
+      @log.update { |a| a.push("#{req.method} #{path} #{fields}#{extra}") }
+      case path
+      when "/parts" then answer(200, path, ["ab", "cd", "ef"])
+      when "/fail" then answer(200, path, ["ab", "FAIL"])
+      when "/slow-body" then answer(200, path, ["ab", "SLOW"])
+      when "/none" then HTTP::Transport::Answer.new(200, HTTP::Headers.empty, nil)
+      when "/no-content" then answer(204, path, ["ignored"])
+      when "/slow"
+        begin
+          Task.sleep(10.seconds)
+        ensure
+          @log.update { |a| a.push("gave up /slow") }
+        end
+        answer(200, path, [])
+      when "/cancelled"
+        # The answer comes as the caller's task is cancelled.
+        @caller.get&.cancel
+        answer(200, path, ["late"])
+      when "/down" then raise HTTP::Client::ConnectError.new("down")
+      else
+        if path.start_with?("/to/")
+          answer(302, path, ["moved"], HTTP::Headers.empty.put("location", "/#{path[4..]}"))
+        else
+          answer(404, path, ["?"])
+        end
+      end
+    end
+
+    private def answer(status: Int, name: String, parts: Array[String],
+                       headers: HTTP::Headers = HTTP::Headers.empty) -> HTTP::Transport::Answer
+      HTTP::Transport::Answer.new(status, headers, Parts.new(name, parts, @log))
+    end
+  end
+
+  @log: Atom[Array[String]] = Atom[Array[String]].new([])
+  @caller: Atom[Task[Shareable]?] = Atom[Task[Shareable]?].new(nil)
+
+  BASE = "http://up.test"
+
+  def client(max_redirects: Int = 10, max_body_bytes: Int = 1000, timeout: Duration? = nil,
+             read_timeout: Duration = 30.seconds) -> HTTP::Client
+    HTTP::Client.new(transport: Fake.new(@log, @caller), max_redirects: max_redirects, max_body_bytes: max_body_bytes,
+                     timeout: timeout, read_timeout: read_timeout, user_agent: "t")
+  end
+
+  def closes -> Array[String] = @log.value.select { |l| l.start_with?("close") }
+
+  def test_a_body_read_to_its_end_is_not_closed
+    res = client.get("#{BASE}/parts")
+    assert_equal 200, res.status
+    assert_equal "#{BASE}/parts", res.url.to_s
+    assert_equal "abcdef", res.body.read
+    assert_equal "", res.body.read
+    assert_equal [], closes
+  end
+
+  def test_pieces_come_as_the_source_gives_them
+    parts: Array[String] = []
+    client.get("#{BASE}/parts").body.each_chunk { |b| parts = parts.push(b.decode) }
+    assert_equal ["ab", "cd", "ef"], parts
+  end
+
+  def dropped -> Int
+    res = client.get("#{BASE}/parts")
+    res.status
+  end
+
+  def test_a_response_dropped_unread_closes_its_body_once
+    assert_equal 200, dropped
+    assert_equal ["close /parts"], closes
+  end
+
+  def test_no_body
+    assert_equal "", client.get("#{BASE}/none").body.read
+    assert_equal [], closes
+    # (Neither has a body, whatever the transport gives.)
+    assert_equal "", client.get("#{BASE}/no-content").body.read
+    assert_equal "", client.head("#{BASE}/parts").body.read
+    assert_equal ["close /no-content", "close /parts"], closes
+  end
+
+  def test_an_answer_that_comes_as_the_task_is_cancelled_is_closed
+    c = client
+    caller = @caller
+    t = Task.spawn do
+      caller.set(Task.current)
+      c.get("#{BASE}/cancelled").status
+    end
+    ended = begin
+      t.await.to_s
+    rescue Task::Cancelled
+      "cancelled"
+    end
+    assert_equal "cancelled", ended
+    assert_equal ["close /cancelled"], closes
+  end
+
+  def test_the_body_has_no_known_size
+    body = client.get("#{BASE}/parts").body
+    assert_nil body.size
+    assert_nil body.remaining
+    assert_equal "ab", body.read_chunk.decode
+    body.discard(1000)
+    assert_equal ["close /parts"], closes
+  end
+
+  def test_user_information_and_fragment_do_not_leave
+    res = client.get("http://user:pass@up.test/parts#frag")
+    assert_equal "abcdef", res.body.read
+    assert_equal ["GET /parts user-agent=t"], @log.value
+  end
+
+  def test_headers_that_frame_the_request_are_dropped
+    client.request(HTTP::Client::Request.post("#{BASE}/parts", "x",
+                                              headers: {"Host" => "h", "Content-Length" => "9",
+                                                        "Transfer-Encoding" => "chunked", "X-A" => "1"})).body.read
+    client.get("#{BASE}/parts", {"User-Agent" => "mine"}).body.read
+    assert_equal ["POST /parts user-agent=t,x-a=1", "GET /parts user-agent=mine"], @log.value
+  end
+
+  def test_redirects
+    assert_equal "abcdef", client.get("#{BASE}/to/parts").body.read
+    assert_equal 302, client(max_redirects: 0).get("#{BASE}/to/parts").status
+    assert_equal ["close /to/parts", "close /to/parts"], closes
+    assert_raise(HTTP::Client::TooManyRedirects) { client(max_redirects: 1).get("#{BASE}/to/to/parts") }
+    assert_equal ["close /to/to/parts", "close /to/parts"], closes.drop(2)
+  end
+
+  def test_refusals
+    e = assert_raise(ArgumentError) { client.get("#{BASE}/refused") }
+    assert_equal "no /refused", e.message
+    assert_equal [], @log.value
+    r = assert_raise(HTTP::Client::RedirectError) { client.get("#{BASE}/to/refused") }
+    assert_equal "cannot follow a redirect: no /refused", r.message
+  end
+
+  def test_errors
+    assert_raise(HTTP::Client::ConnectError) { client.get("#{BASE}/down") }
+    res = client.get("#{BASE}/fail")
+    e = assert_raise(HTTP::Client::ConnectError) { res.body.read }
+    assert_equal "the body failed", e.message
+    res.close
+    assert_equal ["close /fail"], closes
+    big = client(max_body_bytes: 3).get("#{BASE}/parts")
+    assert_raise(HTTP::Client::ResponseTooLarge) { big.body.read }
+    big.close
+    assert_equal ["close /fail", "close /parts"], closes
+  end
+
+  def test_timeouts
+    assert_raise(HTTP::Client::TimeoutError) { client(read_timeout: 20.ms).get("#{BASE}/slow") }
+    assert_raise(HTTP::Client::TimeoutError) { client(timeout: 20.ms).get("#{BASE}/slow") }
+    assert_equal 2, @log.value.count { |l| l == "gave up /slow" }
+    res = client(read_timeout: 20.ms).get("#{BASE}/slow-body")
+    assert_raise(HTTP::Client::TimeoutError) { res.body.read }
+    res.close
+    assert_equal ["close /slow-body"], closes
+    # (A caller's own limit stays its own.)
+    assert_raise(Task::Timeout) { Task.timeout(20.ms) { client.get("#{BASE}/slow") } }
+  end
+
+  def test_settings_for_connections_are_refused
+    t = Fake.new(@log, @caller)
+    e = assert_raise(ArgumentError) { HTTP::Client.new(transport: t, allow_address: HTTP::Client.public_only) }
+    assert_equal "`allow_address` is for the client's own connections: an HTTP::Transport cannot honour it", e.message
+    assert_raise(ArgumentError) { HTTP::Client.new(transport: t, tls: TLS::Config.new(verify: false)) }
+    assert_raise(ArgumentError) { HTTP::Client.new(transport: t, tls: TLS::Config.new(min_version: :tls13)) }
+    assert_raise(ArgumentError) { HTTP::Client.new(transport: t, proxy: HTTP::Proxy.new("http://p.test")) }
+    HTTP::Client.new(transport: t, tls: TLS::Config.new(alpn: ["h2"]), proxy: nil)
+    HTTP::Client.new(transport: t, proxy: HTTP::Proxy.from_env)
+  end
+end
