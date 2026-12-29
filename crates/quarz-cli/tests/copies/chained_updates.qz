@@ -2,8 +2,9 @@
 # result of the first is a temporary read once, so the second updates it
 # in place, and nothing is left behind in the first one's receiver
 # register (the test runs this with QUARZ_COUNT_COPIES and expects 0).
-# The three forms differ only in which registers the loop's other
-# values happen to share with the temporaries.
+# The first three forms differ only in which registers the loop's other
+# values happen to share with the temporaries (2, 1 and 0 copies a round
+# before the fix).
 n = 2000
 
 def deleted_then_put(n: Int) -> Int
