@@ -258,16 +258,17 @@ module HTTP
     var @budget: Duration? = nil
     # How many bytes have come from the connection.
     var @received: Int = 0
-    # What a [Transport]'s response is read from, in place of a connection.
-    @source: Transport::Source?
+    # What a body is read from in place of a connection: a [Transport]'s
+    # response, or [Body.from]'s.
+    @source: Body::Source?
 
-    def initialize(@io: IO?, @buf: Bytes = Bytes.new, @source: Transport::Source? = nil); end
+    def initialize(@io: IO?, @buf: Bytes = Bytes.new, @source: Body::Source? = nil); end
 
     # :nodoc:
     # The connection read from; nil for a reader of bytes.
     def io -> IO? = @io
 
-    # Whether it reads a [Transport]'s response.
+    # Whether it reads a [Body::Source].
     def source? -> Bool = !@source.nil?
 
     def self.of(bytes: Bytes) -> Reader = Reader.new(nil, bytes)
@@ -376,10 +377,53 @@ module HTTP
 
   # ----- bodies ---------------------------------------------------------------------
 
-  # A body read from a connection as it is asked for: a server's request
-  # body, or a client's response body.
+  # A body read as it is asked for, from a connection or a [Source]: a
+  # request's body for its handler, or a client's response body.
   class Body
     include Unshareable
+
+    # What a body is read from, piece by piece, where it does not come
+    # from a connection of this library's: a [Transport]'s response, and a
+    # request served by another host ([Body.from]).
+    module Source
+      # The next piece, waiting for it; empty at the body's end. A body
+      # that failed or was cut short raises, and what it raises reaches
+      # whoever reads the body as it is: for a response a
+      # [Client::Error], for a request a [BadRequest]. (The length is not
+      # compared with a `Content-Length`: the platform may have decoded
+      # the body.)
+      abstract def read -> Bytes
+
+      # The body is given up before its end: where it comes from may be
+      # dropped. Called at most once, and not after [#read] gave the end.
+      # It may run when the body is dropped (in a `deinitialize`), so it
+      # must neither wait nor raise.
+      abstract def close -> Void
+    end
+
+    # :nodoc:
+    # A source given up when the body read from it is dropped before its
+    # end.
+    class SourceLease
+      include Unshareable
+
+      @source: Source
+      var @done: Bool = false
+
+      def initialize(@source: Source); end
+
+      # The body ended (`whole`: read to its end, else given up).
+      def finish(whole: Bool)
+        return nil if @done
+        @done = true
+        @source.close unless whole
+      end
+
+      # Dropped before the body ended.
+      def deinitialize
+        finish(false)
+      end
+    end
 
     var @reader: Reader
     var @remaining: Int        # bytes left in a Content-Length body or in the current chunk
@@ -427,7 +471,7 @@ module HTTP
 
     # :nodoc:
     # Read what is left when it is at most `max` bytes; otherwise give the
-    # body up. A failed read gives it up too, and a [Transport]'s body is
+    # body up. A failed read gives it up too, and a [Source]'s body is
     # given up at once: there is no connection to keep.
     def discard(max: Int)
       whole = begin
@@ -452,6 +496,52 @@ module HTTP
       Body.new(Reader.of(bytes), bytes.size, false, 1 << 62)
     end
 
+    # A request's body read from `source` as it is asked for, for a host
+    # that serves a [Handler] otherwise than [Server] does (the
+    # `cloudflare` cog). It is as a request's body is under [Server], with
+    # `limit` as the server's `max_body_bytes` and `read_timeout` bounding
+    # each read (`408` past it). `length` is the request's `Content-Length`,
+    # when it has one: [#size] gives it, and one over the limit raises
+    # [PayloadTooLarge] at the first [#read], before anything is read. It
+    # is not compared with what comes: the source raises for a body cut
+    # short.
+    #
+    # The source is closed, once, when the body is dropped or given up
+    # before its end.
+    #
+    # ```
+    # class DocParts_HTTP
+    #   include HTTP::Body::Source
+    #   var @parts: Array[String]
+    #   def initialize(@parts: Array[String]); end
+    #
+    #   def read -> Bytes
+    #     part = @parts.first || ""
+    #     @parts = @parts.drop(1)
+    #     part.to_bytes
+    #   end
+    #
+    #   def close; end
+    # end
+    #
+    # HTTP::Body.from(DocParts_HTTP.new(["ab", "cd"]), limit: 10).read   # => "abcd"
+    # HTTP::Body.from(DocParts_HTTP.new(["ab", "cd"]), limit: 3).read    # raises HTTP::PayloadTooLarge
+    # ```
+    #
+    # ## Raises
+    #
+    # [ArgumentError] for a negative `limit` or `length`.
+    def self.from(source: Source, *, limit: Int, length: Int? = nil, read_timeout: Duration? = nil) -> Body
+      raise ArgumentError.new("negative limit: #{limit}") if limit < 0
+      raise ArgumentError.new("negative length: #{length}") if length && length < 0
+      reader = Reader.new(nil, source: source)
+      reader.read_timeout = read_timeout
+      lease = SourceLease.new(source)
+      body = Body.new(reader, length, false, limit, until_eof: true)
+      body.on_end = ->(whole: Bool) { lease.finish(whole) }
+      body
+    end
+
     # An empty body.
     def self.empty -> Body = Body.new(Reader.of(Bytes.new), 0, false, 0)
 
@@ -472,7 +562,7 @@ module HTTP
 
     # How much of a Content-Length body is left (nil when the length is
     # not known: chunked, or read to the connection's end or from a
-    # [Transport]).
+    # [Source]).
     def remaining -> Int? = @chunked || @until_eof ? nil : @remaining
 
     # The next piece of the body, up to `max` bytes; empty at its end.
@@ -985,6 +1075,14 @@ module HTTP
     var @overflowed: Bool = false
     # Told of each write, for [Content#to_bytes]'s bound between writes.
     var @ticks: Channel[Bool]? = nil
+    # Where [Content#send_to] sends the body, and why a write to it failed:
+    # every later write raises that too, and [Content#send_to] raises it
+    # even if the procedure rescued it (an [IOError] for a cancelled write,
+    # unless the calling task is cancelled itself: [#check_sink]).
+    var @sink: Content::Sink? = nil
+    var @failure: Exception? = nil
+    # Whether that write was cancelled.
+    var @cut: Bool = false
 
     # A writer on `io`; the server makes it for a [Content::Stream] body.
     def initialize(@io: IO, @chunked: Bool, @timeout: Duration, @head: Bool = false); end
@@ -999,6 +1097,26 @@ module HTTP
       @head = false
       @buffer = Bytes::Builder.new
       @max_bytes = max_bytes
+    end
+
+    # :nodoc:
+    # A writer to `sink`, for [Content#send_to].
+    def initialize(*, sink: Content::Sink, timeout: Duration)
+      @io = nil
+      @chunked = false
+      @timeout = timeout
+      @head = false
+      @sink = sink
+    end
+
+    # :nodoc:
+    # Raises why a write to the sink failed, if one did; for one that was
+    # cancelled with the calling task, that task's cancellation, which the
+    # procedure rescued.
+    def check_sink
+      Task.check_cancel if @cut
+      e = @failure
+      raise e if e
     end
 
     # :nodoc:
@@ -1030,6 +1148,8 @@ module HTTP
         ticks.try_send(true) if ticks
         return nil
       end
+      sink = @sink
+      return write_to(sink, data) if sink
       io = @io
       return nil if io.nil?
       chunked = @chunked
@@ -1044,8 +1164,25 @@ module HTTP
       end
     end
 
+    private def write_to(sink: Content::Sink, data: Bytes)
+      check_sink
+      begin
+        Task.timeout(@timeout) { sink.write(data) }
+      rescue Task::Cancelled => e
+        # (The cancellation may be of a block inside the procedure, a
+        # `Task.timeout` of its own: the task that called `send_to` is
+        # then not cancelled, and is told of a piece cut short.)
+        @failure = IOError.new("a write of the body was cancelled")
+        @cut = true
+        raise e
+      rescue Exception => e
+        @failure = e
+        raise e
+      end
+    end
+
     # Flushes what has been written to the connection (nothing, into
-    # memory).
+    # memory or to a [Content::Sink]).
     def flush
       io = @io
       io.flush if io
@@ -1074,15 +1211,67 @@ module HTTP
     # gone out (a server does not run it for HEAD or `304`).
     variant Stream(write: shareable (BodyWriter) -> Void)
 
-    # The body's bytes, for a host that sends a body whole (the
-    # `cloudflare` cog): a [Stream]'s procedure run into memory, in a task
-    # of its own, cancelled with [Task::Timeout] raised here when
-    # `timeout` passes without a non-empty write (from the start to the
-    # first, then from each to the next; the host bounds the whole).
-    # Stricter than [Server], which leaves the time between writes
-    # unbounded: a procedure that pauses longer (server-sent events)
-    # times out here. [BodyWriter::TooLarge] past `max_bytes`, for any
-    # body; for a Stream, also when the procedure rescued it and returned.
+    # Where a host sends a body piece by piece ([Content#send_to]).
+    module Sink
+      # Sends `data`, which is not empty, and returns once the other side
+      # has taken it, so that a body is made no faster than it is read.
+      # Raises when it cannot be sent (the client is gone).
+      abstract def write(data: Bytes) -> Void
+    end
+
+    # Writes the body to `sink`, for a host that sends a body as it is
+    # made otherwise than [Server] does (the `cloudflare` cog): nothing for
+    # [Empty], one piece for [Text] and [Binary] (none when empty), and each
+    # write of a [Stream]'s procedure, run in the calling task.
+    #
+    # It returns once the whole body was written; what the procedure or
+    # the sink raises comes out as it is, and [Task::Timeout] when the sink
+    # takes longer than `timeout` for a piece. A piece that failed raises
+    # even if the procedure rescued it: the body is not whole. (An
+    # [IOError] for a write the procedure cancelled itself, by a
+    # [Task.timeout] around it.) So the host ends its body on return, and
+    # cuts it on an exception.
+    #
+    # ```
+    # class DocSink_HTTP
+    #   include HTTP::Content::Sink
+    #   var @pieces: Array[String] = []
+    #   def pieces -> Array[String] = @pieces
+    #
+    #   def write(data: Bytes)
+    #     @pieces = @pieces.push(data.decode)
+    #   end
+    # end
+    #
+    # sink = DocSink_HTTP.new
+    # res = HTTP::Server::Response.stream { |w| 3.times { |i| w.write("part #{i}") } }
+    # res.body.send_to(sink, timeout: 1.seconds)
+    # sink.pieces   # => ["part 0", "part 1", "part 2"]
+    # ```
+    def send_to(sink: Sink, *, timeout: Duration) -> Void
+      writer = BodyWriter.new(sink: sink, timeout: timeout)
+      case self
+      in Empty
+        nil
+      in Text(text:)
+        writer.write(text)
+      in Binary(bytes:)
+        writer.write(bytes)
+      in Stream(write:)
+        write.call(writer)
+        writer.check_sink
+      end
+    end
+
+    # The body's bytes, for a host that sends a body whole: a [Stream]'s
+    # procedure run into memory, in a task of its own, cancelled with
+    # [Task::Timeout] raised here when `timeout` passes without a non-empty
+    # write (from the start to the first, then from each to the next; the
+    # host bounds the whole). Stricter than [Server], which leaves the time
+    # between writes unbounded: a procedure that pauses longer (server-sent
+    # events) times out here. [BodyWriter::TooLarge] past `max_bytes`, for
+    # any body; for a Stream, also when the procedure rescued it and
+    # returned.
     def to_bytes(*, max_bytes: Int, timeout: Duration) -> Bytes
       bytes = case self
               in Empty
@@ -2797,7 +2986,7 @@ module HTTP
   #
   # ```
   # class DocText_HTTP
-  #   include HTTP::Transport::Source
+  #   include HTTP::Body::Source
   #   var @parts: Array[Bytes]
   #   def initialize(@parts: Array[Bytes]); end
   #
@@ -2855,24 +3044,8 @@ module HTTP
       # The header fields.
       headers: Headers,
       # The body, nil for none.
-      body: Source?
+      body: Body::Source?
     )
-    end
-
-    # A response's body, read piece by piece by the client.
-    module Source
-      # The next piece, waiting for it; empty at the body's end. A body
-      # that failed or was cut short raises a [Client::Error], which
-      # reaches the caller as it is: the client does not compare the
-      # length with a `Content-Length` (the platform may have decoded the
-      # body), so it cannot tell.
-      abstract def read -> Bytes
-
-      # The body is given up before its end: the request may be dropped.
-      # Called at most once, and not after [#read] gave the end. It may
-      # run when the response is dropped (in a `deinitialize`), so it must
-      # neither wait nor raise.
-      abstract def close -> Void
     end
 
     # :nodoc:
@@ -3316,30 +3489,6 @@ module HTTP
       end
     end
 
-    # :nodoc:
-    # The body of a [Transport]'s response: given up when the response is
-    # dropped before its end.
-    class SourceLease
-      include Unshareable
-
-      @source: Transport::Source
-      var @done: Bool = false
-
-      def initialize(@source: Transport::Source); end
-
-      # The body ended (`whole`: read to its end, else given up).
-      def finish(whole: Bool)
-        return nil if @done
-        @done = true
-        @source.close unless whole
-      end
-
-      # Dropped before the body ended.
-      def deinitialize
-        finish(false)
-      end
-    end
-
     @timeout: Duration?
     @connect_timeout: Duration
     @read_timeout: Duration
@@ -3700,7 +3849,7 @@ module HTTP
         Task.timeout(@read_timeout) do
           got = transport.round_trip(sent)
           source = got.body
-          [got, source ? SourceLease.new(source) : nil]
+          [got, source ? Body::SourceLease.new(source) : nil]
         end
       rescue Task::Timeout
         raise TimeoutError.new("the response's headers took longer than #{@read_timeout}")

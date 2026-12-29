@@ -91,12 +91,19 @@ class Body
   def read_chunk(max: Int = 16_384) -> Bytes # the next piece (empty at the end)
   def size -> Int?                     # Content-Length, when there is one
   def consumed? -> Bool                # whether it has been read to the end
+  def self.from(source: Source, *, limit: Int, length: Int? = nil, read_timeout: Duration? = nil) -> Body   # for another host (below)
+  module Source
+    abstract def read -> Bytes         # the next piece; empty at the end
+    abstract def close -> Void         # given up before the end; must neither wait nor raise
+  end
 end
 ```
 
 `Content-Length` and `Transfer-Encoding: chunked` are both decoded; a request with neither has an empty body. `Expect: 100-continue` is answered with `100 Continue` when the handler first reads. What the handler did not read of a `Content-Length` body is read and dropped after it returns when at most 64 KiB remain (each read within `read_timeout`), so that the connection can be reused; otherwise (a chunked body, more left, a body whose framing failed, or a client waiting for a `100 Continue` that was never sent) the connection is closed after the response. A body read that fails (bad framing, `read_timeout`) leaves the connection to be closed after the response.
 
 A read given `max:` accepts at most that many bytes, and never more than `max_body_bytes`: a route that takes only small bodies reads `req.body.read(max: 4096)`, and a larger body is answered `413` (`PayloadTooLarge`). A `Content-Length` over the limit is refused before anything is read, so a client waiting for `100 Continue` is not told to send. `each_chunk(max:)` raises before yielding the piece that would go past the limit; without `max:` it has no limit, for a handler that streams a large body somewhere else. A negative `max` raises `ArgumentError`.
+
+`Body.from` is a request's body for a host that serves a `Handler` otherwise than `HTTP::Server` does (the `cloudflare` cog, cloudflare#7). It reads the `Source` only as the handler asks, and raises what a body does under the server: `PayloadTooLarge` past `limit`, or at the first `read` for a `length` (the request's `Content-Length`) over it, and a `408` for a read past `read_timeout`. What the source raises comes out as it is; `length` is not compared with what comes, so a body cut short is the source's to raise for. A body dropped or given up before its end calls the source's `close`, once. A client's response over a transport (§9) is read from a `Source` too.
 
 ### Headers
 
@@ -148,6 +155,10 @@ module HTTP
     variant Binary(bytes: Bytes)
     variant Stream(write: shareable (BodyWriter) -> Void)
     def to_bytes(*, max_bytes: Int, timeout: Duration) -> Bytes   # the whole body, a Stream run into memory (below)
+    def send_to(sink: Sink, *, timeout: Duration) -> Void         # piece by piece (below)
+    module Sink
+      abstract def write(data: Bytes) -> Void   # returns once the piece is taken
+    end
   end
 
   # Given to a Stream body's procedure: each `write` is sent as one chunk.
@@ -162,7 +173,9 @@ end
 
 The server adds what the body implies: `Content-Length` for `Text`, `Binary` and `Empty`, `Transfer-Encoding: chunked` for `Stream` (to an HTTP/1.0 client, a `Stream` body is sent unframed and the connection closed), and `Date`. The framing is the server's: a handler's `Transfer-Encoding` is dropped, and its `Content-Length` kept only for a `HEAD` request or a `304` response (where it says what the `GET`/`200` would send). A `204` response carries neither and no body; a `HEAD` request and a `304` response get no body (a `Stream` procedure is not run then), and a `304` gets no `Content-Length` of its own. A handler's status must be a final one, 200 to 599: anything else is answered `500` (interim responses would desynchronize the connection). A `Stream` procedure runs on the connection's task after the headers are sent, so it may take as long as the client stays (server-sent events); `write_timeout` applies to each chunk.
 
-`Content#to_bytes(max_bytes:, timeout:)` gives a body whole, for a host that cannot send one chunk by chunk (the `cloudflare` cog, #1681): `Text` and `Binary` as their bytes, a `Stream`'s procedure run into memory, in a task of its own. `timeout` bounds the time between non-empty writes: from the start to the first, then from each to the next; when it passes, the procedure is cancelled and `to_bytes` raises `Task::Timeout`. The whole is the host's to bound (the maintainer's decision on #1681). This is stricter than the server, which leaves the time between writes unbounded: a procedure that pauses longer than `timeout` times out here. Past `max_bytes`, for any body, it raises `BodyWriter::TooLarge`; the writer remembers an overflow, so it is raised even when the procedure rescued it from a write and returned (a procedure that then stalls or raises gives that timeout or exception instead).
+`Content#to_bytes(max_bytes:, timeout:)` gives a body whole, for a host that cannot send one chunk by chunk (#1681): `Text` and `Binary` as their bytes, a `Stream`'s procedure run into memory, in a task of its own. `timeout` bounds the time between non-empty writes: from the start to the first, then from each to the next; when it passes, the procedure is cancelled and `to_bytes` raises `Task::Timeout`. The whole is the host's to bound (the maintainer's decision on #1681). This is stricter than the server, which leaves the time between writes unbounded: a procedure that pauses longer than `timeout` times out here. Past `max_bytes`, for any body, it raises `BodyWriter::TooLarge`; the writer remembers an overflow, so it is raised even when the procedure rescued it from a write and returned (a procedure that then stalls or raises gives that timeout or exception instead).
+
+`Content#send_to(sink, timeout:)` gives a body piece by piece, for a host that can: `Text` and `Binary` as one piece, each write of a `Stream`'s procedure as one, run in the calling task. `timeout` bounds each piece, as the server's `write_timeout` does, not the time between two writes. It returns once the whole body was written; an exception of the procedure or the sink, or `Task::Timeout`, comes out, and a piece that failed raises even when the procedure rescued it (an `IOError` for a write cancelled by a `Task.timeout` of the procedure's own). So the host ends its body on return and cuts it on an exception.
 
 ## 5. The Server
 
@@ -345,11 +358,7 @@ module HTTP
     include Shareable
     abstract def refusal(req: Client::Request) -> String?
     abstract def round_trip(req: Client::Request) -> Answer
-    data Answer(status: Int, headers: Headers, body: Source?)
-    module Source
-      abstract def read -> Bytes                        # the next piece; empty at the end
-      abstract def close -> Void                        # given up before the end; must not wait
-    end
+    data Answer(status: Int, headers: Headers, body: Body::Source?)
     def self.install(transport: Transport) -> Void      # the program's, once
     def self.installed -> Transport?
   end
@@ -378,7 +387,7 @@ What the client adds to a request: `Host` (from the URL; a request's own is repl
 
 **Transports.** Where a program has no sockets, an `HTTP::Transport` sends the client's requests by the platform's own means (quarz#1787: the `cloudflare` cog's, over the `fetch` of Workers).
 - **Which one.** The client's own (`transport:`), else the program's (`HTTP::Transport.install`), else the client's connections. The program's is looked up at each request, so it serves clients made before it was installed, in a constant or by a library, and `HTTP.get`. It is installed once; a second `install` raises `ArgumentError`. It is for what the program runs on, not for a library.
-- **What std keeps:** redirects, `timeout`, `read_timeout`, `max_body_bytes`, `User-Agent`, tracing, and the response's `Body`. The transport is given a request without `Host`, `Content-Length` and `Transfer-Encoding`, its URL without user information and fragment, and answers with the status, the headers and a `Source` for the body, once the headers have come. The body is read as the program asks for it. A response dropped or closed before its body's end calls `Source#close`, once; `Response#close` does not read what is left first, as there is no connection to keep. The body's `size` is nil whatever `Content-Length` says, since a platform may have decoded the body; so it is the source that raises for a body cut short.
+- **What std keeps:** redirects, `timeout`, `read_timeout`, `max_body_bytes`, `User-Agent`, tracing, and the response's `Body`. The transport is given a request without `Host`, `Content-Length` and `Transfer-Encoding`, its URL without user information and fragment, and answers with the status, the headers and a `Body::Source` for the body, once the headers have come. The body is read as the program asks for it. A response dropped or closed before its body's end calls `Source#close`, once; `Response#close` does not read what is left first, as there is no connection to keep. The body's `size` is nil whatever `Content-Length` says, since a platform may have decoded the body; so it is the source that raises for a body cut short.
 - **Refusals.** `refusal` says why a request cannot be sent, before the first one (`ArgumentError`) and before each redirect's (`RedirectError`).
 - **Settings only connections can honour** raise `ArgumentError`, since ignoring them would drop a protection silently: `allow_address`, a `tls` whose roots, `min_version` or `verify` are not the defaults, and a `proxy` other than the environment's (one given with the environment's value cannot be told from it: it is not used, and nothing is raised). With `transport:` it is raised when the client is made, with the program's transport at each request.
 - **Settings without effect:** the environment's proxy, `connect_timeout`, `write_timeout`, `max_header_bytes`, `fast_fallback`, `max_idle_per_host`, `idle_timeout` and `tls`'s `alpn`. `read_timeout` bounds sending the request and waiting for the response's headers, together, and each read of the body.
