@@ -1406,11 +1406,11 @@ fn two_live_registers_sharing_are_found() {
     let heap = quarz_ir::live::heap_possible(f, &module.world.methods);
     let live = quarz_ir::live::liveness(f);
     // Two registers of one kind live at once.
-    let (a, b) = live
-        .iter()
-        .flatten()
+    let points = (0..f.blocks.len()).flat_map(|b| (0..live.points(b)).map(move |i| (b, i)));
+    let (a, b) = points
+        .map(|(b, i)| live.at(b, i))
         .find_map(|at| {
-            let regs: Vec<u32> = (0..f.nregs).filter(|r| at[*r as usize]).collect();
+            let regs: Vec<u32> = (0..f.nregs).filter(|r| at.has(*r)).collect();
             regs.iter().find_map(|a| {
                 regs.iter()
                     .find(|b| a < *b && heap[*a as usize] == heap[**b as usize])

@@ -371,10 +371,8 @@ impl<'a> FnBuilder<'a> {
             for (b, i, v, span) in std::mem::take(&mut self.drain_calls) {
                 // (Not live after the call: nothing reads the local again
                 // before it is written.)
-                if live
-                    .get(b as usize)
-                    .and_then(|blk| blk.get(i + 1))
-                    .is_some_and(|after| !after.get(v as usize).copied().unwrap_or(true))
+                if v < self.func.nregs
+                    && (live.try_at(b as usize, i + 1)).is_some_and(|after| !after.has(v))
                 {
                     self.lw
                         .drain_warnings

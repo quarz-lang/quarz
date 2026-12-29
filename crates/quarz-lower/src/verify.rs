@@ -1814,7 +1814,7 @@ impl Checker<'_> {
                     ..
                 } = inst
                 {
-                    if live[h.block as usize][0][*dst as usize] {
+                    if live.get(h.block as usize, 0, *dst) {
                         self.report(
                             bi,
                             Some(ii),
@@ -2017,7 +2017,7 @@ impl Checker<'_> {
     fn read_once(&mut self) {
         let f = self.f;
         let borrowed = quarz_ir::live::borrowed_regs(f);
-        let mut live: Option<Vec<Vec<Vec<bool>>>> = None;
+        let mut live: Option<quarz_ir::live::Liveness> = None;
         for (bi, blk) in f.blocks.iter().enumerate() {
             for (ii, inst) in blk.insts.iter().enumerate() {
                 match inst {
@@ -2068,7 +2068,7 @@ impl Checker<'_> {
                         dst, unused: true, ..
                     } => {
                         let live = live.get_or_insert_with(|| quarz_ir::live::liveness(f));
-                        if live[bi][ii + 1][*dst as usize] {
+                        if live.get(bi, ii + 1, *dst) {
                             self.report(
                                 bi,
                                 Some(ii),
@@ -2198,11 +2198,12 @@ impl Checker<'_> {
         // The array holds the element wherever the element is live.
         let live = quarz_ir::live::liveness(f);
         for (bi, blk) in f.blocks.iter().enumerate() {
-            for (ii, here) in live[bi].iter().enumerate() {
+            for ii in 0..live.points(bi) {
+                let here = live.at(bi, ii);
                 let inst = blk.insts.get(ii);
                 for (e, a) in arrays.iter().enumerate() {
                     let Some(a) = *a else { continue };
-                    if !here[e] {
+                    if !here.has(e as Reg) {
                         continue;
                     }
                     let changes = inst.is_some_and(|i| {
@@ -2210,7 +2211,7 @@ impl Checker<'_> {
                             || matches!(i, Inst::ArrayPush { arr, .. } if *arr == a)
                             || matches!(i, Inst::OwnedCall { recv: quarz_ir::VarLoc::Reg(r), .. } if *r == a)
                     });
-                    if !here[a as usize] || changes {
+                    if !here.has(a) || changes {
                         let inst = (ii < blk.insts.len()).then_some(ii);
                         self.report(
                             bi,
@@ -2534,19 +2535,16 @@ pub fn regshare(old: &Function, new: &Function, map: &[Reg], world: &RtWorld) ->
                     })
                     .collect();
                 for r in 0..old.nregs {
-                    if live[bi][i][r as usize]
-                        && cleared.contains(&m(r))
-                        && !old_cleared.contains(&r)
-                    {
+                    if live.get(bi, i, r) && cleared.contains(&m(r)) && !old_cleared.contains(&r) {
                         report(bi, format!("clears r{} (r{r}), live after it", m(r)));
                     }
                 }
-                for k in start..i {
-                    let Inst::ClearRegs { from, to } = ob.insts[k] else {
+                for (k, inst) in ob.insts.iter().enumerate().take(i).skip(start) {
+                    let Inst::ClearRegs { from, to } = *inst else {
                         continue;
                     };
                     for r in from..to {
-                        let kept = live[bi][k + 1][r as usize] || heap[r as usize];
+                        let kept = live.get(bi, k + 1, r) || heap[r as usize];
                         if kept && !cleared.contains(&m(r)) {
                             report(bi, format!("no longer clears r{r} (now r{})", m(r)));
                         }
@@ -2650,10 +2648,10 @@ pub fn regshare(old: &Function, new: &Function, map: &[Reg], world: &RtWorld) ->
         let handler = ob
             .handler
             .filter(|_| !ob.insts.is_empty())
-            .map(|h| &live[h.block as usize][0]);
+            .map(|h| live.at(h.block as usize, 0));
         let at = |k: usize| -> Vec<Reg> {
             (0..old.nregs)
-                .filter(|r| live[bi][k][*r as usize] || handler.is_some_and(|l| l[*r as usize]))
+                .filter(|r| live.get(bi, k, *r) || handler.is_some_and(|l| l.has(*r)))
                 .collect()
         };
         let unwritten = |k: usize, r: Reg| !written.has(bi, k, r);
@@ -2684,7 +2682,7 @@ pub fn regshare(old: &Function, new: &Function, map: &[Reg], world: &RtWorld) ->
             let writes: Vec<Reg> = match inst {
                 // A clear writes only what it keeps.
                 Inst::ClearRegs { from, to } => (*from..*to)
-                    .filter(|r| live[bi][k + 1][*r as usize] || heap[*r as usize])
+                    .filter(|r| live.get(bi, k + 1, *r) || heap[*r as usize])
                     .collect(),
                 _ => inst.defs().to_vec(),
             };
