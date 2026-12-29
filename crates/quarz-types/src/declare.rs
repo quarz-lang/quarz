@@ -1450,8 +1450,11 @@ impl<'ast> Declarer<'ast> {
         self.check_json_hooks(None);
         self.mark_includer_methods(&modules);
         self.check_extensions_kept_blocks();
-        self.check_kept_block_pairs();
-        self.check_visibility_pairs(None);
+        // (The two rules over dispatch pairs read one list, made once:
+        // the first only reports, so the second sees the same world.)
+        let pairs = dispatch_pairs(&self.world);
+        self.check_kept_block_pairs(&pairs);
+        self.check_visibility_pairs(None, &pairs);
         self.check_extensions_overrides();
         self.check_extensions_duplicates();
         self.check_extensions_deinitialize();
@@ -6058,7 +6061,7 @@ impl<'ast> Declarer<'ast> {
     /// takes no block, docs/14 §5). The other half of the rule, an
     /// extension's own method merely hiding another, is bound statically,
     /// never dispatched: `check_extensions_kept_blocks`.
-    fn check_kept_block_pairs(&mut self) {
+    fn check_kept_block_pairs(&mut self, pairs: &[DispatchPair]) {
         let w = &self.world;
         // (An instance `initialize` is never dispatched in the place of
         // another; what `new` on `Self` reaches is
@@ -6073,7 +6076,7 @@ impl<'ast> Declarer<'ast> {
             .filter(|m| m.may_keep_block() && !(m.name == "initialize" && !m.singleton))
             .map(|m| m.id)
             .collect();
-        let sites = dispatch_pair_sites(w, |p| {
+        let sites = dispatch_pair_sites(w, pairs, |p| {
             keeping.contains(&p.by) && w.keeps_yielded_block(w.method(p.by), w.method(p.replaced))
         });
         let mut errors: Vec<(u32, Span, String)> = Vec::new();
@@ -6117,7 +6120,7 @@ impl<'ast> Declarer<'ast> {
     /// decided 2026-12-07, option 1; #1515's decision (i) its first case):
     /// a call typed by the replaced method's owner reaches the overrider
     /// from outside. Over every pair of the dispatch
-    /// (`dispatch_pair_sites`): a class's own method over a superclass's
+    /// (`dispatch_pairs`): a class's own method over a superclass's
     /// (with a body, or abstract) or a module's (a default or a
     /// requirement), on both sides; a module's method put over a
     /// superclass's by an `include`; an inherited method meeting a module's
@@ -6132,9 +6135,9 @@ impl<'ast> Declarer<'ast> {
     /// classes it reached): then over the pairs a generated method is in,
     /// reported at the statement (`Generated::by`). A pair is reported
     /// once (`World::visibility_said`).
-    fn check_visibility_pairs(&mut self, only: Option<&[ClassId]>) {
+    fn check_visibility_pairs(&mut self, only: Option<&[ClassId]>, pairs: &[DispatchPair]) {
         let w = &self.world;
-        let sites = dispatch_pair_sites(w, |p| {
+        let sites = dispatch_pair_sites(w, pairs, |p| {
             if w.visibility_said.contains(&(p.by, p.replaced)) {
                 return false;
             }
@@ -7228,7 +7231,8 @@ impl<'ast> Declarer<'ast> {
         // class and no include, and a method it generates takes no block,
         // docs/14 §5, so it makes no pair a method keeping its block is in.
         // The visibility rule does: a generated method has one, #1578.)
-        self.check_visibility_pairs(Some(&rechecked));
+        let pairs = dispatch_pairs(&self.world);
+        self.check_visibility_pairs(Some(&rechecked), &pairs);
     }
 
     fn check_conformance(&mut self, p: &PendingClass<'ast>) {
@@ -11086,18 +11090,13 @@ enum PairSite {
 }
 
 /// Every pair a dynamic dispatch can put one method in the place of
-/// another by, `World::dispatch_pairs_over` (the override table, the
+/// another by: `World::dispatch_pairs_over` (the override table, the
 /// include pairs of both sides, the class side's extension witnesses) and
 /// the witness record (an abstract method's dispatch,
-/// `World::witness_record`), those `keep` takes, each with where it is
-/// reported: at the method when the override table pairs it (its owner
-/// made it), else at the extension whose conformance it is, else at each
-/// class that has it and whose ancestors do not. The one walk of the rules
-/// over dispatch pairs (#1322's kept blocks, #1578's visibility).
-fn dispatch_pair_sites(
-    w: &World,
-    keep: impl Fn(&DispatchPair) -> bool,
-) -> Vec<(MethodId, MethodId, Vec<PairSite>)> {
+/// `World::witness_record`). Over every class of the world, the standard
+/// library's included: `resolve_headers` makes it once for the two rules
+/// it runs over it (the first step of #1329).
+fn dispatch_pairs(w: &World) -> Vec<DispatchPair> {
     let table = w.override_table();
     let mut all =
         w.dispatch_pairs_over(&table, &w.include_overrides(), &w.class_include_overrides());
@@ -11111,7 +11110,20 @@ fn dispatch_pair_sites(
             });
         }
     }
-    all.retain(|p| keep(p));
+    all
+}
+
+/// Those of `pairs` (`dispatch_pairs`) that `keep` takes, each with where
+/// it is reported: at the method when the override table pairs it (its
+/// owner made it), else at the extension whose conformance it is, else at
+/// each class that has it and whose ancestors do not. The one walk of the
+/// rules over dispatch pairs (#1322's kept blocks, #1578's visibility).
+fn dispatch_pair_sites(
+    w: &World,
+    pairs: &[DispatchPair],
+    keep: impl Fn(&DispatchPair) -> bool,
+) -> Vec<(MethodId, MethodId, Vec<PairSite>)> {
+    let all: Vec<DispatchPair> = pairs.iter().copied().filter(|p| keep(p)).collect();
     let mut keys: Vec<(MethodId, MethodId)> = all.iter().map(|p| (p.by, p.replaced)).collect();
     keys.sort();
     keys.dedup();
