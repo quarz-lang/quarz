@@ -17778,81 +17778,13 @@ impl Checker {
                         _ => {}
                     }
                 }
-                // In a module's macro, `self` is the class that includes
-                // the module (docs/14 §2), whose class object has the
-                // module's class methods: an implicit call finds them.
-                if cands.is_empty() && call.recv.is_none() && implicit_self {
-                    if let Some(own) = self.module_static_self(&self.env.self_type.clone()) {
-                        cands = self.world.lookup_methods(&own, name);
-                    }
-                }
-                // A function has no `self`: an implicit call in it finds
-                // functions only (docs/01 §2).
-                let self_methods = if call.recv.is_none()
-                    && implicit_self
-                    && self.in_outer_self != Some(expr.id)
-                    && self.function_self()
-                {
-                    std::mem::take(&mut cands)
-                } else {
-                    Vec::new()
-                };
-                // Top-level functions of the cog, then `Kernel`'s built-in
-                // functions, after the methods of `self` (docs/01 §1): one
-                // set of overloads, the first of each signature kept where
-                // it takes every call the later one takes (`World::hides`,
-                // #1653).
+                // What an implicit call's name may mean beside the receiver's
+                // methods: `implicit_candidates`.
+                let mut self_methods = Vec::new();
                 if call.recv.is_none() {
-                    let found = self.function_candidates(name);
-                    // (Then those the active `extension Kernel`s give,
-                    // #885: hidden only by a method of `self` that
-                    // `World::hides` them, so that two extensions' of one signature
-                    // reach `resolve_overloads`, which refuses them.)
-                    let given = self.extension_functions(name);
-                    let own = cands.len();
-                    for f in found {
-                        let fm = self.world.method(f.0);
-                        if !cands.iter().any(|(id, _)| {
-                            *id == f.0 || self.world.hides(self.world.method(*id), fm)
-                        }) {
-                            cands.push(f);
-                        }
-                    }
-                    // (A standard library module's function is of the
-                    // built-ins' kind: hidden by a method of `self` or a
-                    // function that `World::hides` it, an overload beside the
-                    // others, never ambiguous with them, #936.)
-                    let functions_end = cands.len();
-                    for g in given.iter().filter(|g| self.world.std_kernel_function(g.0)) {
-                        let gm = self.world.method(g.0);
-                        if !cands[..functions_end]
-                            .iter()
-                            .any(|(id, _)| self.world.hides(self.world.method(*id), gm))
-                        {
-                            cands.push(g.clone());
-                        }
-                    }
-                    let functions = cands.len();
-                    for g in given
-                        .into_iter()
-                        .filter(|g| !self.world.std_kernel_function(g.0))
-                    {
-                        let gm = self.world.method(g.0);
-                        if !cands[..own]
-                            .iter()
-                            .any(|(id, _)| self.world.hides(self.world.method(*id), gm))
-                        {
-                            cands.push(g);
-                        }
-                    }
-                    // (Over the functions `self`'s methods leave: one of
-                    // their signature hides both, #898.)
-                    self.function_ambiguity(
-                        name,
-                        cands[own..functions_end].first().map(|c| c.0),
-                        cands[functions..].first().map(|c| c.0),
-                        expr.span,
-                    );
+                    let outer = self.in_outer_self == Some(expr.id);
+                    (cands, self_methods) =
+                        self.implicit_candidates(name, cands, implicit_self, outer, expr.span);
                 }
                 if cands.is_empty() && !implicit_self {
                     if let Some(t) = self.check_bang_assign(expr, call, recv_ty, expected) {
@@ -18108,6 +18040,103 @@ impl Checker {
         names.sort();
         names.dedup();
         names
+    }
+
+    /// The candidates of a call of `name` written without a receiver:
+    /// `cands`, the methods the receiver it is checked on has of the name
+    /// (in a module's macro, when it has none, the module's class methods,
+    /// which the class that includes it has), then the functions, as one
+    /// set of overloads (docs/01 §1). It reports `function_ambiguity` at
+    /// `span`.
+    /// `implicit_self`: the call is on the implicit `self`; `outer`: it
+    /// is being checked again on an enclosing `self` (`in_outer_self`).
+    /// Also gives the methods of `self` a function's body cannot call,
+    /// which it leaves out (a function has no `self`). `check_call_on`'s
+    /// gathering of them; `::name` has its own (`check_function_call`).
+    #[allow(clippy::type_complexity)]
+    fn implicit_candidates(
+        &mut self,
+        name: &str,
+        mut cands: Vec<(MethodId, HashMap<TypeParamId, Type>)>,
+        implicit_self: bool,
+        outer: bool,
+        span: Span,
+    ) -> (
+        Vec<(MethodId, HashMap<TypeParamId, Type>)>,
+        Vec<(MethodId, HashMap<TypeParamId, Type>)>,
+    ) {
+        // In a module's macro, `self` is the class that includes
+        // the module (docs/14 §2), whose class object has the
+        // module's class methods: an implicit call finds them.
+        if cands.is_empty() && implicit_self {
+            if let Some(own) = self.module_static_self(&self.env.self_type.clone()) {
+                cands = self.world.lookup_methods(&own, name);
+            }
+        }
+        // A function has no `self`: an implicit call in it finds
+        // functions only (docs/01 §2).
+        let self_methods = if implicit_self && !outer && self.function_self() {
+            std::mem::take(&mut cands)
+        } else {
+            Vec::new()
+        };
+        // Top-level functions of the cog, then `Kernel`'s built-in
+        // functions, after the methods of `self` (docs/01 §1): one
+        // set of overloads, the first of each signature kept where
+        // it takes every call the later one takes (`World::hides`,
+        // #1653).
+        let found = self.function_candidates(name);
+        // (Then those the active `extension Kernel`s give,
+        // #885: hidden only by a method of `self` that
+        // `World::hides` them, so that two extensions' of one signature
+        // reach `resolve_overloads`, which refuses them.)
+        let given = self.extension_functions(name);
+        let own = cands.len();
+        for f in found {
+            let fm = self.world.method(f.0);
+            if !cands
+                .iter()
+                .any(|(id, _)| *id == f.0 || self.world.hides(self.world.method(*id), fm))
+            {
+                cands.push(f);
+            }
+        }
+        // (A standard library module's function is of the
+        // built-ins' kind: hidden by a method of `self` or a
+        // function that `World::hides` it, an overload beside the
+        // others, never ambiguous with them, #936.)
+        let functions_end = cands.len();
+        for g in given.iter().filter(|g| self.world.std_kernel_function(g.0)) {
+            let gm = self.world.method(g.0);
+            if !cands[..functions_end]
+                .iter()
+                .any(|(id, _)| self.world.hides(self.world.method(*id), gm))
+            {
+                cands.push(g.clone());
+            }
+        }
+        let functions = cands.len();
+        for g in given
+            .into_iter()
+            .filter(|g| !self.world.std_kernel_function(g.0))
+        {
+            let gm = self.world.method(g.0);
+            if !cands[..own]
+                .iter()
+                .any(|(id, _)| self.world.hides(self.world.method(*id), gm))
+            {
+                cands.push(g);
+            }
+        }
+        // (Over the functions `self`'s methods leave: one of
+        // their signature hides both, #898.)
+        self.function_ambiguity(
+            name,
+            cands[own..functions_end].first().map(|c| c.0),
+            cands[functions..].first().map(|c| c.0),
+            span,
+        );
+        (cands, self_methods)
     }
 
     /// The functions of a name the current file sees (docs/01 §1): the
