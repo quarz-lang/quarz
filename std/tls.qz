@@ -57,6 +57,20 @@ class TLSSocket < IO
   # The peer's certificate (DER), nil when it sent none (a server's peer
   # sends none: client certificates are not asked for).
   native def peer_certificate -> Bytes?
+  # The `tls-server-end-point` channel binding of the connection (RFC
+  # 5929), which ties an authentication made over it to the server's
+  # certificate (SCRAM's `-PLUS` mechanisms): the certificate (DER)
+  # hashed by the hash of its signature, by SHA-256 when that is MD5 or
+  # SHA-1. nil when the signature has no such hash (Ed25519, Ed448), has
+  # one that is not computed here (SHA-3, SHA-512/256, an algorithm not
+  # known) or has two (an RSASSA-PSS whose mask uses another), and on
+  # the server's side.
+  #
+  # ```quarz no_run
+  # tls = TLSSocket.connect(TCPSocket.new("db.example", 5433), "db.example")
+  # binding = tls.tls_server_end_point || raise("no channel binding for this certificate")
+  # ```
+  native def tls_server_end_point -> Bytes?
   # Whether the peer was authenticated by its certificate: false with
   # `verify: false` in the config, and on the server's side (no client
   # certificate is asked for).

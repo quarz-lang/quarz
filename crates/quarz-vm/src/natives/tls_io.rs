@@ -47,6 +47,9 @@ pub trait TlsSession: Send {
     fn alpn(&self) -> Option<Vec<u8>>;
     /// The peer's end-entity certificate (DER).
     fn peer_certificate(&self) -> Option<Vec<u8>>;
+    /// The `tls-server-end-point` binding (RFC 5929), on a client's
+    /// session.
+    fn tls_server_end_point(&self) -> Option<Vec<u8>>;
     /// The name the client sent (SNI), on a server's session.
     fn sni(&self) -> Option<String>;
 }
@@ -428,6 +431,13 @@ pub fn register(m: &mut super::Registry<NativeFn>) {
     native!(m, "TLSSocket#peer_certificate", |i, r, _| -> EvalResult {
         let der = tls_state(i, r)?.borrow().session.peer_certificate();
         Ok(der.map(Value::bytes).unwrap_or(Value::Nil))
+    });
+    native!(m, "TLSSocket#tls_server_end_point", |i,
+                                                  r,
+                                                  _|
+     -> EvalResult {
+        let binding = tls_state(i, r)?.borrow().session.tls_server_end_point();
+        Ok(binding.map(Value::bytes).unwrap_or(Value::Nil))
     });
     native!(m, "TLSSocket#verified?", |i, r, _| -> EvalResult {
         Ok(Value::Bool(tls_state(i, r)?.borrow().verified))

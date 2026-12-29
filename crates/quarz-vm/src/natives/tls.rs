@@ -223,6 +223,16 @@ impl TlsSession for Rustls {
             .map(|c| c.as_ref().to_vec())
     }
 
+    fn tls_server_end_point(&self) -> Option<Vec<u8>> {
+        match &self.0 {
+            // (The binding is the server's own certificate's, not the peer's.)
+            rustls::Connection::Server(_) => None,
+            rustls::Connection::Client(c) => {
+                super::tls_binding::tls_server_end_point(c.peer_certificates()?.first()?)
+            }
+        }
+    }
+
     fn sni(&self) -> Option<String> {
         match &self.0 {
             rustls::Connection::Server(c) => c.server_name().map(str::to_string),
