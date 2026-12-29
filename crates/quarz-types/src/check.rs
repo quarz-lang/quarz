@@ -1349,6 +1349,20 @@ enum DeadCall {
     Unreached,
 }
 
+/// The functions an explicit form names (`Checker::explicit_function_candidates`).
+enum ExplicitFunctions {
+    /// `Kernel.name`: the built-in functions of the name (one at least).
+    Kernel(Vec<(MethodId, HashMap<TypeParamId, Type>)>),
+    /// `Key.name`, `cog.name`: the public top-level `def`s of the name
+    /// of the library cog whose root module is `root` (none perhaps), and
+    /// whether it has others that are not public.
+    Cog {
+        root: ClassId,
+        public: Vec<(MethodId, HashMap<TypeParamId, Type>)>,
+        private: bool,
+    },
+}
+
 /// An entry of `Checker::table_journal`: a node's table and conflict
 /// flag before a change.
 #[derive(Debug, serde::Serialize, serde::Deserialize)]
@@ -15622,6 +15636,84 @@ impl Checker {
         }
     }
 
+    /// Whether a receiver is written as a constant path that ends in
+    /// `Kernel`.
+    fn written_kernel(recv: &Expr) -> bool {
+        matches!(&recv.kind, ExprKind::Const(path) if path.names.last().map(String::as_str) == Some("Kernel"))
+    }
+
+    /// The built-in `Kernel` functions named `name`.
+    /// (No `extension Kernel` declares a module method of a built-in
+    /// function's name: `Declarer::declare_method` refuses it.)
+    fn kernel_functions(&self, name: &str) -> Vec<(MethodId, HashMap<TypeParamId, Type>)> {
+        let kernel = self.world.builtin.kernel;
+        (self
+            .world
+            .lookup_methods(&Type::class(kernel), name)
+            .into_iter())
+        .filter(|(m, _)| {
+            let m = self.world.method(*m);
+            m.is_native && m.owner == kernel
+        })
+        .collect()
+    }
+
+    /// Which functions `recv.name` names where the receiver, written as a
+    /// constant path (or `cog`) and of type `rt`, makes it one of the two
+    /// explicit forms of a function (docs/01 §1, docs/10 §6): `Kernel`'s
+    /// built-in ones, or a library cog's top-level `def`s by its root
+    /// module. `None`: neither form, the name is looked up on the
+    /// receiver as any method. (Not asked for a `&.` call.)
+    fn explicit_function_candidates(
+        &self,
+        recv: &Expr,
+        rt: &Type,
+        name: &str,
+    ) -> Option<ExplicitFunctions> {
+        if !matches!(recv.kind, ExprKind::Const(_)) {
+            return None;
+        }
+        let Type::ClassObject(c, _) = rt else {
+            return None;
+        };
+        if *c == self.world.builtin.kernel && Self::written_kernel(recv) {
+            let cands = self.kernel_functions(name);
+            if !cands.is_empty() {
+                return Some(ExplicitFunctions::Kernel(cands));
+            }
+        }
+        if self.world.class(*c).cog.is_some() {
+            let (public, private) = self.cog_functions(*c, name);
+            let public = (public.into_iter())
+                .map(|m| (m, HashMap::default()))
+                .collect();
+            return Some(ExplicitFunctions::Cog {
+                root: *c,
+                public,
+                private,
+            });
+        }
+        None
+    }
+
+    /// What is said where a library cog (of root module `root`) has no
+    /// public function `name` and its module no method of the name:
+    /// `private`, it has one that is not public.
+    fn no_cog_function(&self, root: ClassId, name: &str, private: bool) -> String {
+        let module = self.world.class(root).name.clone();
+        if private {
+            format!("`{name}` is private to cog `{module}`; declare it `public def {name}`")
+        } else {
+            let names = self.cog_public_names(root);
+            let listed = if names.is_empty() {
+                "it has none".to_string()
+            } else {
+                format!("its public functions: {}", names.join(", "))
+            };
+            format!("no function `{name}` in cog `{module}` ({listed})")
+        }
+    }
+
     /// `Kernel.name(...)`: the built-in `Kernel` function, called as a
     /// function wherever it is written, a file's top-level `def` of the
     /// name notwithstanding (docs/01 §1). `None` for any other call.
@@ -15632,36 +15724,23 @@ impl Checker {
         expected: Option<&Type>,
     ) -> Option<Type> {
         let recv = call.recv.as_ref()?;
-        if !matches!(&recv.kind, ExprKind::Const(path) if path.names.last().map(String::as_str) == Some("Kernel"))
-        {
+        // (Asked before the receiver is checked, so that the receiver of
+        // any other call is checked once. Another name is a method of the
+        // module object, `Kernel.inspect`, found as usual.)
+        if !Self::written_kernel(recv) || self.kernel_functions(&call.name).is_empty() {
             return None;
         }
-        let kernel = self.world.builtin.kernel;
-        // (No `extension Kernel` declares a module method of a built-in
-        // function's name: `Declarer::declare_method` refuses it.)
-        let on = Type::class(kernel);
-        let cands: Vec<_> = self
-            .world
-            .lookup_methods(&on, &call.name)
-            .into_iter()
-            .filter(|(m, _)| {
-                let m = self.world.method(*m);
-                m.is_native && m.owner == kernel
-            })
-            .collect();
-        // (Another name is a method of the module object, `Kernel.inspect`,
-        // found as usual.)
-        if cands.is_empty() {
-            return None;
-        }
+        let on = Type::class(self.world.builtin.kernel);
         let rt = self.check_expr(recv, None);
         let rt = self.resolve(&rt);
-        if !matches!(rt, Type::ClassObject(c, _) if c == kernel) {
-            // A constant `Kernel` of another namespace: an ordinary call,
-            // whose receiver is checked again (a constant read, recorded
-            // the same).
+        // (Not `Kernel`'s: a constant `Kernel` of another namespace, an
+        // ordinary call, whose receiver is checked again (a constant read,
+        // recorded the same).)
+        let Some(ExplicitFunctions::Kernel(cands)) =
+            self.explicit_function_candidates(recv, &rt, &call.name)
+        else {
             return None;
-        }
+        };
         let t = self.resolve_overloads(expr, call, &on, cands, true, expected);
         // In a block checked once per type, the overload may differ
         // (`union_calls`, as for any call).
@@ -17384,36 +17463,25 @@ impl Checker {
                 // module `Foo` is (docs/10 §6), called as a function.
                 // (Written so: a constant path or `cog`, not a value of the
                 // module's type, which the call would not evaluate.)
-                let by_name = !call.safe_nav
-                    && call
-                        .recv
-                        .as_ref()
-                        .is_some_and(|r| matches!(r.kind, ExprKind::Const(_)));
-                if let Type::ClassObject(root, _) = recv_ty {
-                    if by_name && self.world.class(*root).cog.is_some() {
-                        let (public, private) = self.cog_functions(*root, name);
-                        if !public.is_empty() {
-                            cands = public
-                                .into_iter()
-                                .map(|m| (m, HashMap::default()))
-                                .collect();
-                        } else if cands.is_empty() {
-                            let module = self.world.class(*root).name.clone();
-                            let msg = if private {
-                                format!("`{name}` is private to cog `{module}`; declare it `public def {name}`")
-                            } else {
-                                let names = self.cog_public_names(*root);
-                                let listed = if names.is_empty() {
-                                    "it has none".to_string()
-                                } else {
-                                    format!("its public functions: {}", names.join(", "))
-                                };
-                                format!("no function `{name}` in cog `{module}` ({listed})")
-                            };
-                            self.error(msg, expr.span);
-                            self.check_args_blindly(call);
-                            return Type::Nothing;
-                        }
+                let by_name = match &call.recv {
+                    Some(r) if !call.safe_nav => {
+                        self.explicit_function_candidates(r, recv_ty, name)
+                    }
+                    _ => None,
+                };
+                if let Some(ExplicitFunctions::Cog {
+                    root,
+                    public,
+                    private,
+                }) = by_name
+                {
+                    if !public.is_empty() {
+                        cands = public;
+                    } else if cands.is_empty() {
+                        let msg = self.no_cog_function(root, name, private);
+                        self.error(msg, expr.span);
+                        self.check_args_blindly(call);
+                        return Type::Nothing;
                     }
                 }
                 // An implicit call finds a method of `self` first (its
