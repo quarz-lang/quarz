@@ -737,10 +737,9 @@ struct Trial {
     /// `Checker::last_winner` and `last_tied` as they stood, for a trial
     /// `Checker::attempt` began with `LastFitIs::Saved`, put back when it
     /// is undone. At its start `last_tied` is taken (the trial starts
-    /// with none) and `last_winner` is copied and left as it is, as the
-    /// sites that saved the two by hand did. `None` for an attempt with
-    /// `LastFitIs::Left` and for the trials begun otherwise, whose sites
-    /// save the two by hand or do not save them.
+    /// with none) and `last_winner` is copied and left as it is. `None`
+    /// for an attempt with `LastFitIs::Left` and for the trials begun
+    /// otherwise, none of which saves the two.
     last: Option<LastFit>,
     oracle: trial_oracle::OracleMark,
 }
@@ -760,6 +759,17 @@ enum LastFitIs {
     /// (`trial_oracle`'s `last_winner`): a site that passes this is one
     /// of those it lists (`check_for`).
     Left,
+}
+
+/// Whether a trial saves the flow state (`Checker::attempt`): `Trial`'s
+/// two ways to begin.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FlowIs {
+    /// Saved (`Checker::trial_begin`), and put back by `trial_undo`.
+    Saved,
+    /// Not saved (`Checker::trial_begin_records`), for a check that
+    /// checks no expression: undone by `trial_undo_records` alone.
+    NotSaved,
 }
 
 /// A check that may be given up, once it ran (`Checker::attempt`): what
@@ -9441,9 +9451,18 @@ impl Checker {
 
     /// Run `check` as a check that may be given up (`Attempt`): the one
     /// way to try, for the sites #2227 has moved to it. The trial saves
-    /// the flow state, and the last fit when `last` says so.
-    fn attempt<T>(&mut self, last: LastFitIs, check: impl FnOnce(&mut Self) -> T) -> Attempt<T> {
-        let mut trial = self.trial_begin();
+    /// the last fit when `last` says so, and the flow state when `flow`
+    /// does.
+    fn attempt<T>(
+        &mut self,
+        last: LastFitIs,
+        flow: FlowIs,
+        check: impl FnOnce(&mut Self) -> T,
+    ) -> Attempt<T> {
+        let mut trial = match flow {
+            FlowIs::Saved => self.trial_begin(),
+            FlowIs::NotSaved => self.trial_begin_records(),
+        };
         if last == LastFitIs::Saved {
             trial.last = Some((self.last_winner, self.last_tied.take()));
         }
@@ -11583,7 +11602,7 @@ impl Checker {
             let ambiguities = self.extension_ambiguities;
             // (The last fit is left as the `each` reading leaves it,
             // kept or undone, as before this was an attempt.)
-            let attempt = self.attempt(LastFitIs::Left, |c| {
+            let attempt = self.attempt(LastFitIs::Left, FlowIs::Saved, |c| {
                 c.check_expr(&f.each, None);
             });
             // (The errors shown at once alone fail the reading, as the
@@ -16537,20 +16556,29 @@ impl Checker {
         let values = std::iter::once(recv.clone())
             .chain(args.iter().cloned())
             .collect();
-        let trial = self.trial_begin_records();
-        let saved = std::mem::replace(&mut self.op_values, values);
-        let (mark, ndiag) = (trial.tables, trial.diags);
         let touched = self.touched.len();
-        let last = (self.last_winner, self.last_tied.take());
-        self.check_call_on(&probe, &call, recv, on_self, None);
+        // (The operands' values are put in place once the trial has
+        // begun, and the earlier ones are what the attempt returns.)
+        let attempt = self.attempt(LastFitIs::Saved, FlowIs::NotSaved, |c| {
+            let saved = std::mem::replace(&mut c.op_values, values);
+            c.check_call_on(&probe, &call, recv, on_self, None);
+            saved
+        });
+        let Attempt {
+            value: saved,
+            mark: reported,
+            trial,
+        } = attempt;
+        let mark = trial.tables;
         let found = match self.out.calls.remove(&id) {
             Some(CallTarget::Method { method }) => Some(method),
             _ => None,
         };
-        let errors: Vec<(u32, Diagnostic)> = self.diagnostics[ndiag..]
-            .iter()
-            .filter(|(_, d)| d.is_error())
-            .cloned()
+        // (The errors shown at once alone, as the scan of `diagnostics`
+        // this was, #2227's D1.)
+        let errors: Vec<(u32, Diagnostic)> = (self.errors_since(&reported))
+            .filter(|(store, _, _)| *store == Store::Diagnostics)
+            .map(|(_, file, d)| (file, d.clone()))
             .collect();
         // (Whether the resolution decided a type not decided yet, an
         // extension's bound met by binding `Array[?]`'s element: the
@@ -16571,7 +16599,6 @@ impl Checker {
         self.trial_undo_records(&trial);
         self.touched.truncate(touched);
         self.op_values = saved;
-        (self.last_winner, self.last_tied) = last;
         for n in std::iter::once(id)
             .chain(std::iter::once(OP_VALUE_ID))
             .chain((0..args.len()).map(|i| OP_VALUE_ID - 1 - i as NodeId))
@@ -28077,7 +28104,7 @@ impl Checker {
         };
         let cands = if cands.iter().any(|(k, _)| in_cycle(self, *k)) {
             let initish = m.name == "initialize" || (m.name == "deinitialize" && !m.singleton);
-            let attempt = self.attempt(LastFitIs::Saved, |c| {
+            let attempt = self.attempt(LastFitIs::Saved, FlowIs::Saved, |c| {
                 c.resolve_overloads_as(expr, &call, &self_ty, cands.clone(), true, None, initish);
             });
             // (The errors shown at once alone, as the scan of
@@ -28192,7 +28219,7 @@ impl Checker {
         cands: Vec<(MethodId, HashMap<TypeParamId, Type>)>,
         initish: bool,
     ) -> bool {
-        let attempt = self.attempt(LastFitIs::Saved, |c| {
+        let attempt = self.attempt(LastFitIs::Saved, FlowIs::Saved, |c| {
             let Some((args, vars)) = c.forwarding(expr.id, expr.span, call.block.is_none()) else {
                 return false;
             };
