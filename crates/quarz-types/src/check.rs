@@ -734,7 +734,30 @@ struct Trial {
     /// `None` for a trial that checks no expression
     /// (`Checker::trial_begin_records`).
     flow: Option<TrialState>,
+    /// `Checker::last_winner` and `last_tied` as they stood, for a trial
+    /// `Checker::attempt` began, put back when it is undone. At its
+    /// start `last_tied` is taken (the trial starts with none) and
+    /// `last_winner` is copied and left as it is, as the sites that
+    /// saved the two by hand did. `None` for the trials begun otherwise,
+    /// whose sites save the two by hand or leave them (#2227 step 2
+    /// moves them here site by site).
+    last: Option<LastFit>,
     oracle: trial_oracle::OracleMark,
+}
+
+/// `Checker::last_winner` and `Checker::last_tied`.
+type LastFit = (Option<(NodeId, MethodId)>, Option<(NodeId, Vec<MethodId>)>);
+
+/// A check that may be given up, once it ran (`Checker::attempt`): what
+/// it returned, where the errors stood before it, and its trial, not
+/// ended: the caller reads the errors it reported
+/// (`Checker::errors_since` of `mark`, filtered by their store at the
+/// call), then undoes the trial. (None is let stand yet: one that were
+/// would leave `last_tied` taken, `Trial::last`.)
+struct Attempt<T> {
+    value: T,
+    mark: ErrorMark,
+    trial: Trial,
 }
 
 impl Trial {
@@ -9396,8 +9419,20 @@ impl Checker {
             diags: self.diagnostics.len(),
             tables: self.table_mark(),
             flow: None,
+            last: None,
             oracle,
         }
+    }
+
+    /// Run `check` as a check that may be given up (`Attempt`): the one
+    /// way to try, for the sites #2227 has moved to it. The trial saves
+    /// the flow state, and the last fit (`Trial::last`).
+    fn attempt<T>(&mut self, check: impl FnOnce(&mut Self) -> T) -> Attempt<T> {
+        let mut trial = self.trial_begin();
+        trial.last = Some((self.last_winner, self.last_tied.take()));
+        let mark = self.error_mark();
+        let value = check(self);
+        Attempt { value, mark, trial }
     }
 
     /// The check that began at `t` never ran: what it inferred, reported,
@@ -9420,6 +9455,9 @@ impl Checker {
         self.infer.restore(t.infer.clone());
         self.truncate_diagnostics(t.diags);
         self.discard_tables(t.tables);
+        if let Some(last) = &t.last {
+            (self.last_winner, self.last_tied) = last.clone();
+        }
     }
 
     /// The second half of `trial_undo`, after the first: the flow state.
@@ -28136,27 +28174,27 @@ impl Checker {
         cands: Vec<(MethodId, HashMap<TypeParamId, Type>)>,
         initish: bool,
     ) -> bool {
-        let trial = self.trial_begin();
-        let reported = trial.diags;
-        let last = (self.last_winner, self.last_tied.take());
-        let fits = match self.forwarding(expr.id, expr.span, call.block.is_none()) {
-            Some((args, vars)) => {
-                let forwarded = Call {
-                    args,
-                    ..call.clone()
-                };
-                let saved = self.forward_vars.replace(vars);
-                self.resolve_overloads_as(expr, &forwarded, self_ty, cands, true, None, initish);
-                self.forward_vars = saved;
-                !self.diagnostics[reported..]
-                    .iter()
-                    .any(|(_, d)| d.is_error())
-            }
-            None => false,
-        };
+        let attempt = self.attempt(|c| {
+            let Some((args, vars)) = c.forwarding(expr.id, expr.span, call.block.is_none()) else {
+                return false;
+            };
+            let forwarded = Call {
+                args,
+                ..call.clone()
+            };
+            let saved = c.forward_vars.replace(vars);
+            c.resolve_overloads_as(expr, &forwarded, self_ty, cands, true, None, initish);
+            c.forward_vars = saved;
+            true
+        });
+        // (The errors shown at once alone fail it, as the scan of
+        // `diagnostics` this was: not a refusal deferred to the end, nor
+        // the error of a lazily checked body that a trial inside this one
+        // rescued, #2227's D1.)
+        let fits = attempt.value
+            && !(self.errors_since(&attempt.mark)).any(|(store, _, _)| store == Store::Diagnostics);
         self.out.forwards.remove(&expr.id);
-        (self.last_winner, self.last_tied) = last;
-        self.trial_undo(&trial, trial_oracle::Site::ForwardingResolves);
+        self.trial_undo(&attempt.trial, trial_oracle::Site::ForwardingResolves);
         fits
     }
 
