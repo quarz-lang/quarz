@@ -752,18 +752,23 @@ struct Trial {
     /// `None` for a trial that checks no expression
     /// (`Checker::trial_begin_records`).
     flow: Option<TrialState>,
-    /// `Checker::last_winner` and `last_tied` as they stood, for a trial
-    /// `Checker::attempt` began with `LastFitIs::Saved`, put back when it
-    /// is undone. At its start `last_tied` is taken (the trial starts
-    /// with none) and `last_winner` is copied and left as it is. `None`
+    /// `Checker::last_winner`, `last_tied` and `last_fits` as they stood,
+    /// for a trial `Checker::attempt` began with `LastFitIs::Saved`, put
+    /// back when it is undone. At its start `last_tied` and `last_fits`
+    /// are taken (the trial starts with none) and `last_winner` is
+    /// copied and left as it is. `None`
     /// for an attempt with `LastFitIs::Left` and for the trials begun
     /// otherwise, none of which saves the two.
     last: Option<LastFit>,
     oracle: trial_oracle::OracleMark,
 }
 
-/// `Checker::last_winner` and `Checker::last_tied`.
-type LastFit = (Option<(NodeId, MethodId)>, Option<(NodeId, Vec<MethodId>)>);
+/// `Checker::last_winner`, `Checker::last_tied` and `Checker::last_fits`.
+type LastFit = (
+    Option<(NodeId, MethodId)>,
+    Option<(NodeId, Vec<MethodId>)>,
+    Option<(NodeId, Vec<MethodId>)>,
+);
 
 /// What a trial does with the last fit (`Checker::attempt`): each site
 /// passes what it did before it was moved there. Making the sites agree
@@ -2327,6 +2332,18 @@ pub struct Checker {
     /// as the one chosen (a tie, whose first declared was taken): read
     /// by `resolve_pretyped` for the choice made as if known (#2063).
     last_tied: Option<(NodeId, Vec<MethodId>)>,
+    /// With `last_winner`, where the first declared fit took an argument
+    /// still being inferred (docs/01 §9, rule 4): every overload that
+    /// fitted that call. One of them chosen as if known is no difference
+    /// made by a type not yet known (`resolve_pretyped`, #2198).
+    last_fits: Option<(NodeId, Vec<MethodId>)>,
+    /// The call `resolve_pretyped` is choosing as if the undecided types
+    /// were known, for the length of that choice: for this node the
+    /// first-fit rule of an argument still being inferred (docs/01 §9,
+    /// rule 4) is not applied, so that the choice keeps its ranking and
+    /// ties for the comparison (#2198). Not the calls checked inside it,
+    /// which `World::undecided_passes` also covers.
+    as_if_known: Option<NodeId>,
     /// How many calls `extension_ambiguity` reported (#577): a `for` whose
     /// `each` form is ambiguous keeps that error rather than its fallback.
     extension_ambiguities: usize,
@@ -2571,6 +2588,8 @@ impl Checker {
             bare_refused_call: false,
             last_winner: None,
             last_tied: None,
+            last_fits: None,
+            as_if_known: None,
             extension_ambiguities: 0,
             self_news: Vec::new(),
             generated_news: Vec::new(),
@@ -9592,7 +9611,11 @@ impl Checker {
             FlowIs::NotSaved => self.trial_begin_records(),
         };
         if last == LastFitIs::Saved {
-            trial.last = Some((self.last_winner, self.last_tied.take()));
+            trial.last = Some((
+                self.last_winner,
+                self.last_tied.take(),
+                self.last_fits.take(),
+            ));
         }
         let mark = self.error_mark();
         let value = check(self);
@@ -9620,7 +9643,7 @@ impl Checker {
         self.truncate_diagnostics(t.diags);
         self.discard_tables(t.tables);
         if let Some(last) = &t.last {
-            (self.last_winner, self.last_tied) = last.clone();
+            (self.last_winner, self.last_tied, self.last_fits) = last.clone();
         }
     }
 
@@ -21382,6 +21405,7 @@ impl Checker {
         self.world.undecided_bound_seen.take();
         self.last_winner = None;
         self.last_tied = None;
+        self.last_fits = None;
         // (Each choice starts from the flow state the arguments run in.)
         let trial = self.trial_begin();
         let t = self.resolve_pretyped_once(
@@ -21405,6 +21429,12 @@ impl Checker {
         // and no annotation changes that.)
         let first_tied =
             (self.last_tied.take().filter(|t| t.0 == expr.id)).map_or(Vec::new(), |t| t.1);
+        // (What fitted it without knowing the type, where the first
+        // declared took an argument still being inferred: chosen as if
+        // known, one of these differs from the first choice by rule 4
+        // alone, not by the type not known here, #2198.)
+        let first_fits =
+            (self.last_fits.take().filter(|t| t.0 == expr.id)).map_or(Vec::new(), |t| t.1);
         // (A conditional extension's bound not known yet, rather than a
         // Shareable, #519: only when every refusal was such a bound.)
         let by_bounds = self.world.undecided_bound_refusals.get() - bound_refusals;
@@ -21417,7 +21447,9 @@ impl Checker {
         self.world.undecided_passes.set(true);
         self.last_winner = None;
         self.last_tied = None;
+        self.last_fits = None;
         self.trial_undo(&trial, trial_oracle::Site::FirstPass);
+        let deciding = self.as_if_known.replace(expr.id);
         self.resolve_pretyped_once(
             expr,
             call,
@@ -21428,11 +21460,13 @@ impl Checker {
             is_init,
             pre,
         );
+        self.as_if_known = deciding;
         self.world.undecided_passes.set(false);
         let known = self.last_winner.filter(|w| w.0 == expr.id).map(|w| w.1);
         // (The overloads that tie with it there: which of a tie is
         // "chosen" follows the order of the declarations, #2063.)
         let tied = (self.last_tied.take().filter(|t| t.0 == expr.id)).map_or(Vec::new(), |t| t.1);
+        self.last_fits = None;
         self.trial_undo(&trial, trial_oracle::Site::SecondPass);
         let t = self.resolve_pretyped_once(
             expr,
@@ -21451,12 +21485,14 @@ impl Checker {
             // The choice as if known is another method, or a tie that
             // holds another: whichever of a tie is declared first, the
             // call's method depends on the type not known here (decided
-            // on #2063: the error in every declaration order).
-            let other = if k != w {
-                Some(k)
-            } else {
-                (tied.into_iter()).find(|x| *x != w && !first_tied.contains(x))
-            };
+            // on #2063: the error in every declaration order). Not one
+            // that fitted the first choice too (decided on #2198).
+            let other = (k != w && !first_fits.contains(&k))
+                .then_some(k)
+                .or_else(|| {
+                    (tied.into_iter())
+                        .find(|x| *x != w && !first_tied.contains(x) && !first_fits.contains(x))
+                });
             let Some(k) = other else {
                 return t;
             };
@@ -22025,13 +22061,18 @@ impl Checker {
             }
             // An argument whose type is still to be inferred fits every
             // overload, binding it: the first that fits takes it, as the
-            // checks of the arguments cannot tell them apart.
-            if inferring {
+            // checks of the arguments cannot tell them apart. (Not in the
+            // choice made as if known, for the call being decided: its
+            // ranking and ties are what `resolve_pretyped` compares,
+            // #2198.)
+            let mut first_declared: Option<Vec<MethodId>> = None;
+            if inferring && self.as_if_known != Some(expr.id) {
                 let best_level = fits.iter().any(|f| !f.2);
                 if let Some(f) = fits.iter().find(|f| f.2 != best_level) {
                     winner = f.1;
                 }
                 rivals.clear();
+                first_declared = Some(fits.iter().map(|f| f.1).collect());
             }
             let t = match kept {
                 Some((of, ret, ..)) if winner == of => {
@@ -22058,6 +22099,7 @@ impl Checker {
             };
             self.last_winner = Some((expr.id, winner));
             self.last_tied = Some((expr.id, rivals.clone()));
+            self.last_fits = first_declared.map(|fits| (expr.id, fits));
             self.note_lexical_class_call(expr, call, recv_ty, winner);
             // (The pair named: among the tied methods, those no other of
             // them overrides.)
