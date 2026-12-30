@@ -12080,6 +12080,21 @@ impl Checker {
                 // alike, #1871.)
                 let rt = self.fresh_receiver(rt, name);
                 let all = self.world.lookup_methods(&rt, name);
+                // `Kernel.:puts`, `Key.:f`, `cog.:f` (#1980): the functions
+                // the call of the same form names
+                // (`explicit_function_candidates`), in place of the
+                // module object's methods; a cog without a public
+                // function of the name, as the call says it.
+                let all = match self.explicit_function_candidates(recv, &rt, name) {
+                    Some(ExplicitFunctions::Kernel(cands)) => cands,
+                    Some(ExplicitFunctions::Cog { public, .. }) if !public.is_empty() => public,
+                    Some(ExplicitFunctions::Cog { root, private, .. }) if all.is_empty() => {
+                        let msg = self.no_cog_function(root, name, private);
+                        self.error(msg, expr.span);
+                        return Type::Nothing;
+                    }
+                    _ => all,
+                };
                 // (`p .:double`, or a `.:double` that begins a line: the
                 // receiver's reference, as written (docs/01 §2); where the
                 // receiver has no such method, the error says how the
@@ -18034,7 +18049,13 @@ impl Checker {
         // Visibility, as a call's (#582): a private method only on
         // `self`, a protected one also from an instance of its
         // class.
-        let on_self = matches!(recv.kind, ExprKind::SelfRef);
+        // (`Kernel.:puts` names the built-in function, as the call
+        // `Kernel.puts` does: a function, private to no object.)
+        let on_self = matches!(recv.kind, ExprKind::SelfRef)
+            || matches!(
+                self.explicit_function_candidates(recv, &rt, name),
+                Some(ExplicitFunctions::Kernel(_))
+            );
         if m.visibility == quarz_syntax::ast::Visibility::Private && !on_self {
             self.error(
                 format!("`{name}` is private (in `.:{name}`): it is referenced only on `self`"),

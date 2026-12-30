@@ -2454,7 +2454,14 @@ impl<'a> FnBuilder<'a> {
                     }
                     _ => None,
                 };
-                let function = whose == Some(quarz_types::RefSelf::Function);
+                // (`Kernel.:puts`, `Key.:f`, `cog.:f`: a function named
+                // through a module; the mark, and the module object as a
+                // receiver the procedure does not use.)
+                let function = matches!(
+                    self.out.calls.get(&e.id),
+                    Some(CallTarget::Method { method })
+                        if self.world.reference_self(*method) == quarz_types::RefSelf::Function
+                );
                 let r = match whose {
                     Some(quarz_types::RefSelf::Function) => self.nil(),
                     Some(quarz_types::RefSelf::Kernel) => {

@@ -9648,6 +9648,39 @@ fn function_reference_and_the_self_it_reaches() {
     );
 }
 
+/// #1980: `Kernel.:name` names the built-in function, as the call
+/// `Kernel.name` does (`explicit_function_candidates`), beside a `def`
+/// of the name and from any `self`; by a reference's rules.
+#[test]
+fn kernel_reference_names_the_built_in() {
+    ok("def puts(s: Symbol)\nend\nf: () -> Void = Kernel.:puts\ng: (Symbol) -> Void = .:puts\nh: (String) -> Int = Kernel.:Integer\n");
+    ok("class C\n  def puts(x: Int) -> Int = x\n  def a -> () -> Void = Kernel.:puts\n  def b -> (Int) -> Int = .:puts\nend\n");
+    // (In a block with a receiver too: the module says whose it is.)
+    ok("class I\nend\nf = I.new.instance_exec { Kernel.:Integer }\nx: Int = f.call(\"1\")\n");
+    err(
+        "f = Kernel.:loop\n",
+        "requires a block, which a reference cannot give it (in `.:loop`)",
+    );
+    err(
+        "f = Kernel.:nope\n",
+        "undefined method `nope` for Type[Kernel]",
+    );
+    err(
+        "f = Kernel.:p\n",
+        "`p` has a type parameter of its own (`T`), which a reference cannot decide (in `.:p`)",
+    );
+    // (An `extension Object` method of a built-in's name, which the
+    // `Kernel` module object has as any object: the form names the
+    // built-in, as the call `Kernel.Integer("1")` does; before, the
+    // reference named the extension's.)
+    ok("module Loud\n  extension Object\n    def Integer(s: String) -> Symbol = :loud\n  end\nend\nusing Loud\nf: (String) -> Int = Kernel.:Integer\nx: Int = Kernel.Integer(\"1\")\n");
+    // (A value of the module's type is not the form, as for the call.)
+    err(
+        "k = Kernel\nf = k.:puts\n",
+        "undefined method `puts` for Type[Kernel]",
+    );
+}
+
 /// #1980 (A1, L1): after a value, `.:name` stays that value's reference,
 /// a space before it or at the start of the next line; where the value
 /// has no such method, the error says how the function's is written. The
