@@ -15778,6 +15778,11 @@ impl Checker {
         else {
             return None;
         };
+        // (`Kernel&.puts`: the module is never nil, judged where every
+        // `&.` is, #2264.)
+        if call.safe_nav {
+            self.note_safe_nav(expr.id, expr.span, &rt);
+        }
         let t = self.resolve_overloads(expr, call, &on, cands, true, expected);
         // In a block checked once per type, the overload may differ
         // (`union_calls`, as for any call).

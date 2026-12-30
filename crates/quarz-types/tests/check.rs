@@ -16068,6 +16068,26 @@ fn kernel_functions_by_name() {
         "`puts` is a built-in function: `Kernel.puts` always calls it; name the method otherwise",
     );
     ok("extension Kernel\n  def self.shout -> String = \"S\"\nend\nx: String = Kernel.shout");
+    // `&.` on the module, which is never nil, is refused as on any such
+    // receiver (#2264): a built-in, also beside a `def` of the name; a
+    // method of the module as before. Once, also in a block checked
+    // once per type and in an overload's search.
+    let never = "`&.` on a receiver that cannot be nil: write `.`";
+    err("Kernel&.puts(\"x\")", never);
+    err("::Kernel&.puts(\"x\")", never);
+    err("x = Kernel&.Integer(\"1\")", never);
+    err_at("[1, \"a\"].each { |v| Kernel&.puts(v.to_s) }", never, 1);
+    err_at(
+        "def foo(x: Int) -> Int = x\ndef foo(x: String) -> Int = 1\nfoo(Kernel&.Integer(\"1\"))",
+        never,
+        3,
+    );
+    err("def puts(s: String) -> Int = 1\nKernel&.puts(\"x\")", never);
+    err("Kernel&.inspect", never);
+    err(
+        "extension Kernel\n  def self.shout -> String = \"S\"\nend\nKernel&.shout",
+        never,
+    );
 }
 
 /// `Date(text)` and `Time(text)` are built-in functions (#932), and the
