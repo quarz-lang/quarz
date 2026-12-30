@@ -12048,72 +12048,8 @@ impl Checker {
                         }
                     }
                 }
-                if self.self_uses.len() > uses {
-                    let method = match self.out.calls.get(&expr.id) {
-                        Some(CallTarget::Method { method }) => Some(*method),
-                        _ => None,
-                    };
-                    for u in &mut self.self_uses[uses..] {
-                        if u.id == expr.id && u.method.is_none() {
-                            u.method = method;
-                        }
-                    }
-                }
                 self.check_dup(expr, call);
-                // `bump` in a `Task.spawn` block in a method of a mutable
-                // class: a call on the captured `self` (a call to a
-                // built-in `Kernel` function such as `puts`, or to a
-                // top-level `def`, does not use it; one an `extension
-                // Kernel` adds does).
-                // (A call that fell through to an enclosing `self` was
-                // checked where it bound it, `bind_outer_self`.)
-                if call.recv.is_none() && !self.out.outer_self_calls.contains(&expr.id) {
-                    // (On the method's own `self`: a use of it unless the
-                    // checker resolved a `Kernel` function or a function;
-                    // a call by name or by a table is one, #1423.)
-                    if self.own_self() {
-                        // (`raise` ends the path: the object goes nowhere.)
-                        let uses = !matches!(
-                            self.out.calls.get(&expr.id),
-                            Some(CallTarget::Method { method }) if self.world.takes_no_self(*method)
-                        ) && !matches!(
-                            self.out.calls.get(&expr.id),
-                            Some(CallTarget::Raise { .. })
-                        );
-                        if uses {
-                            let method = match self.out.calls.get(&expr.id) {
-                                Some(CallTarget::Method { method }) => Some(*method),
-                                _ => None,
-                            };
-                            let kind = crate::init::Leave::Call(call.name.clone(), method);
-                            self.note_leave(expr.span, Some(kind));
-                        }
-                    }
-                    if let Some(CallTarget::Method { method }) = self.out.calls.get(&expr.id) {
-                        let method = *method;
-                        if !self.world.takes_no_self(method) {
-                            let what = format!("calling `{}` uses `self`, which", call.name);
-                            self.check_task_self(&what, expr.span);
-                        } else if self.env.static_frame.is_some()
-                            && self.world.class(self.world.method(method).owner).kind
-                                == ClassKind::Main
-                        {
-                            // A function has no `self`: one compiled before
-                            // this file (of a cog or required file it
-                            // depends on) captures nothing; one of its own
-                            // is not compiled yet when the block runs
-                            // (docs/14 §8), also from a block with a
-                            // receiver inside the static block.
-                            let m = self.world.method(method).clone();
-                            if let Err(why) = self.static_stage(&m) {
-                                self.error(
-                                    format!("`{}` is a function of {why}, not yet compiled when `static(...)` runs: only functions of the cogs (or required files) this file depends on can be called here (docs/14 §8)", call.name),
-                                    expr.span,
-                                );
-                            }
-                        }
-                    }
-                }
+                self.implicit_self_reached(expr, &call.name, uses, call.recv.is_none());
                 t
             }
             MethodRef { recv, name } => {
@@ -17495,24 +17431,7 @@ impl Checker {
                 // itself; its arguments and block fall through as any,
                 // #336.)
                 if call.recv.is_none() && implicit_self && self.outer_recheck != Some(expr.id) {
-                    let falls = no_method
-                        && !self.env.receivers.is_empty()
-                        && self.in_outer_self != Some(expr.id);
-                    let fell = match falls {
-                        true => self.outer_self_for(name),
-                        false => None,
-                    };
-                    let fallen = fell.is_some();
-                    // The frame whose `self` is read: the hidden slot's, or
-                    // the one whose receiver block gave the current `self`.
-                    let (frame, self_ty) = match fell {
-                        Some((outer, k)) => (self.env.receivers[k].outer_frame, outer),
-                        None => {
-                            let own = self.env.receivers.last().map_or(0, |r| r.outer_frame + 1);
-                            (own, recv_ty.clone())
-                        }
-                    };
-                    self.note_self_use(expr.id, expr.span, name, frame, self_ty, fallen);
+                    self.implicit_self_answering(expr.id, expr.span, name, recv_ty, no_method);
                 }
                 if call.recv.is_none()
                     && implicit_self
@@ -17529,7 +17448,7 @@ impl Checker {
                             // (Its variables as they are before the call
                             // decides them, as for a written receiver.)
                             let vars = self.class_object_vars(&outer, call);
-                            self.bind_outer_self(expr, k);
+                            self.bind_outer_self(expr, name, k);
                             let outer_saved = self.in_outer_self.replace(expr.id);
                             let level_saved = self.outer_level.replace(k);
                             let recheck = self.outer_recheck.replace(expr.id);
@@ -19288,23 +19207,129 @@ impl Checker {
             })
     }
 
-    /// Route an implicit-self call to the `self` of receiver level `k`:
-    /// that function keeps its `self` in a hidden frame slot the block
-    /// reads like a captured variable.
-    fn bind_outer_self(&mut self, expr: &Expr, k: usize) {
+    /// What follows the check of a call for the `self` it reached
+    /// (`implicit`: written without a receiver): the method the check
+    /// chose is written into the `SelfUse` records it pushed (the ones
+    /// after `uses`); a call on the method's own `self` is a use of the
+    /// object (its leave, and its capture by a task's block), unless it
+    /// resolved to a function; a function of this file is not yet
+    /// compiled inside `static(...)`. (A call that fell through to an
+    /// enclosing `self` was checked where it bound it,
+    /// `bind_outer_self`.)
+    fn implicit_self_reached(&mut self, expr: &Expr, name: &str, uses: usize, implicit: bool) {
+        if self.self_uses.len() > uses {
+            let method = match self.out.calls.get(&expr.id) {
+                Some(CallTarget::Method { method }) => Some(*method),
+                _ => None,
+            };
+            for u in &mut self.self_uses[uses..] {
+                if u.id == expr.id && u.method.is_none() {
+                    u.method = method;
+                }
+            }
+        }
+        // `bump` in a `Task.spawn` block in a method of a mutable
+        // class: a call on the captured `self` (a call to a
+        // built-in `Kernel` function such as `puts`, or to a
+        // top-level `def`, does not use it; one an `extension
+        // Kernel` adds does).
+        // (A call that fell through to an enclosing `self` was
+        // checked where it bound it, `bind_outer_self`.)
+        if implicit && !self.out.outer_self_calls.contains(&expr.id) {
+            // (On the method's own `self`: a use of it unless the
+            // checker resolved a `Kernel` function or a function;
+            // a call by name or by a table is one, #1423.)
+            if self.own_self() {
+                // (`raise` ends the path: the object goes nowhere.)
+                let uses =
+                    !matches!(
+                        self.out.calls.get(&expr.id),
+                        Some(CallTarget::Method { method }) if self.world.takes_no_self(*method)
+                    ) && !matches!(self.out.calls.get(&expr.id), Some(CallTarget::Raise { .. }));
+                if uses {
+                    let method = match self.out.calls.get(&expr.id) {
+                        Some(CallTarget::Method { method }) => Some(*method),
+                        _ => None,
+                    };
+                    let kind = crate::init::Leave::Call(name.to_string(), method);
+                    self.note_leave(expr.span, Some(kind));
+                }
+            }
+            if let Some(CallTarget::Method { method }) = self.out.calls.get(&expr.id) {
+                let method = *method;
+                if !self.world.takes_no_self(method) {
+                    let what = format!("calling `{}` uses `self`, which", name);
+                    self.check_task_self(&what, expr.span);
+                } else if self.env.static_frame.is_some()
+                    && self.world.class(self.world.method(method).owner).kind == ClassKind::Main
+                {
+                    // A function has no `self`: one compiled before
+                    // this file (of a cog or required file it
+                    // depends on) captures nothing; one of its own
+                    // is not compiled yet when the block runs
+                    // (docs/14 §8), also from a block with a
+                    // receiver inside the static block.
+                    let m = self.world.method(method).clone();
+                    if let Err(why) = self.static_stage(&m) {
+                        self.error(
+                            format!("`{}` is a function of {why}, not yet compiled when `static(...)` runs: only functions of the cogs (or required files) this file depends on can be called here (docs/14 §8)", name),
+                            expr.span,
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    /// Which `self` answers `name` written without a receiver, on the
+    /// current `self` of type `recv_ty` (`no_method`: it has no method of
+    /// the name): the current one (`None`), or, inside a block with a
+    /// receiver that has none, the innermost enclosing `self` that has
+    /// one, with its receiver level (`outer_self_for`). Records the use
+    /// of that `self` (`note_self_use`), which the block's other checks
+    /// are compared by.
+    fn implicit_self_answering(
+        &mut self,
+        id: NodeId,
+        span: Span,
+        name: &str,
+        recv_ty: &Type,
+        no_method: bool,
+    ) -> Option<(Type, usize)> {
+        let falls = no_method && !self.env.receivers.is_empty() && self.in_outer_self != Some(id);
+        let fell = match falls {
+            true => self.outer_self_for(name),
+            false => None,
+        };
+        let fallen = fell.is_some();
+        // The frame whose `self` is read: the hidden slot's, or
+        // the one whose receiver block gave the current `self`.
+        let (frame, self_ty) = match fell.clone() {
+            Some((outer, k)) => (self.env.receivers[k].outer_frame, outer),
+            None => {
+                let own = self.env.receivers.last().map_or(0, |r| r.outer_frame + 1);
+                (own, recv_ty.clone())
+            }
+        };
+        self.note_self_use(id, span, name, frame, self_ty, fallen);
+        fell
+    }
+
+    /// Route an implicit-self call of `name` (or a reference to it) to
+    /// the `self` of receiver level `k`: that function keeps its `self`
+    /// in a hidden frame slot the block reads like a captured variable.
+    fn bind_outer_self(&mut self, expr: &Expr, name: &str, k: usize) {
         // (The `self` it reaches is the method's own: the outermost
         // receiver's outer `self`, or in a block lifted to a method
         // (`def_initialize`), the `self` of that block, as `own_self`.)
         let own = self.object_level() == Some(k);
         if own {
-            if let ExprKind::Call(call) = &expr.kind {
-                let method = match self.out.calls.get(&expr.id) {
-                    Some(CallTarget::Method { method }) => Some(*method),
-                    _ => None,
-                };
-                let kind = crate::init::Leave::Call(call.name.clone(), method);
-                self.note_leave(expr.span, Some(kind));
-            }
+            let method = match self.out.calls.get(&expr.id) {
+                Some(CallTarget::Method { method }) => Some(*method),
+                _ => None,
+            };
+            let kind = crate::init::Leave::Call(name.to_string(), method);
+            self.note_leave(expr.span, Some(kind));
         }
         let owner_frame = self.env.receivers[k].outer_frame;
         // The hidden slot is filled where that `self` is: by a task block
@@ -19318,10 +19343,6 @@ impl Checker {
             self.note_proc_use(id, true, false);
         }
         if k == 0 && self.in_function() {
-            let name = match &expr.kind {
-                ExprKind::Call(c) => c.name.clone(),
-                _ => String::new(),
-            };
             self.error(
                 format!("a function has no `self`: `{name}` is not a method of the block's receiver, and a function has none of its own to call it on"),
                 expr.span,
@@ -19334,10 +19355,6 @@ impl Checker {
         // is the `static def`'s to give.)
         let outside = |sf: usize| k == 0 || self.env.receivers[k - 1].outer_frame + 1 < sf;
         if self.env.static_frame.is_some_and(outside) {
-            let name = match &expr.kind {
-                ExprKind::Call(c) => c.name.clone(),
-                _ => String::new(),
-            };
             self.error(
                 format!(
                     "a block in `static(...)` captures nothing: calling `{name}` uses `self`, which is not a constant (docs/14 §8)"
@@ -19346,10 +19363,6 @@ impl Checker {
             );
         }
         if self.env.lifted_frame.is_some_and(|lf| owner_frame < lf) {
-            let name = match &expr.kind {
-                ExprKind::Call(c) => c.name.clone(),
-                _ => String::new(),
-            };
             self.error(
                 format!(
                     "`{name}` is a method of the enclosing `self`, which a block given to `def_method` cannot use: in the generated method, `self` is the receiver"
@@ -19369,10 +19382,6 @@ impl Checker {
             self.env.receivers[k - 1].outer_frame + 1
         };
         if self.env.task_frame.is_some_and(|tf| self_frame < tf) && !self.in_static_block() {
-            let name = match &expr.kind {
-                ExprKind::Call(c) => c.name.clone(),
-                _ => String::new(),
-            };
             let outer = self.resolve(&self.env.receivers[k].outer_self.clone());
             if !outer.has_vars() && !self.world.is_shareable(&outer) {
                 self.error(
