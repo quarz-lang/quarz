@@ -523,6 +523,32 @@ fn and_or_with_an_exit_narrow_after_them() {
     );
 }
 
+/// A default in the header of a `data` type or a variant is a default of
+/// the constructor's parameter: it runs before any field is stored, so
+/// reading a field there is a use of the object, as the bare name is
+/// (#2285). A class's field defaults run in order and read the fields
+/// before them.
+#[test]
+fn a_header_default_does_not_read_a_field_2285() {
+    let no = "a field's default cannot use the object";
+    for src in [
+        "data P = (a: Int = 5, b: Int = @a + 1)",
+        "data P = (a: Int? = 5, b: Int? = @a)",
+        "data P = (a: Int, b: Int = @a + 1)",
+        "data P = (a: Int = 5, b: Int = a + 1)",
+        "data P = (a: Int = 5, b: () -> Int = -> { @a })",
+        "data P = (a: Int = 5, b: Array[Int] = [1].map { |v| v + @a })",
+        "data P = (a: Int = @a)",
+        "data P = (a: Int = @b, b: Int = 1)",
+        "enum E\n  variant V(a: Int = 5, b: Int = @a + 1)\nend",
+        "enum E\n  variant V(a: Int = 5, b: Int = a + 1)\nend",
+    ] {
+        err(src, no);
+    }
+    ok("class C\n  @a: Int = 5\n  @b: Int = @a + 1\n  def initialize; end\nend");
+    ok("data P = (a: Int = 5, b: Int = 6)\nextension P\n  def s -> Int = @a + @b\nend");
+}
+
 #[test]
 fn code_that_may_run_later_reads_a_maybe_unassigned_local_as_nilable() {
     // #1536: a local declared on one branch may be unassigned where a

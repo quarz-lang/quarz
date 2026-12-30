@@ -68,6 +68,10 @@ pub(crate) struct InitScope {
     pub what: &'static str,
     /// Checking a field's default, where the object is not usable.
     pub in_default: bool,
+    /// Checking a default in the header of a `data` type or a variant: a
+    /// default of the constructor's parameter, run before any field is
+    /// stored, so that reading a field is a use of the object (#2285).
+    pub header_default: bool,
     /// The `super` calls seen, the `while` loops around, and the `rescue`
     /// clauses being checked (whether their `begin` body may have called
     /// `super`, and whether none was called on entering).
@@ -108,6 +112,7 @@ impl InitScope {
             own,
             what,
             in_default: false,
+            header_default: false,
             supers: 0,
             loops: 0,
             rescues: Vec::new(),
@@ -186,6 +191,9 @@ impl InitScope {
 
     /// A read of field `name` at `span`.
     pub fn read(&mut self, st: &St, name: &str, span: Span) {
+        if self.header_default {
+            return self.self_use(st, span);
+        }
         if self.required.contains(name)
             && st.as_ref().is_some_and(|s| !s.contains(name))
             && !self.reported.contains(&"read")

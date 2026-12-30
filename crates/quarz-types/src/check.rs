@@ -4317,6 +4317,7 @@ impl Checker {
                 let before = set_before.get(&f.name).cloned().unwrap_or_default();
                 let mut scope = InitScope::new(every.clone(), Default::default(), "initialize");
                 scope.in_default = true;
+                scope.header_default = matches!(class.kind, ClassKind::Data | ClassKind::Variant);
                 self.env.init = Some(scope);
                 self.env.init_st = Some(before.iter().cloned().collect());
                 self.env.initializer = Some(d.id);
