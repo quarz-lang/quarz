@@ -4255,9 +4255,12 @@ impl Checker {
                 }
             }
             // (What the defaults before one have shown of the fields: every
-            // default of an object runs, in this order, before any
+            // default of a class's object runs, in this order, before any
             // `initialize`, so a fact that holds where one ends holds
-            // where the next begins.)
+            // where the next begins. Not in the header of a `data` type
+            // or a variant, whose defaults are its constructor's
+            // parameters': one runs only for an argument left out.)
+            let in_order = class.kind == ClassKind::Class;
             let mut field_facts: HashMap<String, Type> = HashMap::default();
             for f in &class.fields {
                 let Some(d) = &f.default else {
@@ -4327,6 +4330,7 @@ impl Checker {
                 // is not kept: its variables end with the table.)
                 field_facts = std::mem::take(&mut self.env.ivar_narrow)
                     .into_iter()
+                    .filter(|_| in_order)
                     .map(|(name, t)| (name, self.infer.resolve(&t)))
                     .filter(|(_, t)| !t.has_vars())
                     .collect();

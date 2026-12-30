@@ -1,5 +1,5 @@
 # What a field's default shows of an immutable field holds in the later
-# defaults (#2281): every default of an object runs, in the order of the
+# defaults (#2281): every default of a class's object runs, in the order of the
 # declarations, the superclass's first, before any `initialize`, whether
 # or not a parameter of `initialize` then stores the field. So `@c`'s
 # default reads `@a` as the `Int` that `@b`'s default found.

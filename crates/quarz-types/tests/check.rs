@@ -781,9 +781,28 @@ fn definite_initialization() {
     // field.
     let narrowed = "  @b: Int = begin\n    raise \"nil\" if @a.nil?\n    @a + 1\n  end\n  @c: Int = @a + 2\nend\nC.new";
     ok(&format!("class C\n  @a: Int? = 5\n{narrowed}"));
-    err(
-        &format!("class C\n  var @a: Int? = 5\n{narrowed}"),
+    // (Not of a `var` field, nor in a subclass's defaults, nor in the
+    // header of a `data` type or a variant, whose defaults run only for
+    // the arguments left out.)
+    err_at(
+        "class C\n  var @a: Int? = 5\n  @b: Int = begin\n    raise \"nil\" if @a.nil?\n    1\n  end\n  @c: Int = @a + 2\nend\nC.new",
         "undefined method `+` for Nil",
+        7,
+    );
+    err_at(
+        "class P\n  @a: Int? = 5\n  @b: Int = begin\n    raise \"nil\" if @a.nil?\n    1\n  end\n  def initialize; end\nend\nclass C < P\n  @c: Int = @a + 2\nend\nC.new",
+        "undefined method `+` for Nil",
+        10,
+    );
+    err_at(
+        "data P = (a: Int? = 5, b: Int = begin\n  raise \"nil\" if @a.nil?\n  1\nend, c: Int = @a + 2)\nP.new(a: nil, b: 1)",
+        "undefined method `+` for Nil",
+        4,
+    );
+    err_at(
+        "enum S\n  variant V(a: Int? = 5, b: Int = begin\n    raise \"nil\" if @a.nil?\n    1\n  end, c: Int = @a + 2)\nend\nS::V.new(a: nil, b: 1)",
+        "undefined method `+` for Nil",
+        5,
     );
     // `raise` ends a path, as does a call of type `Nothing`.
     ok("class C\n  @x: Int\n  def initialize(v: Int)\n    if v > 0\n      @x = v\n    else\n      abort(\"neg\")\n    end\n    show\n  end\n  def show -> Void = p(@x)\nend\nC.new(1)");
