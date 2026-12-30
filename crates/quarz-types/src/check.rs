@@ -19208,14 +19208,16 @@ impl Checker {
     }
 
     /// What follows the check of a call for the `self` it reached
-    /// (`implicit`: written without a receiver): the method the check
-    /// chose is written into the `SelfUse` records it pushed (the ones
-    /// after `uses`); a call on the method's own `self` is a use of the
-    /// object (its leave, and its capture by a task's block), unless it
-    /// resolved to a function; a function of this file is not yet
-    /// compiled inside `static(...)`. (A call that fell through to an
-    /// enclosing `self` was checked where it bound it,
-    /// `bind_outer_self`.)
+    /// (`implicit`: written without a receiver). The method the check
+    /// chose is written into the `SelfUse` records the check pushed for
+    /// this node (those from index `uses` on that have none yet). Then,
+    /// for an implicit call that did not fall through to an enclosing
+    /// `self`: on the method's own `self`, the object's leave, unless the
+    /// call resolved to a function or to `raise`; for a method that
+    /// takes a `self` (the current one, a block's receiver too), its
+    /// capture by a task's block; for a function `static_stage` refuses
+    /// (one not yet compiled when the block runs), the refusal inside
+    /// `static(...)`.
     fn implicit_self_reached(&mut self, expr: &Expr, name: &str, uses: usize, implicit: bool) {
         if self.self_uses.len() > uses {
             let method = match self.out.calls.get(&expr.id) {
@@ -19304,8 +19306,8 @@ impl Checker {
         let fallen = fell.is_some();
         // The frame whose `self` is read: the hidden slot's, or
         // the one whose receiver block gave the current `self`.
-        let (frame, self_ty) = match fell.clone() {
-            Some((outer, k)) => (self.env.receivers[k].outer_frame, outer),
+        let (frame, self_ty) = match &fell {
+            Some((outer, k)) => (self.env.receivers[*k].outer_frame, outer.clone()),
             None => {
                 let own = self.env.receivers.last().map_or(0, |r| r.outer_frame + 1);
                 (own, recv_ty.clone())
@@ -19315,9 +19317,9 @@ impl Checker {
         fell
     }
 
-    /// Route an implicit-self call of `name` (or a reference to it) to
-    /// the `self` of receiver level `k`: that function keeps its `self`
-    /// in a hidden frame slot the block reads like a captured variable.
+    /// Route an implicit-self call of `name` to the `self` of receiver
+    /// level `k`: that function keeps its `self` in a hidden frame slot
+    /// the block reads like a captured variable.
     fn bind_outer_self(&mut self, expr: &Expr, name: &str, k: usize) {
         // (The `self` it reaches is the method's own: the outermost
         // receiver's outer `self`, or in a block lifted to a method
