@@ -1418,8 +1418,16 @@ enum TableUndo {
     KeptWithinCall(NodeId, bool),
     /// A call's fall-through to an enclosing `self` (`bind_outer_self`)
     /// before a check recorded one: in `outer_self_calls`, its depth, the
-    /// variable reference at its span.
-    OuterSelf(NodeId, Span, bool, Option<u32>, Option<VarRef>),
+    /// variable reference at its span, and the hidden slot of the frame
+    /// the `self` is read from (`Output::self_slots`, #2132).
+    OuterSelf(
+        NodeId,
+        Span,
+        bool,
+        Option<u32>,
+        Option<VarRef>,
+        (SelfOwner, Option<u32>),
+    ),
     /// An entry of `Checker::self_uses`, at this index.
     SelfUse(usize),
     /// A node marked in `Output::not_builtin`.
@@ -4681,7 +4689,11 @@ impl Checker {
                 TableUndo::Varied(id) => {
                     self.out.varied_types.remove(&id);
                 }
-                TableUndo::OuterSelf(id, span, was, depth, var) => {
+                TableUndo::OuterSelf(id, span, was, depth, var, (owner, slot)) => {
+                    match slot {
+                        Some(s) => self.out.self_slots.insert(owner, s),
+                        None => self.out.self_slots.remove(&owner),
+                    };
                     if !was {
                         self.out.outer_self_calls.remove(&id);
                     }
@@ -19702,6 +19714,7 @@ impl Checker {
             self.out.outer_self_calls.contains(&expr.id),
             self.out.outer_self_depths.get(&expr.id).copied(),
             self.out.var_refs.get(&expr.span).copied(),
+            (owner, self.out.self_slots.get(&owner).copied()),
         ));
         self.out.var_refs.insert(expr.span, VarRef { depth, slot });
         self.out.self_slots.insert(owner, slot);
