@@ -1115,6 +1115,11 @@ struct Env {
     /// (`Checker::forwarding`). (In the environment: a method checked on
     /// demand from a default has its own.)
     in_param_default: bool,
+    /// While a parameter's default is checked (a method's, or a block's
+    /// or lambda's keyword): the parameter's name and the names of the
+    /// parameters after it, which have no value yet when it runs and are
+    /// not in scope there (#2296). Their slots are hidden meanwhile.
+    unbound_params: Option<(usize, String, Vec<String>)>,
     /// ... given to a generating call on another class's `Meta::ClassDef`
     /// than the `static def`'s own `self`.
     next_block_foreign: bool,
@@ -2516,6 +2521,7 @@ impl Checker {
             next_block_init: false,
             next_block_keywords: false,
             in_param_default: false,
+            unbound_params: None,
             next_block_foreign: false,
             lifted_foreign: false,
         };
@@ -5826,6 +5832,7 @@ impl Checker {
             next_block_init: false,
             next_block_keywords: false,
             in_param_default: false,
+            unbound_params: None,
             next_block_foreign: false,
             lifted_foreign: false,
         }
@@ -6248,7 +6255,18 @@ impl Checker {
                 }
                 let expected = p.ty.subst(&self_subst);
                 let saved = std::mem::replace(&mut self.env.in_param_default, true);
-                let t = self.in_param_default(|c| match c.symbol_argument(d, &expected) {
+                // (The parameter and those after it are not bound yet.)
+                let unbound: Vec<(usize, String)> = (info.params.iter().enumerate())
+                    .skip(i)
+                    .filter(|(_, q)| q.kind != ParamKind::Block)
+                    .map(|(j, q)| (j, q.name.clone()))
+                    .collect();
+                for (j, name) in &unbound {
+                    let vars = &mut self.env.frames.last_mut().unwrap().vars;
+                    vars.rename(*j, format!("{name} (not bound yet)"));
+                }
+                let names = unbound.iter().map(|(_, n)| n.clone()).collect();
+                let t = self.in_param_default(names, |c| match c.symbol_argument(d, &expected) {
                     Ok(Some(t)) => t,
                     Err(why) => {
                         c.error(format!("the default of `{}`: {why}", p.name), d.span);
@@ -6256,6 +6274,10 @@ impl Checker {
                     }
                     Ok(None) => c.check_expr(d, Some(&expected)),
                 });
+                for (j, name) in unbound {
+                    let vars = &mut self.env.frames.last_mut().unwrap().vars;
+                    vars.rename(j, name);
+                }
                 self.env.in_param_default = saved;
                 if !self.coerce(&t, &expected) {
                     self.error(
@@ -9307,6 +9329,14 @@ impl Checker {
 
     fn declare_var(&mut self, name: &str, ty: Type, span: Span) -> VarRef {
         self.held(&ty);
+        // (In the default's own frame: a block's parameter there may
+        // take the name.)
+        let frames = self.env.frames.len();
+        if (self.env.unbound_params.as_ref()).is_some_and(|u| u.0 == frames) {
+            if let Some(msg) = self.unbound_param(name, true) {
+                self.error(msg, span);
+            }
+        }
         // In an argument of a call on a receiver of several types (#1548):
         // every declaring form comes here. A block's or a lambda's own
         // frame is deeper: its variables do not outlive it.
@@ -9524,6 +9554,7 @@ impl Checker {
             static_frame: _,
             lifted_foreign: _,
             in_param_default: _,
+            unbound_params: _,
             // Balanced: put back by the expression that changes it, on
             // every path (`decl_scope`'s slots are cut with the variables).
             receivers: _,
@@ -12000,7 +12031,9 @@ impl Checker {
                     t
                 }
                 None => {
-                    self.error(format!("undefined local variable `{name}`"), expr.span);
+                    let msg = (self.unbound_param(name, false))
+                        .unwrap_or_else(|| format!("undefined local variable `{name}`"));
+                    self.error(msg, expr.span);
                     Type::Nothing
                 }
             },
@@ -15166,7 +15199,9 @@ impl Checker {
                     t
                 }
                 None => {
-                    self.error(format!("undefined local variable `{name}`"), expr.span);
+                    let msg = (self.unbound_param(name, false))
+                        .unwrap_or_else(|| format!("undefined local variable `{name}`"));
+                    self.error(msg, expr.span);
                     return Type::Nothing;
                 }
             },
@@ -17738,7 +17773,12 @@ impl Checker {
                     return Type::Nothing;
                 }
                 if cands.is_empty() {
-                    let msg = if call.recv.is_none() && call.args.is_empty() && !call.has_parens {
+                    let unbound = (call.recv.is_none() && call.args.is_empty() && !call.has_parens)
+                        .then(|| self.unbound_param(name, false))
+                        .flatten();
+                    let msg = if let Some(msg) = unbound {
+                        msg
+                    } else if call.recv.is_none() && call.args.is_empty() && !call.has_parens {
                         format!(
                             "undefined local variable or method `{name}` for {}",
                             self.name(recv_ty)
@@ -26477,7 +26517,8 @@ impl Checker {
                 Some(_) => {}
             }
         }
-        for p in own {
+        let slots = self.reserve_keyword_params(&own);
+        for (i, p) in own.iter().enumerate() {
             let expected = kws.iter().find(|k| k.name == p.name).map(|k| k.ty.clone());
             if expected.is_none() && p.default.is_none() {
                 self.error(
@@ -26488,15 +26529,40 @@ impl Checker {
                     p.span,
                 );
             }
-            self.declare_keyword_param(p, expected.as_ref(), "block");
+            let later = own[i..].iter().map(|q| q.name.clone()).collect();
+            self.declare_keyword_param(p, expected.as_ref(), "block", slots[i], later);
         }
+    }
+
+    /// Give each of a block's or a lambda's keyword-only parameters its
+    /// slot, before any of their defaults is checked: the parameters hold
+    /// the frame's first slots in order, whatever a default declares
+    /// (`quarz_ir::keyword_slots`, #2298). Hidden until
+    /// `declare_keyword_param` binds each.
+    fn reserve_keyword_params(&mut self, own: &[&Param]) -> Vec<usize> {
+        own.iter()
+            .map(|p| {
+                let hidden = format!("{} (not bound yet)", p.name);
+                self.declare_var(&hidden, Type::Nothing, p.span).slot as usize
+            })
+            .collect()
     }
 
     /// Declare a block's or a lambda's keyword-only parameter `p`, typed
     /// by its annotation (which must take `expected`, the type a caller
     /// passes), else `expected`, else its default's type; its default is
     /// checked against that type.
-    fn declare_keyword_param(&mut self, p: &Param, expected: Option<&Type>, what: &str) -> Type {
+    ///
+    /// `slot`: the one `reserve_keyword_params` gave it; `unbound`: its
+    /// name and the later keywords', not in scope in its default.
+    fn declare_keyword_param(
+        &mut self,
+        p: &Param,
+        expected: Option<&Type>,
+        what: &str,
+        slot: usize,
+        unbound: Vec<String>,
+    ) -> Type {
         let annotated = p.ty.as_ref().and_then(|te| {
             let scope = self.env.scope.clone();
             self.resolve_type_expr(te, &scope)
@@ -26516,7 +26582,7 @@ impl Checker {
         }
         let mut t = annotated.or_else(|| expected.cloned());
         if let Some(d) = &p.default {
-            let dt = self.in_param_default(|c| c.check_expr(d, t.as_ref()));
+            let dt = self.in_param_default(unbound, |c| c.check_expr(d, t.as_ref()));
             match &t {
                 Some(t) => {
                     if !self.coerce(&dt, t) {
@@ -26538,7 +26604,10 @@ impl Checker {
             self.error(format!("{what} keyword `{}` needs a type", p.name), p.span);
             Type::Nothing
         });
-        self.declare_var(&p.name, t.clone(), p.span);
+        self.held(&t);
+        let vars = &mut self.env.frames.last_mut().unwrap().vars;
+        vars.list[slot].declared = t.clone();
+        vars.rename(slot, p.name.clone());
         t
     }
 
@@ -26547,10 +26616,22 @@ impl Checker {
     /// The locals it declares end with it (#2283), and the narrowings
     /// after it are the join of those before it and those where it ends
     /// (#2292), as after a block that runs during its call.
-    fn in_param_default(&mut self, check: impl FnOnce(&mut Self) -> Type) -> Type {
+    ///
+    /// `unbound`: the parameter's name, then those of the parameters
+    /// after it, whose slots the caller has hidden: none is in scope in
+    /// the default (#2296; `unbound_param` gives the errors).
+    fn in_param_default(
+        &mut self,
+        mut unbound: Vec<String>,
+        check: impl FnOnce(&mut Self) -> Type,
+    ) -> Type {
         let own_from = self.env.frames.last().unwrap().vars.len();
         let before = self.snapshot();
+        let of = unbound.remove(0);
+        let frames = self.env.frames.len();
+        let saved = self.env.unbound_params.replace((frames, of, unbound));
         let t = check(self);
+        self.env.unbound_params = saved;
         let vars = &mut self.env.frames.last_mut().unwrap().vars;
         for slot in own_from..vars.len() {
             if !vars.list[slot].name.contains(' ') {
@@ -26563,6 +26644,29 @@ impl Checker {
         }
         self.leave_block_in_place(&before, self.infer.resolve(&t).is_nothing());
         t
+    }
+
+    /// The error for `name` read (or, `assign`, assigned or declared) in a
+    /// parameter's default where `name` is that parameter or one after
+    /// it (`Env::unbound_params`).
+    fn unbound_param(&self, name: &str, assign: bool) -> Option<String> {
+        let (_, of, later) = self.env.unbound_params.as_ref()?;
+        let own = of == name;
+        if !own && !later.iter().any(|n| n == name) {
+            return None;
+        }
+        Some(match (assign, own) {
+            (false, true) => format!("`{name}` has no value yet in its own default"),
+            (false, false) => format!(
+                "`{name}` has no value yet in the default of `{of}`: a default reads only the parameters before it"
+            ),
+            (true, true) => {
+                format!("cannot assign `{name}` in its own default: the default's value becomes `{name}`")
+            }
+            (true, false) => format!(
+                "cannot assign `{name}` in the default of `{of}`: `{name}` is bound after this default runs"
+            ),
+        })
     }
 
     /// Make `recv` the `self` of the block being checked (nothing for
@@ -27370,13 +27474,24 @@ impl Checker {
         );
         let mut keywords = Vec::new();
         let mut i = 0;
+        let own: Vec<&Param> = (block.params.list.iter())
+            .filter(|p| p.kind == ParamKind::KeywordOnly)
+            .collect();
+        // (Reserved at the first keyword: after the positional ones.)
+        let mut slots: Option<Vec<usize>> = None;
         for p in &block.params.list {
             if p.kind == ParamKind::KeywordOnly {
                 let expected = expected_kws
                     .iter()
                     .find(|k| k.name == p.name)
                     .map(|k| k.ty.clone());
-                let ty = self.declare_keyword_param(p, expected.as_ref(), "lambda");
+                if slots.is_none() {
+                    slots = Some(self.reserve_keyword_params(&own));
+                }
+                let k = keywords.len();
+                let later = own[k..].iter().map(|q| q.name.clone()).collect();
+                let slot = slots.as_ref().unwrap()[k];
+                let ty = self.declare_keyword_param(p, expected.as_ref(), "lambda", slot, later);
                 keywords.push(ProcKw {
                     name: p.name.clone(),
                     ty,
