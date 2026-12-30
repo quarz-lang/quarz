@@ -777,10 +777,11 @@ fn definite_initialization() {
         "undefined local variable `n`",
     );
     // What a default showed of an immutable field holds in the next:
-    // every default runs, in order, before `initialize`. Not of a `var`
-    // field.
+    // every default runs, in order, before `initialize`; a subclass's
+    // default finds one of an inherited field for its next.
     let narrowed = "  @b: Int = begin\n    raise \"nil\" if @a.nil?\n    @a + 1\n  end\n  @c: Int = @a + 2\nend\nC.new";
     ok(&format!("class C\n  @a: Int? = 5\n{narrowed}"));
+    ok("class P\n  @a: Int? = 5\n  def initialize; end\nend\nclass C < P\n  @b: Int = begin\n    raise \"nil\" if @a.nil?\n    @a + 1\n  end\n  @c: Int = @a + 2\nend\nC.new");
     // (Not of a `var` field, nor in a subclass's defaults, nor in the
     // header of a `data` type or a variant, whose defaults run only for
     // the arguments left out.)

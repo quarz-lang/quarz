@@ -4328,12 +4328,13 @@ impl Checker {
                 self.finish_frame_types();
                 // (A fact whose type this default's inference left open
                 // is not kept: its variables end with the table.)
-                field_facts = std::mem::take(&mut self.env.ivar_narrow)
-                    .into_iter()
-                    .filter(|_| in_order)
-                    .map(|(name, t)| (name, self.infer.resolve(&t)))
-                    .filter(|(_, t)| !t.has_vars())
-                    .collect();
+                if in_order {
+                    field_facts = std::mem::take(&mut self.env.ivar_narrow)
+                        .into_iter()
+                        .map(|(name, t)| (name, self.infer.resolve(&t)))
+                        .filter(|(_, t)| !t.has_vars())
+                        .collect();
+                }
                 self.env = saved_env;
                 self.infer = saved_infer;
                 self.touched = saved_touched;
