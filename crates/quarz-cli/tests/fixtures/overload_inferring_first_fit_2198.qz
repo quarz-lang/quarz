@@ -1,0 +1,35 @@
+# An argument still being inferred takes the first declared overload
+# that fits (docs/01 §9, rule 4), where every overload fits without
+# knowing its type: `h` in both orders. Where one overload fits only
+# once the type is known (a Shareable is required) and the other is the
+# one chosen as if known as well, the call takes that other, in both
+# orders (#2198). A Shareable overload beaten, as if known, by one that
+# fitted at first is not taken: rule 4 chooses among those that fitted
+# (`t`).
+def h1(x: Object) -> String = "Object"
+def h1(x: Array[Int]) -> String = "Array"
+def h2(x: Array[Int]) -> String = "Array"
+def h2(x: Object) -> String = "Object"
+def s1(x: Shareable) -> String = "Shareable"
+def s1(x: Array[Int]) -> String = "Array"
+def s2(x: Array[Int]) -> String = "Array"
+def s2(x: Shareable) -> String = "Shareable"
+def t(x: Shareable) -> String = "Shareable"
+def t(x: Object) -> String = "Object"
+def t(x: Array[Int]) -> String = "Array"
+
+a = []
+puts h1(a)
+a = a.push(1)
+b = []
+puts h2(b)
+b = b.push(1)
+c = []
+puts s1(c)
+c = c.push(1)
+d = []
+puts s2(d)
+d = d.push(1)
+e = []
+puts t(e)
+e = e.push(1)

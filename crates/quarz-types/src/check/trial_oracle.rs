@@ -123,6 +123,8 @@ impl Checker {
             bare_refused_call,
             last_winner,
             last_tied,
+            last_fits,
+            as_if_known,
             extension_ambiguities,
             self_news,
             generated_news,
@@ -266,6 +268,8 @@ impl Checker {
         d.push(("bare_refused_call".into(), ordered(bare_refused_call)));
         d.push(("last_winner".into(), ordered(last_winner)));
         d.push(("last_tied".into(), ordered(last_tied)));
+        d.push(("last_fits".into(), ordered(last_fits)));
+        d.push(("as_if_known".into(), ordered(as_if_known)));
         d.push((
             "extension_ambiguities".into(),
             ordered(extension_ambiguities),
@@ -694,6 +698,16 @@ const EXEMPT: &[(&str, Why, &str)] = &[
             Site::CheckFor,
             Site::UnionPass,
             Site::SecondPass,
+        ]),
+        "set with `last_winner`, read by the expression's id",
+    ),
+    (
+        "last_fits",
+        Why::Meant(&[
+            Site::Candidate,
+            Site::KeptFit,
+            Site::CheckFor,
+            Site::UnionPass,
         ]),
         "set with `last_winner`, read by the expression's id",
     ),

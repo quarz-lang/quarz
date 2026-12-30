@@ -13464,6 +13464,81 @@ fn an_overload_is_not_dropped_for_a_type_not_yet_known() {
     ok("def g(x: Int) -> Int\n  1\nend\ndef g(x: Object) -> Int\n  2\nend\na = []\np g(a)");
 }
 
+/// An argument still being inferred takes the first declared overload
+/// that fits (docs/01 §9, rule 4), in the first choice; the choice as if
+/// known keeps its ranking, so an overload that fits only once the type
+/// is known and is then chosen, or tied with, is the annotation error in
+/// every order of the declarations (#2198). Overloads that all fit
+/// without knowing the type differ by rule 4 alone: no error, the first
+/// declared, as before.
+#[test]
+fn an_inferring_argument_does_not_hide_the_annotation_error_2198() {
+    let annotate = "which overload this call takes depends on a type not yet known here, which must be Shareable for f(x: Shareable) -> String";
+    let object = "def f(x: Object) -> String = \"O\"";
+    let shareable = "def f(x: Shareable) -> String = \"S\"";
+    let int = "def f(x: Int) -> String = \"I\"";
+    let array = "def f(x: Array[Int]) -> String = \"A\"";
+    let call = "a = []\np f(a)\na = a.push(1)";
+    for defs in [
+        vec![object, shareable],
+        vec![shareable, object],
+        vec![object, shareable, int],
+        vec![int, shareable, object],
+        vec![shareable, int, object],
+    ] {
+        let src = format!("{}\n{call}", defs.join("\n"));
+        let errors = diagnostics(&src);
+        assert_eq!(errors.len(), 1, "{src}: {errors:?}");
+        assert!(errors[0].contains(annotate), "{src}: {errors:?}");
+    }
+    // With the type written, no error in either order.
+    for defs in [[object, shareable], [shareable, object]] {
+        ok(&format!("{}\na: Array[Int] = []\np f(a)", defs.join("\n")));
+    }
+    // Every overload fits without knowing the type: rule 4, no error, in
+    // both orders (which runs is the first declared: the fixture).
+    for defs in [[object, array], [array, object]] {
+        ok(&format!("{}\n{call}", defs.join("\n")));
+    }
+    // The Shareable overload does not fit at first, and as if known the
+    // other, which did, is chosen: the method the call takes either way.
+    for defs in [[shareable, array], [array, shareable]] {
+        ok(&format!("{}\n{call}", defs.join("\n")));
+    }
+    // An overload that ties, as if known, with one that did not fit at
+    // first: the error, in both orders.
+    let enumerable = "def f(x: Enumerable[Int]) -> String = \"E\"";
+    for defs in [[enumerable, shareable], [shareable, enumerable]] {
+        let src = format!("{}\n{call}", defs.join("\n"));
+        let errors = diagnostics(&src);
+        assert_eq!(errors.len(), 1, "{src}: {errors:?}");
+        assert!(errors[0].contains(annotate), "{src}: {errors:?}");
+    }
+    // The Shareable overload fits only once the type is known and is
+    // then beaten by one that fitted at first: it is not taken, and rule
+    // 4 chooses among those that fitted (the first declared, `Object`'s:
+    // the fixture).
+    ok(&format!("{shareable}\n{object}\n{array}\n{call}"));
+    // A method, as a function.
+    let class = |defs: [&str; 2]| {
+        format!(
+            "class K\n  def initialize; end\n  {}\n  {}\nend\na = []\np K.new.f(a)\na = a.push(1)",
+            defs[0], defs[1]
+        )
+    };
+    for defs in [[object, shareable], [shareable, object]] {
+        let errors = diagnostics(&class(defs));
+        assert_eq!(errors.len(), 1, "{defs:?}: {errors:?}");
+        assert!(errors[0].contains(annotate), "{defs:?}: {errors:?}");
+    }
+    // A call in the block of the call being decided keeps rule 4 in the
+    // pass as if known: `g`'s first overload is refused (a Shareable not
+    // yet known), so the pass runs, and the block's `f(c)` must still
+    // take `Object`'s, an Int, in it: taking `Array[Int]`'s, a String,
+    // would fit `g`'s third overload and tie it as if known.
+    ok("def f(x: Object) -> Int = 1\ndef f(x: Array[Int]) -> String = \"s\"\ndef g(x: Shareable, &b: () -> Int) -> String = \"gS\"\ndef g(x: Array[Int], &b: () -> Int) -> String = \"gA\"\ndef g(x: Shareable, &b: () -> String) -> String = \"gS2\"\na = []\nc = []\np g(a) { f(c) }\na = a.push(1)\nc = c.push(1)");
+}
+
 /// Chosen again as if the type were known, two overloads may tie, and
 /// which of a tie is "chosen" is the first declared: compared with the
 /// first choice's winner, the verdict followed the order of the
@@ -13557,9 +13632,8 @@ fn a_tie_as_if_known_is_the_annotation_error_in_every_order_2063() {
             "{errors:?}"
         );
     }
-    // (Not covered by the decision, and order-dependent still: an
-    // argument still being inferred takes the first declared that fits,
-    // docs/01 §9 rule 4, #2198; a tie in the first choice, #2199.)
+    // (A tie in the first choice: #2199. An argument still being
+    // inferred: the next test.)
 }
 
 #[test]
