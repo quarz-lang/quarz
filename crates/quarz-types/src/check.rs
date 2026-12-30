@@ -6247,14 +6247,14 @@ impl Checker {
                 }
                 let expected = p.ty.subst(&self_subst);
                 let saved = std::mem::replace(&mut self.env.in_param_default, true);
-                let t = match self.symbol_argument(d, &expected) {
+                let t = self.in_param_default(|c| match c.symbol_argument(d, &expected) {
                     Ok(Some(t)) => t,
                     Err(why) => {
-                        self.error(format!("the default of `{}`: {why}", p.name), d.span);
+                        c.error(format!("the default of `{}`: {why}", p.name), d.span);
                         Type::Nothing
                     }
-                    Ok(None) => self.check_expr(d, Some(&expected)),
-                };
+                    Ok(None) => c.check_expr(d, Some(&expected)),
+                });
                 self.env.in_param_default = saved;
                 if !self.coerce(&t, &expected) {
                     self.error(
@@ -26515,7 +26515,7 @@ impl Checker {
         }
         let mut t = annotated.or_else(|| expected.cloned());
         if let Some(d) = &p.default {
-            let dt = self.check_expr(d, t.as_ref());
+            let dt = self.in_param_default(|c| c.check_expr(d, t.as_ref()));
             match &t {
                 Some(t) => {
                     if !self.coerce(&dt, t) {
@@ -26538,6 +26538,29 @@ impl Checker {
             Type::Nothing
         });
         self.declare_var(&p.name, t.clone(), p.span);
+        t
+    }
+
+    /// Check a parameter's default (`check` gives its type), of a method
+    /// or of a block's or lambda's keyword: it runs wholly or not at all.
+    /// The locals it declares end with it (#2283), and the narrowings
+    /// after it are the join of those before it and those where it ends
+    /// (#2292), as after a block that runs during its call.
+    fn in_param_default(&mut self, check: impl FnOnce(&mut Self) -> Type) -> Type {
+        let own_from = self.env.frames.last().unwrap().vars.len();
+        let before = self.snapshot();
+        let t = check(self);
+        let vars = &mut self.env.frames.last_mut().unwrap().vars;
+        for slot in own_from..vars.len() {
+            if !vars.list[slot].name.contains(' ') {
+                let hidden = format!(
+                    "{} (declared in a parameter's default)",
+                    vars.list[slot].name
+                );
+                vars.rename(slot, hidden);
+            }
+        }
+        self.leave_block_in_place(&before, self.infer.resolve(&t).is_nothing());
         t
     }
 
