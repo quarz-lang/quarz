@@ -26,7 +26,7 @@ rustc-hash = "2"
 # (`table_hasher`, #1124).
 siphasher = "1"
 chrono = "0.4"
-smallvec = "1"
+smallvec = "2"
 unicode-segmentation = "1"
 # `std/digest.qz` and `std/base64.qz`. `zeroize`: an HMAC key and the
 # hash states are cleared when dropped (#963), named here rather than
