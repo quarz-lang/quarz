@@ -4798,12 +4798,22 @@ impl World {
         if matches!(self.class(id).kind, ClassKind::Data | ClassKind::Variant) {
             return true;
         }
-        let needs = |f: &FieldInfo| !f.has_default() && !self.field_may_stay_nil(&f.ty);
+        let needs = |f: &FieldInfo| self.field_to_assign(id, f);
         if inherited {
             self.all_fields(id).iter().any(|(f, _)| needs(f))
         } else {
             self.class(id).fields.iter().any(needs)
         }
+    }
+
+    /// Whether an `initialize` of class `id` must assign its field `f`
+    /// (docs/01 §3): every field of a `data` type or a variant, whose
+    /// header defaults are the generated `initialize`'s parameters' and
+    /// run for no other `initialize` (#2300); otherwise one without a default (a
+    /// class's runs at allocation) whose type does not admit `nil`.
+    pub fn field_to_assign(&self, id: ClassId, f: &FieldInfo) -> bool {
+        matches!(self.class(id).kind, ClassKind::Data | ClassKind::Variant)
+            || !f.has_default() && !self.field_may_stay_nil(&f.ty)
     }
 
     /// Fields of a class including inherited ones, superclass fields first.

@@ -4149,9 +4149,8 @@ impl Checker {
         }
     }
 
-    /// The fields `initialize` must assign (see `init`): every field and
-    /// the class's own ones whose declared type does not admit `nil`
-    /// and that have no default.
+    /// The fields `initialize` must assign (see `init`), all of them and
+    /// the class's own: those `World::field_to_assign` names.
     pub(crate) fn required_fields(
         &self,
         cid: ClassId,
@@ -4163,7 +4162,7 @@ impl Checker {
             .world
             .all_fields(cid)
             .into_iter()
-            .filter(|(f, _)| !f.has_default() && !self.world.field_may_stay_nil(&f.ty))
+            .filter(|(f, _)| self.world.field_to_assign(cid, f))
             .map(|(f, _)| f.name)
             .collect();
         let own = self
@@ -4171,7 +4170,7 @@ impl Checker {
             .class(cid)
             .fields
             .iter()
-            .filter(|f| !f.has_default() && !self.world.field_may_stay_nil(&f.ty))
+            .filter(|f| self.world.field_to_assign(cid, f))
             .map(|f| f.name.clone())
             .collect();
         (all, own)

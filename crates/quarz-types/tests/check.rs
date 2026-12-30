@@ -523,6 +523,45 @@ fn and_or_with_an_exit_narrow_after_them() {
     );
 }
 
+/// A `data` type's own `initialize` assigns every field of the header,
+/// one with a default too: the header's defaults are the generated
+/// `initialize`'s parameters' and run for no other `initialize` (#2300). A class's
+/// field defaults run at allocation: unchanged.
+#[test]
+fn a_data_types_own_initialize_assigns_every_header_field_2300() {
+    let not = |f: &str| format!("field `@{f}` is not assigned on every path through `initialize`");
+    err(
+        "data P(a: Int = 5, b: String = \"s\")\n  def initialize(s: String)\n    puts s\n  end\nend",
+        &not("a"),
+    );
+    err(
+        "data P(a: Int = 5, b: Int = 6)\n  def initialize(a: Int)\n    @a = a\n  end\nend",
+        &not("b"),
+    );
+    // A field whose type admits nil, and one overload of two.
+    err(
+        "data P(a: Int, b: Int? = nil)\n  def initialize(a: Int)\n    @a = a\n  end\nend",
+        &not("b"),
+    );
+    err(
+        "data P(a: Int, b: Int?)\n  def initialize(a: Int)\n    @a = a\n  end\nend",
+        &not("b"),
+    );
+    err(
+        "data P(a: Int = 5, b: Int = 6)\n  def initialize(a: Int)\n    @a = a\n  end\n  def initialize(a: Int, b: Int)\n    @a = a\n    @b = b\n  end\nend",
+        &not("b"),
+    );
+    // Its default has not run where the body reads the field.
+    err(
+        "data P(a: Int = 5, b: Int = 6)\n  def initialize(a: Int)\n    @a = a\n    @b = @b + 1\n  end\nend",
+        "field `@b` is read before it is assigned",
+    );
+    ok("data P(a: Int = 5, b: String = \"s\")\n  def initialize(s: String)\n    @a = s.size\n    @b = s\n  end\nend");
+    ok("data P(a: Int = 5, b: Int = 6)\n  def initialize(a: Int, b: Int)\n    @a = a\n    @b = b\n  end\nend\ndef f(p: P) -> P = p.with(b: 9)");
+    ok("data P = (a: Int = 5, b: Int? = nil)\ndef f -> P = P.new");
+    ok("class C\n  @a: Int = 5\n  @b: Int? = nil\n  def initialize; end\nend");
+}
+
 /// A default in the header of a `data` type or a variant is a default of
 /// the constructor's parameter: it runs before any field is stored, so
 /// reading a field there is a use of the object, as the bare name is
