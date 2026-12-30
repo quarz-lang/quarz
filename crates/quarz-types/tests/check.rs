@@ -9641,11 +9641,9 @@ fn function_reference_and_the_self_it_reaches() {
         "class A\n  @x: String\n  def initialize\n    f = .:show\n    f.call\n    @x = \"set\"\n  end\n  def show\n    puts @x\n  end\nend\n",
         "the object is used before field `@x` is assigned",
     );
-    // (A function of this file inside `static(...)`, as its call.)
-    err(
-        "def double(x: Int) -> Int = x * 2\nA = static([1, 2].map { |x| f = .:double; f.call(x) })\n",
-        "`double` is a function of this file, not yet compiled when `static(...)` runs",
-    );
+    // (A function of this file inside `static(...)`, as its call: it
+    // has no `self` and captures nothing, #2275.)
+    ok("def double(x: Int) -> Int = x * 2\nA = static([1, 2].map { |x| f = .:double; f.call(x) })\nB = static([1].map { |x| double(x) })\nC = static(double(3))\n");
     let refused = |name: &str| {
         format!("`.:{name}` cannot be written in a block with a receiver, where the name may be the receiver's, an enclosing `self`'s or a function: write a block that calls `{name}`, or name the object (`x.:{name}`)")
     };

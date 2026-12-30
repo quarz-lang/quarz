@@ -19382,9 +19382,8 @@ impl Checker {
     /// `self`: on the method's own `self`, the object's leave, unless the
     /// call resolved to a function or to `raise`; for a method that
     /// takes a `self` (the current one, a block's receiver too), its
-    /// capture by a task's block; for a function `static_stage` refuses
-    /// (one not yet compiled when the block runs), the refusal inside
-    /// `static(...)`.
+    /// capture by a task's block. (A function has no `self`: inside
+    /// `static(...)` it captures nothing, the file's own too, #2275.)
     fn implicit_self_reached(&mut self, expr: &Expr, name: &str, uses: usize, implicit: bool) {
         if self.self_uses.len() > uses {
             let method = match self.out.calls.get(&expr.id) {
@@ -19429,22 +19428,6 @@ impl Checker {
                 if !self.world.takes_no_self(method) {
                     let what = format!("calling `{}` uses `self`, which", name);
                     self.check_task_self(&what, expr.span);
-                } else if self.env.static_frame.is_some()
-                    && self.world.class(self.world.method(method).owner).kind == ClassKind::Main
-                {
-                    // A function has no `self`: one compiled before
-                    // this file (of a cog or required file it
-                    // depends on) captures nothing; one of its own
-                    // is not compiled yet when the block runs
-                    // (docs/14 §8), also from a block with a
-                    // receiver inside the static block.
-                    let m = self.world.method(method).clone();
-                    if let Err(why) = self.static_stage(&m) {
-                        self.error(
-                            format!("`{}` is a function of {why}, not yet compiled when `static(...)` runs: only functions of the cogs (or required files) this file depends on can be called here (docs/14 §8)", name),
-                            expr.span,
-                        );
-                    }
                 }
             }
         }
@@ -25316,9 +25299,10 @@ impl Checker {
         Ok(ret)
     }
 
-    /// `static(call)` (docs/14 §8): the call of a `static def`, of a
-    /// dependency, with constant receiver and arguments, whose result can
-    /// be baked: checked as the call, then recorded for the runner.
+    /// `static(call)` (docs/14 §8): one call of a method or function,
+    /// the file's own included (#2275), with constant receiver and
+    /// arguments, whose result can be baked: checked as the call, then
+    /// recorded for the runner.
     fn check_static_expr(&mut self, expr: &Expr, inner: &Expr, expected: Option<&Type>) -> Type {
         // A block given to `def_method` is copied into the generated
         // method, not lowered where it is: its value would be its call.
@@ -25350,9 +25334,10 @@ impl Checker {
             return t;
         };
         let m = self.world.method(method).clone();
-        // Any method or function the file may call (#981): the expression
-        // is the mark that the call runs while compiling, and what it
-        // reaches is checked when it runs (`Runner::execute`'s reach
+        // Any method or function the file may call (#981), its own and
+        // its cog's too (#2275): the expression is the mark that the call
+        // runs while compiling, and what it reaches is checked when it
+        // runs (`Runner::execute`'s reach
         // refusals, at the expression). Not a `static native def`, which
         // reflects on or generates into a class being defined, through a
         // `Meta::ClassDef` no constant is.
@@ -25362,13 +25347,6 @@ impl Checker {
                     "`static(...)` cannot call `{}`, which reflects on a class being defined: call it in a `static def`",
                     m.name
                 ),
-                inner.span,
-            );
-            return t;
-        }
-        if let Err(why) = self.static_stage(&m) {
-            self.error(
-                format!("`{}` is a method of {why}: `static(...)` runs only those of the cogs (or required files) this file depends on", m.name),
                 inner.span,
             );
             return t;
@@ -25421,17 +25399,14 @@ impl Checker {
         t
     }
 
-    /// The staging rule of `static` statements (docs/14 §2): whether the
-    /// code being checked may run `m` at compile time, compiled before it
-    /// (a method of the cogs or required files it depends on), or else
-    /// whose `m` is ("this file", "this cog", "this input", ...).
-    fn static_stage(&self, m: &MethodInfo) -> Result<(), StageRefusal> {
-        self.static_stage_at(self.env.file, m)
-    }
-
-    /// `static_stage` for code of file `file`: in the REPL, a method of
-    /// the unit's own text (this input, or the file it requires) is not
-    /// compiled yet.
+    /// The staging rule of `static` statements (docs/14 §2): whether a
+    /// statement of file `file` may run `m` at compile time, compiled
+    /// before it (a method of the cogs or required files it depends on),
+    /// or else whose `m` is ("this file", "this cog", "this input", ...).
+    /// In the REPL, a method of the unit's own text (this input, or the
+    /// file it requires) is not compiled yet. (Not asked for a
+    /// `static(...)` expression, which runs when every file is checked:
+    /// what it reaches is judged when it runs, #2275.)
     fn static_stage_at(&self, file: u32, m: &MethodInfo) -> Result<(), StageRefusal> {
         match self.repl_unit {
             Some((unit, base)) => {

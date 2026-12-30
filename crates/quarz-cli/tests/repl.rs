@@ -1698,10 +1698,14 @@ fn static_expressions_in_the_session() {
     let (out, _) = values(&[
         "class K; static def self.v(n: Int) -> Int = n * 10; end",
         "static(K.v(4)) + 1",
-        "class J; static def self.w -> Int = 1; def x -> Int = static(J.w); end",
+        // (Of the same input too, #2275: an expression runs when its
+        // input is checked.)
+        "class J; static def self.w -> Int = 1; def x -> Int = static(J.w); end; J.new.x",
+        "def tw(n: Int) -> Int = n * 2; static(tw(4)) + static([1].map { |i| tw(i) })[0]",
     ]);
     assert_eq!(out[1], "=> 41", "{out:?}");
-    assert!(out[2].contains("`w` is a method of this input"), "{out:?}");
+    assert_eq!(out[2], "=> 1", "{out:?}");
+    assert_eq!(out[3], "=> 10", "{out:?}");
     // A field default's value is baked, not computed on each `new`.
     let (out2, printed) = values(&[
         "class K2; static def self.v(n: Int) -> Int; puts \"ran\"; n * 10; end; end",
