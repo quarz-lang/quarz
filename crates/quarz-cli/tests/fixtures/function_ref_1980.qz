@@ -113,3 +113,16 @@ class Wrap
   end
 end
 p Wrap.new(50).go
+
+# A method's `-> Self` stays `Self` through the reference, as through
+# `self.:me`: a subclass's object is the subclass's.
+class Chain
+  def me -> Self = self
+  def again -> Self
+    f = .:me
+    f.call
+  end
+end
+class SubChain < Chain
+end
+puts SubChain.new.again.class

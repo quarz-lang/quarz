@@ -11054,6 +11054,17 @@ impl Checker {
         self.env.self_opaque && self.own_self() && self.env.self_is_self
     }
 
+    /// The type of a `self` the program writes: `Self` where it is opaque
+    /// (`self_is_opaque`), else the current `self`'s type. Also the
+    /// receiver's type of `.:name`, which is `self.:name` for a method.
+    fn written_self_type(&self) -> Type {
+        if self.self_is_opaque() {
+            Type::Param(SELF_PARAM)
+        } else {
+            self.env.self_type.clone()
+        }
+    }
+
     /// The class a lifted block generates into (`World::self_bound`): a
     /// type parameter's class bound, as `T` of `module Gen[T <: Model]`'s
     /// `static def`.
@@ -11760,11 +11771,7 @@ impl Checker {
                         _ => self.note_leave(expr.span, Some(crate::init::Leave::SelfRef)),
                     }
                 }
-                if self.self_is_opaque() {
-                    Type::Param(SELF_PARAM)
-                } else {
-                    self.env.self_type.clone()
-                }
+                self.written_self_type()
             }
             Int(lit) => {
                 if let Some(e) = expected {
@@ -17864,7 +17871,9 @@ impl Checker {
             );
             return Type::Nothing;
         }
-        let recv_ty = self.env.self_type.clone();
+        // (As a written `self` is typed: `Self` where it is opaque, so a
+        // method's `-> Self` stays `Self`, as `self.:name`'s.)
+        let recv_ty = self.written_self_type();
         let recv_ty = self.fresh_receiver(recv_ty, name);
         let cands = self.world.lookup_methods(&recv_ty, name);
         let uses = self.self_uses.len();

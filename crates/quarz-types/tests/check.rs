@@ -9545,6 +9545,16 @@ fn function_reference_names_what_an_implicit_call_finds() {
     // A method of `self` before a function, in a class; a function where
     // `self` has none.
     ok(&format!("{defs}class C\n  def double(x: String) -> String = x\n  def a -> (String) -> String = .:double\n  def b -> (Int) -> Int = .:twice\nend\n"));
+    // A method's `-> Self` stays `Self`, as with `self.:me`: the
+    // receiver's type is a written `self`'s (#2266's third round, L1).
+    ok("class C\n  def me -> Self = self\n  def a -> Self\n    f = .:me\n    f.call\n  end\nend\n");
+    ok("module Named\n  def me -> Self = self\n  def a -> Self\n    f = .:me\n    f.call\n  end\nend\n");
+    // (A class method's `self` is the class, no `Self`: its `mk -> Self`
+    // by reference is the class's instances, as `self.:mk`'s, as before.)
+    err(
+        "class C\n  def self.mk -> Self = new\n  def self.a -> Self\n    f = .:mk\n    f.call\n  end\nend\n",
+        "returns Self but its body has type C",
+    );
     // A private method of `self` is named as its call is.
     ok("class P\n  def pub -> (Int) -> Int = .:hidden\n  private def hidden(x: Int) -> Int = x\nend\n");
     // In a function there is no `self`: functions only.
