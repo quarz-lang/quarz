@@ -9492,7 +9492,8 @@ impl Checker {
             in_alternative: _,
             decl_scope: _,
             implicit_call: _,
-            // (Set once, before the initializer's expression is checked.)
+            // (Set before each initializer's expression is checked, by
+            // no check that is undone.)
             initializer: _,
         } = &self.env;
         TrialState {

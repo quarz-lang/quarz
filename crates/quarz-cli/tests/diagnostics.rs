@@ -1007,7 +1007,9 @@ p f
     // warning, #2280.) In the order of the declarations and the other;
     // a constant first checked by a use in another's initializer, and by
     // one in an overload's trial that is thrown away; the fields of two
-    // classes; and none leaving, where both are warned of.
+    // classes, and two fields of one; a top-level local beside a
+    // constant of its file (the one `check` shows); and none leaving,
+    // where both are warned of.
     let keep = "def keep(b: Array::Builder[Int]) -> Int = 0\n";
     let left = |c: &str, x: &str| {
         format!("{c} = begin\n  {x} = Array::Builder[Int].new\n  keep({x})\n  {x}.to_a\nend\n")
@@ -1018,16 +1020,16 @@ p f
     let field = |c: &str, body: &str| {
         format!("class {c}\n  @a: Array[Int] = begin\n    x = Array::Builder[Int].new\n    {body}\n    x.to_a\n  end\n  def a -> Array[Int] = @a\nend\n")
     };
-    let initializers: [(&str, String, &[usize]); 6] = [
+    let initializers: [(&str, String, &[(usize, usize)]); 8] = [
         (
             "left_first",
             format!("{keep}{}{}p A, B\n", left("A", "x"), kept("B", "y", "1")),
-            &[10],
+            &[(10, 3)],
         ),
         (
             "left_second",
             format!("{keep}{}{}p A, B\n", kept("B", "y", "1"), left("A", "x")),
-            &[5],
+            &[(5, 3)],
         ),
         (
             "lazy",
@@ -1036,7 +1038,7 @@ p f
                 kept("B", "y", "A.size"),
                 left("A", "x")
             ),
-            &[5],
+            &[(5, 3)],
         ),
         (
             "trial",
@@ -1045,7 +1047,7 @@ p f
                 kept("A", "x", "1"),
                 left("E", "z")
             ),
-            &[8],
+            &[(8, 3)],
         ),
         (
             "fields",
@@ -1054,12 +1056,27 @@ p f
                 field("C", "keep(x)"),
                 field("D", "x << 2")
             ),
-            &[14],
+            &[(14, 5)],
+        ),
+        (
+            "one_class",
+            format!(
+                "{keep}class C\n  @a: Array[Int] = begin\n    x = Array::Builder[Int].new\n    x << 1\n    x.to_a\n  end\n  @b: Array[Int] = begin\n    y = Array::Builder[Int].new\n    keep(y)\n    y.to_a\n  end\n  def a -> Array[Int] = @a\nend\np C.new.a\n"
+            ),
+            &[(6, 5)],
+        ),
+        (
+            "top_level",
+            format!(
+                "{keep}{}y = Array::Builder[Int].new\ny << 1\np A, y.to_a\n",
+                left("A", "x")
+            ),
+            &[(9, 6)],
         ),
         (
             "both",
             format!("{}{}p A, B\n", kept("A", "x", "1"), kept("B", "y", "1")),
-            &[4, 9],
+            &[(4, 3), (9, 3)],
         ),
     ];
     for (name, src, lines) in &initializers {
@@ -1073,10 +1090,9 @@ p f
         let err = String::from_utf8_lossy(&out.stderr);
         assert!(out.status.success(), "{name}: {err}");
         assert_eq!(err.matches(warning).count(), lines.len(), "{name}: {err}");
-        for line in *lines {
+        for (line, column) in *lines {
             assert!(
-                err.contains(&format!("{file}:{line}:3: warning: {warning}"))
-                    || err.contains(&format!("{file}:{line}:5: warning: {warning}")),
+                err.contains(&format!("{file}:{line}:{column}: warning: {warning}")),
                 "{name}: {err}"
             );
         }
