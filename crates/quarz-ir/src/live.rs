@@ -425,9 +425,15 @@ pub fn last_reads(f: &Function) -> Vec<Vec<Vec<Reg>>> {
     last_reads_by(f, |b, i, r| live.get(b, i, r))
 }
 
-/// The natives that update a uniquely referenced receiver in place
-/// (`OwnedCall`'s fast paths in the interpreter and the compiled code).
-pub const IN_PLACE_NATIVES: [&str; 6] = [
+/// The natives `own_dying_receivers` owns a dying receiver for: each has
+/// an owned twin in the runtime (`owned!`, the `qzo.` symbol) that
+/// updates a uniquely referenced receiver in place and answers it. Six
+/// have `OwnedCall`'s fast paths in the interpreter and the compiled
+/// code; `Array#+` and `Array#concat` go by their twins (#2255: `xs +=
+/// ys`, and each link of `a + b + c` after the first, append in place).
+pub const IN_PLACE_NATIVES: [&str; 8] = [
+    "Array#+",
+    "Array#concat",
     "Array#push",
     "Array#set",
     "Hash#put",
@@ -545,7 +551,8 @@ pub fn field_take_allowed(
 }
 
 /// Turn each `FieldGet` that `field_take_allowed` allows into a
-/// `FieldTake`. Run after `mark_moves` (nothing renumbers after).
+/// `FieldTake`. Run after `mark_moves` and `own_dying_receivers` (which
+/// inserts; nothing renumbers after): the last reads are computed here.
 pub fn take_dying_fields(f: &mut Function, classes: &[crate::RtClass], builtin: &crate::RtBuiltin) {
     let last = last_reads(f);
     let mut sites = Vec::new();

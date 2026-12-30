@@ -99,6 +99,18 @@ fn chained_updates_copy_nothing() {
     check("chained_updates.qz", 0);
 }
 
+/// #2255: `Array#+` and `Array#concat` own a receiver read for the last
+/// time (`quarz_ir::live::IN_PLACE_NATIVES`): `xs += [x]` in a loop, a
+/// chain of `+` over temporaries and `concat` on a temporary copy
+/// nothing (before, one copy for each `+=` and for each link, the
+/// first too when its receiver is a temporary). The fixture's control,
+/// whose left operand is read after the `+`, copies once a round: its
+/// 2000 copies are the whole count.
+#[test]
+fn concatenation_of_a_dying_array_copies_nothing() {
+    check("concat_in_place.qz", 2000);
+}
+
 /// #1180: a keyword argument the caller does not read again moves into
 /// the call, as a positional one does: through a direct call, a call by
 /// name and `with` on a data type with its own `initialize` (#1181), on

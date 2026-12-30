@@ -1,0 +1,66 @@
+# `Array#+` and `Array#concat` on a receiver read for the last time
+# append to it in place (#2255): `xs += ys` (a call whose receiver moves,
+# then a move of the result), each link of a chain that starts from a
+# temporary, and `concat` on a temporary. The last function is the
+# control: its left operand is read after, so each `+` there must copy
+# (the test runs this with QUARZ_COUNT_COPIES and expects exactly the
+# control's `n` copies).
+n = 2000
+
+def grown(n: Int) -> Int
+  xs: Array[Int] = []
+  i = 0
+  while i < n
+    xs += [i]
+    i += 1
+  end
+  xs.size
+end
+
+def pieces(a: Int, xs: Array[Int], ys: Array[Int], zs: Array[Int]) -> Array[Int] = [a] + xs + ys + zs
+
+def chained(n: Int) -> Int
+  xs = [1, 2, 3]
+  ys = [4, 5]
+  zs = [6]
+  t = 0
+  i = 0
+  while i < n
+    t += pieces(i, xs, ys, zs).size
+    i += 1
+  end
+  t
+end
+
+def concatenated(n: Int) -> Int
+  ys = [4, 5]
+  t = 0
+  i = 0
+  while i < n
+    t += [i].concat(ys).concat(ys).size
+    i += 1
+  end
+  t
+end
+
+def kept(xs: Array[Int], ys: Array[Int]) -> Int
+  zs = xs + ys
+  xs.size + zs.size
+end
+
+def control(n: Int) -> Int
+  xs = [1, 2, 3]
+  ys = [4, 5]
+  t = 0
+  i = 0
+  while i < n
+    t += kept(xs, ys)
+    i += 1
+  end
+  t
+end
+
+puts grown(n)
+puts chained(n)
+puts concatenated(n)
+puts control(n)
