@@ -44,7 +44,7 @@ pub enum Flow {
 pub type EvalResult = Result<Value, Flow>;
 
 /// Positional arguments, stored inline when there are at most four.
-pub type ArgVec = SmallVec<[Value; 4]>;
+pub type ArgVec = SmallVec<Value, 4>;
 
 pub use quarz_ir::KW_SPLAT;
 
@@ -3350,7 +3350,7 @@ impl Interp {
         // listed: a keyword naming none is ignored, as the copy's
         // `logical_set` ignores it; the checker refuses one given twice.)
         let mut given: u64 = 0;
-        let mut far: SmallVec<[usize; 2]> = SmallVec::new();
+        let mut far: SmallVec<usize, 2> = SmallVec::new();
         for (sym, v) in kw {
             let name = self.symbol_name(sym);
             if let Some(i) = m.params.iter().position(|p| *p.name == *name) {

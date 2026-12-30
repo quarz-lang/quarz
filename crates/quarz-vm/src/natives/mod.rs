@@ -345,7 +345,7 @@ macro_rules! fast {
             a: crate::interp::Args,
         ) -> crate::interp::EvalResult {
             {
-                let refs: smallvec::SmallVec<[&crate::value::Value; 3]> = a.pos.iter().collect();
+                let refs: smallvec::SmallVec<&crate::value::Value, 3> = a.pos.iter().collect();
                 if let Some(v) = body(i, r, &refs) {
                     return Ok(v);
                 }

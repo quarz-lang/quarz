@@ -1575,7 +1575,7 @@ pub enum Term {
 }
 
 /// The registers an instruction reads or writes: a few, kept inline.
-pub type Regs = smallvec::SmallVec<[Reg; 4]>;
+pub type Regs = smallvec::SmallVec<Reg, 4>;
 
 impl Inst {
     /// The registers an instruction may write.

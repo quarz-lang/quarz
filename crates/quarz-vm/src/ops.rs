@@ -217,7 +217,7 @@ impl Interp {
                 if c.args.len() <= 3 {
                     if let Some(fast) = self.program.fast_natives[mid as usize] {
                         let result = {
-                            let refs: SmallVec<[&Value; 3]> =
+                            let refs: SmallVec<&Value, 3> =
                                 c.args.iter().map(|r| &regs[*r as usize]).collect();
                             fast(self, recv_ref, &refs)
                         };
@@ -488,7 +488,7 @@ impl Interp {
         if c.kw.is_empty() && c.args.len() <= 2 {
             // The arguments by reference: the fast paths clone only what
             // they keep.
-            let refs: SmallVec<[&Value; 2]> = pos.iter().collect();
+            let refs: SmallVec<&Value, 2> = pos.iter().collect();
             match c.recv {
                 VarLoc::Reg(r) => {
                     if self.owned_fast(c.method, &mut regs[r as usize], &refs) {

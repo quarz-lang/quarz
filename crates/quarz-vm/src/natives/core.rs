@@ -895,7 +895,7 @@ fn meta_field(interp: &Interp, f: &crate::reflect::ReflectField) -> EvalResult {
 /// A `Meta::TypeRef` value for `t` (docs/14 §4).
 fn type_ref_value(interp: &Interp, t: &crate::reflect::ReflectType) -> EvalResult {
     use crate::reflect::ReflectType;
-    let (variant, fields): (&str, smallvec::SmallVec<[Value; 4]>) = match t {
+    let (variant, fields): (&str, smallvec::SmallVec<Value, 4>) = match t {
         ReflectType::Of(c, args) => {
             let args: Result<Vec<Value>, Flow> =
                 args.iter().map(|a| type_ref_value(interp, a)).collect();

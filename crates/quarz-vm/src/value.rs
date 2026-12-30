@@ -584,7 +584,7 @@ impl Frame {
 }
 
 /// The fields of an object, stored inline for up to four.
-pub type Fields = SmallVec<[Value; 4]>;
+pub type Fields = SmallVec<Value, 4>;
 
 /// The elements of an array: boxed values, or unboxed machine integers
 /// or floats when every element is one (`Array[Int]`/`Array[Float]`
