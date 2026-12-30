@@ -10,7 +10,6 @@ use crate::sched::{
 };
 use crate::value::*;
 use quarz_ir::FuncId;
-use smallvec::smallvec;
 
 use super::{block, int};
 
@@ -249,7 +248,7 @@ pub fn register(m: &mut super::Registry<NativeFn>) {
         let saved = i.bindings.take();
         i.bindings
             .set(crate::task_local::bind(&saved, id, a.arg(0).clone()));
-        let out = i.call_block(&b, smallvec![]);
+        let out = i.call_block(&b, smallvec::SmallVec::from([]));
         // (The node this call put in front, back for reuse, #1234.)
         crate::task_local::unbind(i.bindings.replace(saved));
         out
@@ -270,7 +269,7 @@ pub fn register(m: &mut super::Registry<NativeFn>) {
     });
     native!(m, "Task.uncancellable", |i, _, a| {
         let b = block(i, &a)?;
-        i.uncancellable(|| i.call_block(&b, smallvec![]))
+        i.uncancellable(|| i.call_block(&b, smallvec::SmallVec::from([])))
     });
     native!(m, "Task.check_cancel", |i, _, _| {
         let t = i.current_task();
@@ -451,7 +450,7 @@ fn kernel_loop(interp: &Interp, _: &Value, args: Args) -> EvalResult {
     // (#1400, docs/07), so a `loop` without `break` never returns, as its
     // `Nothing` type says.
     loop {
-        rb.call(interp, smallvec![])?;
+        rb.call(interp, smallvec::SmallVec::from([]))?;
         // No loop yields or checks for a cancellation by itself (as in
         // Kotlin): one that only computes calls `Task.yield`.
     }
@@ -477,7 +476,7 @@ fn task_scope(interp: &Interp, _: &Value, args: Args) -> EvalResult {
     let owner = interp.current_task();
     let scope = ScopeInner::new(owner.task_ref(), owner.body_cancels());
     drop(owner);
-    let result = interp.call_block(&b, smallvec![Value::Scope(scope.clone())]);
+    let result = interp.call_block(&b, smallvec::SmallVec::from([Value::Scope(scope.clone())]));
     // What the scope may raise: an exit (which wins), the exception of the
     // first failure in time (`ScopeInner::claim_failure`), a child's or
     // the owner's. The block's failure counts from when it leaves the
@@ -613,7 +612,7 @@ fn task_contain(interp: &Interp, _: &Value, args: Args) -> EvalResult {
     let container = crate::sched::Container::new();
     crate::sched::CONTAINERS.fetch_add(1, Ordering::AcqRel);
     let was = me.set_container(Some(container.clone()));
-    let r = interp.call_block(&b, smallvec![]);
+    let r = interp.call_block(&b, smallvec::SmallVec::from([]));
     me.set_container(was);
     let mut interrupted: Option<Flow> = None;
     // The limit, and a grace past it for the tasks found late (spawned as
@@ -1086,7 +1085,7 @@ fn channel_each(interp: &Interp, recv: &Value, args: Args) -> EvalResult {
                 return Ok(Value::Nil);
             }
         }
-        rb.call(interp, smallvec![v])?;
+        rb.call(interp, smallvec::SmallVec::from([v]))?;
     }
 }
 
@@ -1097,7 +1096,7 @@ fn run_select(interp: &Interp, block: &Value, looping: bool) -> EvalResult {
     let rb = interp.repeated_block(block);
     loop {
         let state = Rc::new(RefCell::new(SelectorState::default()));
-        let built = rb.call(interp, smallvec![Value::Selector(state.clone())]);
+        let built = rb.call(interp, smallvec::SmallVec::from([Value::Selector(state.clone())]));
         let how = match built {
             Ok(_) if !state.borrow().stopped => select_once(interp, &state),
             Ok(_) => Ok(Selected::Ready),
@@ -1265,8 +1264,8 @@ fn select_once(interp: &Interp, state: &Rc<RefCell<SelectorState>>) -> Result<Se
         interp.sched.borrow_mut().cancel_timer(t);
     }
     match chosen? {
-        (handler, Some(v)) => interp.call_block(&handler, smallvec![v])?,
-        (handler, None) => interp.call_block(&handler, smallvec![])?,
+        (handler, Some(v)) => interp.call_block(&handler, smallvec::SmallVec::from([v]))?,
+        (handler, None) => interp.call_block(&handler, smallvec::SmallVec::from([]))?,
     };
     Ok(how)
 }
@@ -1310,7 +1309,7 @@ fn atom_update(interp: &Interp, recv: &Value, args: Args) -> EvalResult {
         // The block runs without the lock (it may suspend, or use the
         // atom); the update applies only if the value is still the one
         // the block saw (another task may have changed it meanwhile).
-        let new = rb.call(interp, smallvec![current.clone()])?;
+        let new = rb.call(interp, smallvec::SmallVec::from([current.clone()]))?;
         new.share();
         let mut g = lock(cell);
         if g.identical(&current) {

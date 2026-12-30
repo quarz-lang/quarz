@@ -32,7 +32,6 @@ mod libc {
 
 use crate::interp::{Args, EvalResult, Flow, Interp, NativeFn};
 use crate::value::*;
-use smallvec::smallvec;
 
 use super::io::{io, io_of, os_error};
 use super::{int, string};
@@ -558,7 +557,7 @@ fn address_value(interp: &Interp, addr: SocketAddr) -> EvalResult {
     let value = interp.construct(
         interp.program.rt.socket_address,
         None,
-        smallvec![],
+        smallvec::SmallVec::from([]),
         Vec::new(),
         None,
     )?;
@@ -653,7 +652,7 @@ fn with_closing(interp: &Interp, sock: Value, args: &Args) -> EvalResult {
     let Some(b) = &args.block else {
         return Ok(sock);
     };
-    let result = interp.call_block(b, smallvec![sock.clone()]);
+    let result = interp.call_block(b, smallvec::SmallVec::from([sock.clone()]));
     let _ = close(interp, &sock);
     result
 }

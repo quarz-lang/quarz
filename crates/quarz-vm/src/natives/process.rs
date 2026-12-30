@@ -20,7 +20,6 @@ use std::sync::{Arc, Condvar, Mutex};
 use crate::interp::{Args, EvalResult, Flow, Interp, NativeFn};
 use crate::rc::Rc;
 use crate::value::*;
-use smallvec::smallvec;
 
 use super::io::{io_of, os_error};
 use super::net::make_socket;
@@ -458,7 +457,7 @@ fn wait(interp: &Interp, recv: &Value) -> Result<ExitStatus, Flow> {
 fn make_status(interp: &Interp, status: ExitStatus) -> EvalResult {
     let class = interp.program.rt.process_status;
     // A `data` with no initializer of its own: fill the fields directly.
-    let value = interp.construct(class, None, smallvec![], Vec::new(), None)?;
+    let value = interp.construct(class, None, smallvec::SmallVec::from([]), Vec::new(), None)?;
     if let Value::Object(obj) = &value {
         obj.set_field(
             0,
