@@ -486,7 +486,9 @@ enum Why {
     /// A leak, with its issue: the exemption goes with the fix. At the
     /// site that leaks and at those around it that do not put the field
     /// back themselves (a trial around the one that leaks is left changed
-    /// too).
+    /// too). None is open now (#2132 was the last): kept for the next
+    /// one the oracle finds, which `tests/trials.rs` lists by number.
+    #[allow(dead_code)]
     Leak(u32, &'static [Site]),
 }
 
@@ -509,21 +511,6 @@ const EVERY: &[Site] = &[
     Site::CheckFor,
     Site::ProbeCall,
     Site::Trial,
-    Site::UnionPass,
-    Site::FirstPass,
-    Site::SecondPass,
-    Site::Candidate,
-    Site::KeptFit,
-    Site::WidenFromArgs,
-    Site::CheckSuper,
-    Site::ForwardingResolves,
-];
-
-/// The sites that check an expression (`trial` and `coerces_undone` only
-/// coerce, which reaches no writer of a `self` slot).
-const CHECKS: &[Site] = &[
-    Site::CheckFor,
-    Site::ProbeCall,
     Site::UnionPass,
     Site::FirstPass,
     Site::SecondPass,
@@ -713,12 +700,6 @@ const EXEMPT: &[(&str, Why, &str)] = &[
         "int_literals",
         Why::Meant(&[Site::UnionPass]),
         "the literals the next pass keeps `Int`: the passes' own state",
-    ),
-    // Leaks.
-    (
-        "out.self_slots",
-        Why::Leak(2132, CHECKS),
-        "a discarded candidate's block leaves its `self` slot",
     ),
     (
         "world.undecided_bound",
