@@ -1020,7 +1020,8 @@ p f
     let field = |c: &str, body: &str| {
         format!("class {c}\n  @a: Array[Int] = begin\n    x = Array::Builder[Int].new\n    {body}\n    x.to_a\n  end\n  def a -> Array[Int] = @a\nend\n")
     };
-    let initializers: [(&str, String, &[(usize, usize)]); 8] = [
+    type Cell = (&'static str, String, &'static [(usize, usize)]);
+    let initializers: [Cell; 8] = [
         (
             "left_first",
             format!("{keep}{}{}p A, B\n", left("A", "x"), kept("B", "y", "1")),
