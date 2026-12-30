@@ -4236,13 +4236,6 @@ impl Checker {
                     .collect(),
                 self_type: Some(self_type.clone()),
             };
-            let env = self.fresh_env(self_type, Some(cid), None, scope, class.file);
-            let saved_env = std::mem::replace(&mut self.env, env);
-            let saved_infer = std::mem::take(&mut self.infer);
-            let saved_touched = std::mem::take(&mut self.touched);
-            let saved_frame_vars = std::mem::take(&mut self.frame_vars);
-            let saved_temp_stmts = std::mem::take(&mut self.temp_stmts);
-            let saved_elem_reads = std::mem::take(&mut self.elem_reads);
             let saved_active = std::mem::take(self.world.active_extensions.get_mut());
             // (Definite assignment, #1560: a default runs before
             // `initialize`, after the defaults before it, the inherited
@@ -4265,6 +4258,22 @@ impl Checker {
                 let Some(d) = &f.default else {
                     continue;
                 };
+                // (An environment for each default: each runs with a
+                // frame of its own, so the locals of one are not the
+                // next's, #2281.)
+                let env = self.fresh_env(
+                    self_type.clone(),
+                    Some(cid),
+                    None,
+                    scope.clone(),
+                    class.file,
+                );
+                let saved_env = std::mem::replace(&mut self.env, env);
+                let saved_infer = std::mem::take(&mut self.infer);
+                let saved_touched = std::mem::take(&mut self.touched);
+                let saved_frame_vars = std::mem::take(&mut self.frame_vars);
+                let saved_temp_stmts = std::mem::take(&mut self.temp_stmts);
+                let saved_elem_reads = std::mem::take(&mut self.elem_reads);
                 *self.world.active_extensions.get_mut() =
                     self.world
                         .extensions_active_at(Some(cid), class.file, d.span.start);
@@ -4307,14 +4316,14 @@ impl Checker {
                 if bad {
                     self.defaults_with_errors.push((cid, f.name.clone()));
                 }
+                self.finish_frame_types();
+                self.env = saved_env;
+                self.infer = saved_infer;
+                self.touched = saved_touched;
+                self.frame_vars = saved_frame_vars;
+                self.temp_stmts = saved_temp_stmts;
+                self.elem_reads = saved_elem_reads;
             }
-            self.finish_frame_types();
-            self.env = saved_env;
-            self.infer = saved_infer;
-            self.touched = saved_touched;
-            self.frame_vars = saved_frame_vars;
-            self.temp_stmts = saved_temp_stmts;
-            self.elem_reads = saved_elem_reads;
             *self.world.active_extensions.get_mut() = saved_active;
         }
     }

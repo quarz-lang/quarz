@@ -736,6 +736,31 @@ fn definite_initialization() {
         "class C\n  var @a: Int = (@a = 1; geta)\n  def geta -> Int = @a\nend",
         "a field's default cannot use the object",
     );
+    // Each default runs with a frame of its own: the locals of one are
+    // not there for the next (#2281), read directly, from a block, from a
+    // lambda, assigned to with an operator, or past a declaration between
+    // the two. A later default may declare the same name anew, and the
+    // fields set before it are still read.
+    let first = "class C\n  @a: Int = begin\n    n = 41\n    n + 1\n  end\n";
+    err_at(
+        &format!("{first}  @b: Int = n\nend\nC.new"),
+        "undefined local variable `n`",
+        6,
+    );
+    for second in [
+        "  @b: Int = [1].map { |i| n + i }.sum\n",
+        "  @b: Int = (-> { n }).call\n",
+        "  @b: Int = begin\n    n += 1\n    n\n  end\n",
+        "  attr_reader :a\n  @b: Int = n\n",
+    ] {
+        err(
+            &format!("{first}{second}end\nC.new"),
+            "undefined local variable `n`",
+        );
+    }
+    ok(&format!(
+        "{first}  @b: Int = begin\n    n = @a\n    n + 1\n  end\nend\nC.new"
+    ));
     // `raise` ends a path, as does a call of type `Nothing`.
     ok("class C\n  @x: Int\n  def initialize(v: Int)\n    if v > 0\n      @x = v\n    else\n      abort(\"neg\")\n    end\n    show\n  end\n  def show -> Void = p(@x)\nend\nC.new(1)");
     err("raise(\"a\") { puts 1 }", "`raise` takes no block");

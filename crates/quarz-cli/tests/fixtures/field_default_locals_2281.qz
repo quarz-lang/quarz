@@ -1,0 +1,29 @@
+# Each field's default runs with a frame of its own (#2281): the locals
+# of one default are not the next's, though they may have the same name
+# and the same place in their frames; a block and a lambda of a default
+# capture that default's own locals.
+class C
+  @a: Int = begin
+    n = 41
+    n + 1
+  end
+  @b: String = begin
+    n = "two"
+    s = n.upcase
+    "#{s}!"
+  end
+  @c: Array[Int] = begin
+    k = @a
+    m = [1, 2].map { |i| i + k }
+    f = -> { m.sum }
+    [f.call] + m
+  end
+  @d: Float = begin
+    n = 1.5
+    n * 2.0
+  end
+  attr_reader :a, :b, :c, :d
+end
+
+c = C.new
+p c.a, c.b, c.c, c.d
