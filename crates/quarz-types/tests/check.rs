@@ -10696,7 +10696,13 @@ fn a_block_that_runs_in_place_adds_no_fact_after_its_call_2284() {
         "0.times { |i| raise \"n\" if a.nil? }",
         "loop do\n    break if a.nil?\n    break\n  end",
         "xs.each { |i| xs.each { |j| raise \"n\" if a.nil? } }",
-        "xs&.each { |i| raise \"n\" if a.nil? }",
+        "xs.tap { |v| raise \"n\" if a.nil? }",
+        "1.then { |v| raise \"n\" if a.nil?; v }",
+        "5.instance_exec { raise \"n\" if a.nil? }",
+        "Task.scope do |scope|\n    raise \"n\" if a.nil?\n  end",
+        "hh.fetch(1) { |k| raise \"n\" if a.nil?; 2 }",
+        "for x in xs\n    raise \"n\" if a.nil?\n  end",
+        "ys = for x in xs do (raise \"n\" if a.nil?; x) end",
     ] {
         err(&after(call), nil);
     }
@@ -10713,11 +10719,22 @@ fn a_block_that_runs_in_place_adds_no_fact_after_its_call_2284() {
     ok("def h(a: Int?, xs: Array[Int]) -> Int\n  return 0 if a.nil?\n  t = 0\n  xs.each { |i| t += a + i }\n  a + t\nend");
     // A fact the body's own test adds is the body's.
     ok("def h(a: Int?, xs: Array[Int]) -> Int\n  t = 0\n  xs.each do |i|\n    next if a.nil?\n    t += a + i\n  end\n  t\nend");
-    // Not kept from a test undone in the body: the join of before and
-    // the body's end.
+    // A block of a method that takes a shareable procedure, the same.
     err(
-        "def h(a: Int | String | Nil, xs: Array[Int]) -> Int\n  return 0 unless a.is_a?(Int)\n  xs.each { |i| a = \"s\" if i > 1 }\n  a + 1\nend",
-        "+",
+        "def keep(&job: shareable () -> Int) -> Int = 0\ndef h(a: Int?) -> Int\n  keep { raise \"n\" if a.nil?; 1 }\n  a + 1\nend",
+        nil,
+    );
+    // A local that may be unassigned stays so after a block that
+    // assigns it, or tests it.
+    err(
+        "def h(c: Bool, xs: Array[Int]) -> Int\n  if c\n    y = 1\n  end\n  xs.each { |i| y = 2 }\n  y + 1\nend",
+        nil,
+    );
+    // The body's last test of another type: the join with the state
+    // before the call.
+    err(
+        "def h(a: Int | String | Nil, xs: Array[Int]) -> Int\n  return 0 if a.nil?\n  xs.each { |i| raise \"s\" unless a.is_a?(Int) }\n  a + 1\nend",
+        "argument `other` of +(other: String) -> String expects String but found Int",
     );
 }
 
