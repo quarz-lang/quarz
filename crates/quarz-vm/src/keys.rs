@@ -17,7 +17,6 @@
 use std::cell::{Cell, RefCell};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use smallvec::smallvec;
 
 use crate::interp::{Flow, Interp};
 use crate::rc::Rc;

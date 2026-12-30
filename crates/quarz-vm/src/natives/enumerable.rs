@@ -6,7 +6,6 @@ use crate::rc::Rc;
 
 use crate::interp::{Args, EvalResult, Flow, Interp, NativeFn};
 use crate::value::*;
-use smallvec::smallvec;
 
 use super::collections::{
     ab, arr, arr_data, block_ordering, hash, hash_update, hb, index_opt, range, range_to_vec, read,
@@ -41,9 +40,9 @@ pub fn register(m: &mut super::Registry<NativeFn>) {
         let pairs = i.native_block(move |i, args| {
             let x = args.into_iter().next().unwrap_or(Value::Nil);
             let n = k.replace(k.get() + 1);
-            i.call_block(&b, smallvec![Value::array(vec![x, Value::Int(n)])])
+            i.call_block(&b, smallvec::SmallVec::from([Value::array(vec![x, Value::Int(n)])]))
         });
-        i.send_requirement(r, i.req_each(), "each", smallvec![], Some(pairs))?;
+        i.send_requirement(r, i.req_each(), "each", smallvec::SmallVec::from([]), Some(pairs))?;
         Ok(Value::Nil)
     });
     native!(m, "Enumerable#each_slice", |i, r, a| {
@@ -158,7 +157,7 @@ pub fn register(m: &mut super::Registry<NativeFn>) {
         while lo < hi {
             let mid = lo + (hi - lo) / 2;
             let x = data.get(mid).unwrap_or(Value::Nil);
-            if rb.call(i, smallvec![x])?.is_truthy() {
+            if rb.call(i, smallvec::SmallVec::from([x]))?.is_truthy() {
                 hi = mid;
             } else {
                 lo = mid + 1;
@@ -245,7 +244,7 @@ pub fn register(m: &mut super::Registry<NativeFn>) {
         let mut keyed = Vec::with_capacity(items.len());
         let rb = i.repeated_block(&bl);
         for x in items {
-            keyed.push((rb.call(i, smallvec![x.clone()])?, x));
+            keyed.push((rb.call(i, smallvec::SmallVec::from([x.clone()]))?, x));
         }
         // (Stops at the first error; any order taken: #924.)
         let mut indices: Vec<usize> = (0..keyed.len()).collect();
@@ -416,7 +415,7 @@ pub fn register(m: &mut super::Registry<NativeFn>) {
                     let existing = read(i, b)?.get(k).cloned();
                     crate::keys::check()?;
                     let merged = match existing {
-                        Some(old) => rb.call(i, smallvec![k.clone(), old, v.clone()])?,
+                        Some(old) => rb.call(i, smallvec::SmallVec::from([k.clone(), old, v.clone()]))?,
                         None => v.clone(),
                     };
                     if crate::keys::is_custom(k) {
@@ -435,7 +434,7 @@ pub fn register(m: &mut super::Registry<NativeFn>) {
         let key = a.arg(0).clone();
         let current = read(i, b)?.get(&key).cloned().unwrap_or(Value::Nil);
         crate::keys::check()?;
-        let next = i.call_block(&bl, smallvec![current])?;
+        let next = i.call_block(&bl, smallvec::SmallVec::from([current]))?;
         if crate::keys::is_custom(&key) {
             super::collections::builder_put(i, b, key, next)?;
         } else {
@@ -447,7 +446,7 @@ pub fn register(m: &mut super::Registry<NativeFn>) {
         let b = block(i, &a)?;
         let rb = i.repeated_block(&b);
         for (k, v) in builder_pairs(i, r)? {
-            rb.call(i, smallvec![k, v])?;
+            rb.call(i, smallvec::SmallVec::from([k, v]))?;
         }
         Ok(Value::Nil)
     });
@@ -455,7 +454,7 @@ pub fn register(m: &mut super::Registry<NativeFn>) {
         let b = block(i, &a)?;
         let rb = i.repeated_block(&b);
         for (k, _) in builder_pairs(i, r)? {
-            rb.call(i, smallvec![k])?;
+            rb.call(i, smallvec::SmallVec::from([k]))?;
         }
         Ok(Value::Nil)
     });
@@ -463,7 +462,7 @@ pub fn register(m: &mut super::Registry<NativeFn>) {
         let b = block(i, &a)?;
         let rb = i.repeated_block(&b);
         for (_, v) in builder_pairs(i, r)? {
-            rb.call(i, smallvec![v])?;
+            rb.call(i, smallvec::SmallVec::from([v]))?;
         }
         Ok(Value::Nil)
     });
@@ -471,7 +470,7 @@ pub fn register(m: &mut super::Registry<NativeFn>) {
         let found = read(i, hb(i, r)?)?.get(a.arg(0)).cloned();
         match (found, &a.block) {
             (Some(v), _) => Ok(v),
-            (None, Some(b)) => i.call_block(b, smallvec![a.arg(0).clone()]),
+            (None, Some(b)) => i.call_block(b, smallvec::SmallVec::from([a.arg(0).clone()])),
             (None, None) => Ok(a.arg(1).clone()),
         }
     });
@@ -511,7 +510,7 @@ pub fn register(m: &mut super::Registry<NativeFn>) {
         let mut out = ValueMap::default();
         let rb = i.repeated_block(&bl);
         for (k, v) in builder_pairs(i, r)? {
-            out.insert(k, rb.call(i, smallvec![v])?);
+            out.insert(k, rb.call(i, smallvec::SmallVec::from([v]))?);
         }
         *write(i, b)? = out;
         Ok(r.clone())
@@ -652,7 +651,7 @@ pub fn register(m: &mut super::Registry<NativeFn>) {
         }
         let rb = i.repeated_block(&b);
         for v in range_to_vec(i, rg)?.into_iter().rev() {
-            rb.call(i, smallvec![v])?;
+            rb.call(i, smallvec::SmallVec::from([v]))?;
         }
         Ok(Value::Nil)
     });
@@ -805,7 +804,7 @@ fn builder_filter(interp: &Interp, recv: &Value, args: Args, keep: bool) -> Eval
     let mut out = Vec::new();
     let rb = interp.repeated_block(&bl);
     for x in items {
-        if rb.call(interp, smallvec![x.clone()])?.is_truthy() == keep {
+        if rb.call(interp, smallvec::SmallVec::from([x.clone()]))?.is_truthy() == keep {
             out.push(x);
         }
     }
@@ -827,7 +826,7 @@ fn hash_builder_filter(interp: &Interp, recv: &Value, args: Args, keep: bool) ->
     let rb = interp.repeated_block(&bl);
     for (k, v) in builder_pairs(interp, recv)? {
         if rb
-            .call(interp, smallvec![k.clone(), v.clone()])?
+            .call(interp, smallvec::SmallVec::from([k.clone(), v.clone()]))?
             .is_truthy()
             == keep
         {
@@ -843,7 +842,7 @@ fn set_filter(interp: &Interp, recv: &Value, args: Args, keep: bool) -> EvalResu
     let mut out = ValueSet::default();
     let rb = interp.repeated_block(&bl);
     for x in set(interp, recv)?.iter() {
-        if rb.call(interp, smallvec![x.clone()])?.is_truthy() == keep {
+        if rb.call(interp, smallvec::SmallVec::from([x.clone()]))?.is_truthy() == keep {
             out.insert(x.clone());
         }
     }
@@ -857,7 +856,7 @@ fn set_builder_filter(interp: &Interp, recv: &Value, args: Args, keep: bool) -> 
     let mut out = ValueSet::default();
     let rb = interp.repeated_block(&bl);
     for x in items {
-        if rb.call(interp, smallvec![x.clone()])?.is_truthy() == keep {
+        if rb.call(interp, smallvec::SmallVec::from([x.clone()]))?.is_truthy() == keep {
             out.insert(x);
         }
     }

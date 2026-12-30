@@ -6,7 +6,6 @@ use std::hash::Hasher;
 use crate::interp::{Args, EvalResult, Flow, Interp, NativeFn};
 use crate::value::*;
 use quarz_ir::ClassId;
-use smallvec::smallvec;
 
 use super::{int, string};
 
@@ -260,7 +259,7 @@ pub fn register(m: &mut super::Registry<NativeFn>) {
         let sv = meta_class(i, "Meta::StatementValues")?;
         Ok(Value::Object(Object::new(
             sv,
-            smallvec![Value::Class(class), Value::Symbol(*key), Value::Int(*site)],
+            smallvec::SmallVec::from([Value::Class(class), Value::Symbol(*key), Value::Int(*site)]),
         )))
     });
     native!(m, "Meta::StatementValues#add", |i, r, a| {
@@ -772,14 +771,14 @@ fn method_handle(
     let handle = meta_class(interp, "Meta::Method")?;
     Ok(Value::Object(Object::new(
         handle,
-        smallvec![
+        smallvec::SmallVec::from([
             Value::Class(class),
             Value::Symbol(name),
             Value::Int(site),
             Value::Bool(singleton),
             Value::Int(method),
             Value::Class(class)
-        ],
+        ]),
     )))
 }
 
@@ -867,12 +866,12 @@ fn field_ref(interp: &Interp, class: ClassId, name: Symbol, a: &Args) -> EvalRes
     let handle = meta_class(interp, "Meta::FieldRef")?;
     Ok(Value::Object(Object::new(
         handle,
-        smallvec![
+        smallvec::SmallVec::from([
             Value::Class(class),
             Value::Symbol(name),
             Value::Int(*site),
             Value::array(type_args)
-        ],
+        ]),
     )))
 }
 
@@ -882,13 +881,13 @@ fn meta_field(interp: &Interp, f: &crate::reflect::ReflectField) -> EvalResult {
     let name = Value::Symbol(interp.intern(&f.name));
     Ok(Value::Object(Object::new(
         class,
-        smallvec![
+        smallvec::SmallVec::from([
             name,
             Value::Class(f.ty),
             Value::Bool(f.mutable),
             Value::Bool(f.default),
             type_ref_value(interp, &f.ty_ref)?
-        ],
+        ]),
     )))
 }
 
@@ -901,19 +900,19 @@ fn type_ref_value(interp: &Interp, t: &crate::reflect::ReflectType) -> EvalResul
                 args.iter().map(|a| type_ref_value(interp, a)).collect();
             (
                 "Meta::TypeRef::Of",
-                smallvec![Value::Class(*c), Value::array(args?)],
+                smallvec::SmallVec::from([Value::Class(*c), Value::array(args?)]),
             )
         }
         ReflectType::Union(ms) => {
             let ms: Result<Vec<Value>, Flow> =
                 ms.iter().map(|m| type_ref_value(interp, m)).collect();
-            ("Meta::TypeRef::Union", smallvec![Value::array(ms?)])
+            ("Meta::TypeRef::Union", smallvec::SmallVec::from([Value::array(ms?)]))
         }
         ReflectType::Param(owner, name) => (
             "Meta::TypeRef::Param",
-            smallvec![Value::Class(*owner), Value::Symbol(interp.intern(name))],
+            smallvec::SmallVec::from([Value::Class(*owner), Value::Symbol(interp.intern(name))]),
         ),
-        ReflectType::Other(text) => ("Meta::TypeRef::Other", smallvec![Value::str(text)]),
+        ReflectType::Other(text) => ("Meta::TypeRef::Other", smallvec::SmallVec::from([Value::str(text)])),
     };
     Ok(Value::Object(Object::new(
         meta_class(interp, variant)?,
@@ -980,25 +979,25 @@ fn meta_method(interp: &Interp, m: &crate::reflect::ReflectMethod) -> EvalResult
         let name = Value::Symbol(interp.intern(&p.name));
         params.push(Value::Object(Object::new(
             param,
-            smallvec![
+            smallvec::SmallVec::from([
                 name,
                 Value::Class(p.ty),
                 kind,
                 type_ref_value(interp, &p.ty_ref)?,
                 Value::Bool(p.default)
-            ],
+            ]),
         )));
     }
     let name = Value::Symbol(interp.intern(&m.name));
     Ok(Value::Object(Object::new(
         sig,
-        smallvec![
+        smallvec::SmallVec::from([
             name,
             Value::array(params),
             Value::Class(m.ret),
             Value::Bool(m.is_static),
             type_ref_value(interp, &m.ret_ref)?
-        ],
+        ]),
     )))
 }
 

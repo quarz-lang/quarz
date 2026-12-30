@@ -7,7 +7,7 @@ use crate::rc::Rc;
 use std::cell::RefCell;
 
 use quarz_ir::*;
-use smallvec::{smallvec, SmallVec};
+use smallvec::SmallVec;
 
 use crate::interp::{fast_binop, ArgVec, Flow, Interp};
 use crate::value::*;

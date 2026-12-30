@@ -623,7 +623,6 @@ pub fn candidates() -> usize {
 mod tests {
     use super::*;
     use crate::value::Fields;
-    use smallvec::smallvec;
 
     /// Objects of a class the registry does not know: one field, a value.
     fn object(v: Value) -> Rc<Object> {

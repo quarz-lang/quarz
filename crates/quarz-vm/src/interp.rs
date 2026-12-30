@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use crate::ptr64::Ptr64;
 use crate::rc::{Rc, TextSink};
 use rustc_hash::{FxHashMap, FxHashSet};
-use smallvec::{smallvec, SmallVec};
+use smallvec::SmallVec;
 use std::rc::Weak;
 use std::time::Duration;
 
@@ -1642,7 +1642,7 @@ impl Interp {
                 return;
             };
             let recv = Value::Object(obj);
-            if let Err(Flow::Raise(e)) = self.invoke(mid, recv, smallvec![], Vec::new(), None) {
+            if let Err(Flow::Raise(e)) = self.invoke(mid, recv, SmallVec::from([]), Vec::new(), None) {
                 self.flush();
                 eprintln!(
                     "warning: deinitialize raised {}: {}",
@@ -1955,7 +1955,7 @@ impl Interp {
         };
         let me = self.clone();
         let body: Box<dyn FnOnce() -> TaskExit> = Box::new(move || {
-            let r = me.call_block(&run, smallvec![event]);
+            let r = me.call_block(&run, SmallVec::from([event]));
             task_exit(&me, r)
         });
         let root = self
@@ -1974,7 +1974,7 @@ impl Interp {
         let block = lock(&self.global.at_exit).pop()?.into_inner();
         let me = self.clone();
         let body: Box<dyn FnOnce() -> TaskExit> = Box::new(move || {
-            let r = me.call_block(&block, smallvec![]);
+            let r = me.call_block(&block, SmallVec::from([]));
             task_exit(&me, r)
         });
         let root =
@@ -2570,7 +2570,7 @@ impl Interp {
         Box::new(move || {
             // Cancelled before it started: its block does not run.
             let r = match me.check_cancel(&me.current_task()) {
-                Ok(()) => me.call_block(&closure, smallvec![]),
+                Ok(()) => me.call_block(&closure, SmallVec::from([])),
                 Err(e) => Err(e),
             };
             // The task's last scope ends here: its block goes (with what
@@ -3008,7 +3008,7 @@ impl Interp {
 
     pub fn make_exception(&self, class: ClassId, message: &str) -> Value {
         let n = self.program.world.class(class).fields.len().max(1);
-        let mut fields: Fields = smallvec![Value::Nil; n];
+        let mut fields: Fields = smallvec::from_elem(Value::Nil, n);
         fields[0] = Value::str(message);
         let bt = self.capture_backtrace();
         Value::Object({
@@ -3345,7 +3345,7 @@ impl Interp {
         kw: Vec<(Symbol, Value)>,
     ) -> EvalResult {
         let n = self.program.world.class(o.class).ivars.len();
-        let mut args: ArgVec = smallvec![Value::Nil; n];
+        let mut args: ArgVec = smallvec::from_elem(Value::Nil, n);
         // (The fields given, a bit each for the first 64, the rest
         // listed: a keyword naming none is ignored, as the copy's
         // `logical_set` ignores it; the checker refuses one given twice.)
@@ -3413,7 +3413,7 @@ impl Interp {
     /// fields' values.
     pub fn flatten_values(&self, class: ClassId, values: Vec<Value>) -> Fields {
         let info = self.program.world.class(class);
-        let mut out: Fields = smallvec![Value::Nil; info.fields.len()];
+        let mut out: Fields = smallvec::from_elem(Value::Nil, info.fields.len());
         for (iv, v) in info.ivars.iter().zip(values) {
             let slot = iv.slot as usize;
             match iv.flat {
@@ -4569,7 +4569,8 @@ impl Interp {
     ) -> Result<(ArgVec, u64), Flow> {
         let m = self.program.method(mid);
         let n = m.params.len();
-        let mut values: ArgVec = smallvec![Value::Nil; n + usize::from(m.has_block)];
+        let mut values: ArgVec =
+            smallvec::from_elem(Value::Nil, n + usize::from(m.has_block));
         // The parameters given: `provided`, the activation's mask, has a
         // bit for the first 64 (a method declares no default past them,
         // #1002); `Given` records every one, for the keyword binding
@@ -4654,7 +4655,7 @@ impl Interp {
                 }
             }
             let hash = Value::Hash(Rc::new(crate::value::HashData::from(map)));
-            return Ok((smallvec![hash], 1));
+            return Ok((SmallVec::from([hash]), 1));
         }
         let _ = recv;
         Ok((values, given.low))
@@ -4870,7 +4871,7 @@ impl Interp {
             // (`values_equal`'s two tails, its lookup cached.)
             Value::Object(_) => match self.object_case_eq(pattern)? {
                 CaseEq::Own(mid) => Ok(self
-                    .invoke(mid, pattern.clone(), smallvec![v.clone()], vec![], None)?
+                    .invoke(mid, pattern.clone(), SmallVec::from([v.clone()]), vec![], None)?
                     .is_truthy()),
                 CaseEq::Eq(mid) => self.eq_by(mid, pattern, v),
                 CaseEq::Default => self.builtin_eq(pattern, v),
@@ -5065,7 +5066,7 @@ impl Interp {
             // replaces `Object#to_s` on it, as `Foo.to_s` finds, #1659.)
             Value::Object(_) | Value::Class(_) => {
                 if let Some(mid) = self.own_override(v, "Object#to_s")? {
-                    let r = self.invoke(mid, v.clone(), smallvec![], vec![], None)?;
+                    let r = self.invoke(mid, v.clone(), SmallVec::from([]), vec![], None)?;
                     return Ok(Cow::Owned(self.to_s(&r)?.into_owned()));
                 }
                 if let Value::Class(_) = v {
@@ -5103,7 +5104,7 @@ impl Interp {
         // without one, its name.)
         if let Value::Object(_) | Value::Class(_) = v {
             if let Some(mid) = self.own_override(v, "Object#inspect")? {
-                let r = self.invoke(mid, v.clone(), smallvec![], vec![], None)?;
+                let r = self.invoke(mid, v.clone(), SmallVec::from([]), vec![], None)?;
                 return Ok(self.to_s(&r)?.to_string());
             }
         }
@@ -5383,7 +5384,7 @@ impl Interp {
 
     /// `a == b` by `a`'s own `==`, `mid` (`user_eq`).
     pub(crate) fn eq_by(&self, mid: MethodId, a: &Value, b: &Value) -> Result<bool, Flow> {
-        let r = self.invoke(mid, a.clone(), smallvec![b.clone()], vec![], None)?;
+        let r = self.invoke(mid, a.clone(), SmallVec::from([b.clone()]), vec![], None)?;
         Ok(r.is_truthy())
     }
 
@@ -5512,7 +5513,7 @@ impl Interp {
             }
             return Ok(x.len().cmp(&y.len()));
         }
-        let r = self.send_requirement(a, self.req_cmp, "<=>", smallvec![b.clone()], None)?;
+        let r = self.send_requirement(a, self.req_cmp, "<=>", SmallVec::from([b.clone()]), None)?;
         match r {
             Value::Int(i) => Ok(i.cmp(&0)),
             _ => Err(self.err_arg(&format!(

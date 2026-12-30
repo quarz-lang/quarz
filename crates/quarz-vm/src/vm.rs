@@ -7,7 +7,7 @@ use crate::rc::{Rc, TextSink};
 use std::cell::{Cell, RefCell};
 
 use quarz_ir::*;
-use smallvec::{smallvec, SmallVec};
+use smallvec::SmallVec;
 
 use crate::interp::{
     float_binop_into, float_operands, int_binop_into, ArgVec, EvalResult, Flow, Interp,
@@ -1264,7 +1264,7 @@ impl Interp {
         if splat {
             return match &regs[args[0] as usize] {
                 Value::Array(a) => a.iter().collect(),
-                other => smallvec![other.clone()],
+                other => SmallVec::from([other.clone()]),
             };
         }
         args.iter().map(|r| regs[*r as usize].clone()).collect()
