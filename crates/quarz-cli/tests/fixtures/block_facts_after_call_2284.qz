@@ -1,0 +1,34 @@
+# A block that runs during its call adds no fact after the call (#2284):
+# it may run no time, or leave before its end. What stays as it was:
+# a local the block assigns is narrowed by a test after the call; a fact
+# from before the call holds in the block and after it; a test in the
+# block narrows for the rest of the block.
+def first_big(xs: Array[Int]) -> Int
+  found: Int? = nil
+  xs.each { |x| found = x if found.nil? && x > 2 }
+  if found
+    found + 1
+  else
+    0
+  end
+end
+
+def total(a: Int?, xs: Array[Int]) -> Int
+  return -1 if a.nil?
+  t = 0
+  xs.each { |i| t += a + i }
+  a + t
+end
+
+def skipping(a: Int?, xs: Array[Int]) -> Int
+  t = 0
+  xs.each do |i|
+    next if a.nil?
+    t += a + i
+  end
+  t + (a || 100)
+end
+
+p first_big([1, 5, 7]), first_big([])
+p total(1, [1, 2]), total(nil, [1]), total(1, [])
+p skipping(1, [1, 2]), skipping(nil, [1, 2]), skipping(nil, [])

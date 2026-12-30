@@ -10740,6 +10740,73 @@ fn nil_p_and_is_a_are_sealed() {
     );
 }
 
+/// A block that runs during its call (one only yielded to) may run no
+/// time, or leave before its end by `break` or `next`: a test in its
+/// body narrows nothing after the call (#2284). What held before the
+/// call still holds after it, and inside the body; a later test of a
+/// local the body assigned narrows it as before.
+#[test]
+fn a_block_that_runs_in_place_adds_no_fact_after_its_call_2284() {
+    let nil = "undefined method `+` for Nil";
+    let after = |call: &str| {
+        format!("def h(a: Int?, xs: Array[Int], hh: Hash[Int, Int]) -> Int\n  {call}\n  a + 1\nend")
+    };
+    for call in [
+        "xs.each { |i| raise \"n\" if a.nil? }",
+        "xs.each do |i|\n    break if a.nil?\n  end",
+        "xs.each do |i|\n    next if i == 1\n    raise \"n\" if a.nil?\n  end",
+        "xs.each { |i| return 0 unless a }",
+        "xs.each_with_index { |x, i| raise \"n\" if a.nil? }",
+        "xs.map { |i| raise \"n\" if a.nil?; i }",
+        "xs.select { |i| raise \"n\" if a.nil?; true }",
+        "xs.find { |i| raise \"n\" if a.nil?; true }",
+        "hh.each { |k, v| raise \"n\" if a.nil? }",
+        "(1...1).each { |i| raise \"n\" if a.nil? }",
+        "0.times { |i| raise \"n\" if a.nil? }",
+        "loop do\n    break if a.nil?\n    break\n  end",
+        "xs.each { |i| xs.each { |j| raise \"n\" if a.nil? } }",
+        "xs.tap { |v| raise \"n\" if a.nil? }",
+        "1.then { |v| raise \"n\" if a.nil?; v }",
+        "5.instance_exec { raise \"n\" if a.nil? }",
+        "Task.scope do |scope|\n    raise \"n\" if a.nil?\n  end",
+        "hh.fetch(1) { |k| raise \"n\" if a.nil?; 2 }",
+        "for x in xs\n    raise \"n\" if a.nil?\n  end",
+        "ys = for x in xs do (raise \"n\" if a.nil?; x) end",
+    ] {
+        err(&after(call), nil);
+    }
+    // A member of a union, and an immutable field.
+    err(
+        "def h(a: Int | String, xs: Array[Int]) -> Int\n  xs.each { |i| raise \"n\" unless a.is_a?(Int) }\n  a + 1\nend",
+        "argument `other` of +(other: String) -> String expects String but found Int",
+    );
+    err(
+        "class C\n  @a: Int?\n  def initialize(@a: Int?); end\n  def h(xs: Array[Int]) -> Int\n    xs.each { |i| raise \"n\" if @a.nil? }\n    @a + 1\n  end\nend",
+        nil,
+    );
+    // What held before the call holds in the body and after it.
+    ok("def h(a: Int?, xs: Array[Int]) -> Int\n  return 0 if a.nil?\n  t = 0\n  xs.each { |i| t += a + i }\n  a + t\nend");
+    // A fact the body's own test adds is the body's.
+    ok("def h(a: Int?, xs: Array[Int]) -> Int\n  t = 0\n  xs.each do |i|\n    next if a.nil?\n    t += a + i\n  end\n  t\nend");
+    // A block of a method that takes a shareable procedure, the same.
+    err(
+        "def keep(&job: shareable () -> Int) -> Int = 0\ndef h(a: Int?) -> Int\n  keep { raise \"n\" if a.nil?; 1 }\n  a + 1\nend",
+        nil,
+    );
+    // A local that may be unassigned stays so after a block that
+    // assigns it, or tests it.
+    err(
+        "def h(c: Bool, xs: Array[Int]) -> Int\n  if c\n    y = 1\n  end\n  xs.each { |i| y = 2 }\n  y + 1\nend",
+        nil,
+    );
+    // The body's last test of another type: the join with the state
+    // before the call.
+    err(
+        "def h(a: Int | String | Nil, xs: Array[Int]) -> Int\n  return 0 if a.nil?\n  xs.each { |i| raise \"s\" unless a.is_a?(Int) }\n  a + 1\nend",
+        "argument `other` of +(other: String) -> String expects String but found Int",
+    );
+}
+
 #[test]
 fn closures_that_may_run_later_end_narrowings() {
     // A lambda that assigns a local: any call may run it, so the local is
