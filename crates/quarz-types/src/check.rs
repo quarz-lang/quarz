@@ -4244,13 +4244,6 @@ impl Checker {
                     .collect(),
                 self_type: Some(self_type.clone()),
             };
-            let env = self.fresh_env(self_type, Some(cid), None, scope, class.file);
-            let saved_env = std::mem::replace(&mut self.env, env);
-            let saved_infer = std::mem::take(&mut self.infer);
-            let saved_touched = std::mem::take(&mut self.touched);
-            let saved_frame_vars = std::mem::take(&mut self.frame_vars);
-            let saved_temp_stmts = std::mem::take(&mut self.temp_stmts);
-            let saved_elem_reads = std::mem::take(&mut self.elem_reads);
             let saved_active = std::mem::take(self.world.active_extensions.get_mut());
             // (Definite assignment, #1560: a default runs before
             // `initialize`, after the defaults before it, the inherited
@@ -4269,10 +4262,35 @@ impl Checker {
                     set.push(f.name.clone());
                 }
             }
+            // (What the defaults before one have shown of the fields: every
+            // default of a class's object runs, in this order, before any
+            // `initialize`, so a fact that holds where one ends holds
+            // where the next begins. Not in the header of a `data` type
+            // or a variant, whose defaults are its constructor's
+            // parameters': one runs only for an argument left out.)
+            let in_order = class.kind == ClassKind::Class;
+            let mut field_facts: HashMap<String, Type> = HashMap::default();
             for f in &class.fields {
                 let Some(d) = &f.default else {
                     continue;
                 };
+                // (An environment for each default: each runs with a
+                // frame of its own, so the locals of one are not the
+                // next's, #2281.)
+                let env = self.fresh_env(
+                    self_type.clone(),
+                    Some(cid),
+                    None,
+                    scope.clone(),
+                    class.file,
+                );
+                let saved_env = std::mem::replace(&mut self.env, env);
+                let saved_infer = std::mem::take(&mut self.infer);
+                let saved_touched = std::mem::take(&mut self.touched);
+                let saved_frame_vars = std::mem::take(&mut self.frame_vars);
+                let saved_temp_stmts = std::mem::take(&mut self.temp_stmts);
+                let saved_elem_reads = std::mem::take(&mut self.elem_reads);
+                self.env.ivar_narrow = std::mem::take(&mut field_facts);
                 *self.world.active_extensions.get_mut() =
                     self.world
                         .extensions_active_at(Some(cid), class.file, d.span.start);
@@ -4316,14 +4334,23 @@ impl Checker {
                 if bad {
                     self.defaults_with_errors.push((cid, f.name.clone()));
                 }
+                self.finish_frame_types();
+                // (A fact whose type this default's inference left open
+                // is not kept: its variables end with the table.)
+                if in_order {
+                    field_facts = std::mem::take(&mut self.env.ivar_narrow)
+                        .into_iter()
+                        .map(|(name, t)| (name, self.infer.resolve(&t)))
+                        .filter(|(_, t)| !t.has_vars())
+                        .collect();
+                }
+                self.env = saved_env;
+                self.infer = saved_infer;
+                self.touched = saved_touched;
+                self.frame_vars = saved_frame_vars;
+                self.temp_stmts = saved_temp_stmts;
+                self.elem_reads = saved_elem_reads;
             }
-            self.finish_frame_types();
-            self.env = saved_env;
-            self.infer = saved_infer;
-            self.touched = saved_touched;
-            self.frame_vars = saved_frame_vars;
-            self.temp_stmts = saved_temp_stmts;
-            self.elem_reads = saved_elem_reads;
             *self.world.active_extensions.get_mut() = saved_active;
         }
     }
