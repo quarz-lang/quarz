@@ -10881,6 +10881,67 @@ fn a_parameters_default_keeps_its_locals_and_facts_2283_2292() {
     ok("def f(a: Int?, b: Int = (raise \"n\" if a.nil?; a + 1), c: Int = b + 1) -> Int = b + c");
 }
 
+/// In a parameter's default the parameter itself and those after it
+/// have no value yet: they are not in scope, to read or to assign
+/// (#2296). The parameters before it are. A block's and a lambda's
+/// keywords, the same; their slots are the frame's first whatever a
+/// default declares (#2298).
+#[test]
+fn a_parameters_default_sees_only_the_parameters_before_it_2296() {
+    let own = |n: &str| format!("`{n}` has no value yet in its own default");
+    let later = |n: &str, of: &str| {
+        format!("`{n}` has no value yet in the default of `{of}`: a default reads only the parameters before it")
+    };
+    let set_own = |n: &str| {
+        format!("cannot assign `{n}` in its own default: the default's value becomes `{n}`")
+    };
+    let set_later = |n: &str, of: &str| {
+        format!(
+            "cannot assign `{n}` in the default of `{of}`: `{n}` is bound after this default runs"
+        )
+    };
+    for (src, text) in [
+        // Reads: the parameter itself, a later one (which the parser
+        // takes for a call), in a lambda, a keyword-only one.
+        ("def f(a: Int = a + 1) -> Int = a", own("a")),
+        ("def f(a: Int = b, b: Int = 2) -> Int = a", later("b", "a")),
+        ("def f(a: Int = 1, b: () -> Int = -> { c }, c: Int = 9) -> Int = b.call", later("c", "b")),
+        ("def f(a: () -> Int = -> { a.call }) -> Int = 0", own("a")),
+        ("def f(*, a: Int = b, b: Int = 2) -> Int = a", later("b", "a")),
+        ("def f(a: Int = xs.size, *xs: Int) -> Int = a", later("xs", "a")),
+        ("class C\n  def initialize(@a: Int = a + 1); end\nend", own("a")),
+        ("class C\n  def m(a: Int = b, b: Int = 2) -> Int = a\nend", later("b", "a")),
+        ("class C\n  def self.m(a: Int = a) -> Int = a\nend", own("a")),
+        // Assignments, declarations and pattern bindings.
+        ("def f(a: Int = (a = 1; 2)) -> Int = a", set_own("a")),
+        ("def f(a: Int = 1, b: Int = (c = 3; 2), c: Int = 9) -> Int = c", set_later("c", "b")),
+        ("def f(a: Int = (b: Int = 1; b), b: Int = 2) -> Int = a + b", set_later("b", "a")),
+        ("def f(a: Int = (b := 1; b), b: Int = 2) -> Int = a + b", set_later("b", "a")),
+        ("def f(a: Int = (case 1 in Int => b then b end), b: Int = 2) -> Int = a + b", set_later("b", "a")),
+        ("def f(a: Int = 1, b: Int = (b ||= 3; 2)) -> Int = b", own("b")),
+        // A block's and a lambda's keywords.
+        ("def h -> Int\n  l = ->(x: Int, *, k: Int = k + 1) { k }\n  l.call(1)\nend", own("k")),
+        ("def h -> Int\n  l = ->(x: Int, *, k: Int = j, j: Int = 1) { k }\n  l.call(1)\nend", later("j", "k")),
+        ("def h -> Int\n  l = ->(x: Int, *, k: Int = (j = 2; 1), j: Int = 1) { k + j }\n  l.call(1)\nend", set_later("j", "k")),
+        ("def run(&b: (Int, *, k: Int, j: Int) -> Int) -> Int = b.call(1, k: 5, j: 6)\ndef h -> Int = run { |x, *, k: Int = j, j: Int = 1| k }", later("j", "k")),
+    ] {
+        err(src, &text);
+    }
+    // The parameters before it, and a block's own parameter of a later
+    // parameter's name.
+    ok("def f(a: Int = 1, b: Int = a + 1, c: Int = a + b) -> Int = c");
+    ok("def f(a: Int = [1].map { |b| b + 1 }.sum, b: Int = 2) -> Int = a + b");
+    ok("def h -> Int\n  l = ->(x: Int, *, k: Int = x + 1, j: Int = k + x) { k + j }\n  l.call(1)\nend");
+    // In a block of the default the name is the block's own local; an
+    // outer variable of a later keyword's name is still that variable.
+    ok("def f(a: Int = [1].map { |v| b = v * 2; b }.sum, b: String = \"x\") -> String = b + a.to_s");
+    ok("def h -> Int\n  j = 5\n  l = ->(x: Int, *, k: Int = j + x, j: Int = 1) { k + j }\n  l.call(1)\nend");
+    // A function of the name: the call stays the call.
+    ok("def b -> Int = 7\ndef f(a: Int = b, b: Int = 2) -> Int = a");
+    // A keyword whose type comes from its default.
+    ok("def h -> Int\n  l = ->(x: Int, *, k = (n = 41; n + 1)) { x + k }\n  l.call(1)\nend");
+}
+
 /// A block that runs during its call (one only yielded to) may run no
 /// time, or leave before its end by `break` or `next`: a test in its
 /// body narrows nothing after the call (#2284). What held before the

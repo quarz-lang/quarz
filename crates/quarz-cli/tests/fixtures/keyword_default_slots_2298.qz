@@ -1,0 +1,40 @@
+# A block's and a lambda's keywords hold the frame's first slots whatever
+# their defaults declare (#2298), and a default reads the parameters
+# before it (#2296).
+def run(&b: (Int, *, k: Int) -> Int) -> Int = b.call(1, k: 5)
+def run0(&b: (Int) -> Int) -> Int = b.call(1)
+
+p run { |x, *, k: Int = (n = 41; n + 1)| x + k }
+p run0 { |x, *, k: Int = (n = 41; n + 1)| x + k }
+p run0 { |x, *, k: Int = (n = 41; n + 1)| n = "s"; n.size + x + k }
+
+l = ->(x: Int, *, k: Int = 2, j: Int = (n = 41; n + k)) { x + k + j }
+p l.call(1), l.call(1, k: 5), l.call(1, j: 5), l.call(1, k: 5, j: 6)
+
+m = ->(x: Int, *, k: Int = (case x in Int => q then q + 1 end)) { x + k }
+p m.call(1), m.call(1, k: 5)
+
+# A lambda made in a default keeps the default's local.
+c = ->(x: Int, *, f: () -> Int = (n = x * 10; -> { n + 1 }), g: Int = 3) { f.call + g }
+p c.call(1), c.call(2, g: 4), c.call(1, f: -> { 0 })
+
+# A keyword typed by its default; nested blocks with keywords.
+t = ->(x: Int, *, k = (n = 41; n + 1)) { x + k }
+p t.call(1), t.call(1, k: 2)
+p run0 { |x, *, a: Int = (n = 1; n + x)| run { |y, *, k: Int = (n = 2; n + y + a)| x + y + a + k } }
+
+# A rest parameter, no positional one, a required keyword after a default
+# that makes a local, and an inner keyword left to its default.
+def run2(&b: (Int, Int, *, k: Int, j: Int) -> Int) -> Int = b.call(1, 2, k: 5, j: 6)
+def runk(&b: (*, k: Int) -> Int) -> Int = b.call(k: 5)
+p run2 { |*xs, i: Int = (n = xs.size; n * 100), k: Int, j: Int| i + k + j }
+p runk { |*, i: Int = (n = 3; n + 1), k: Int| i + k }
+p run0 { |x, *, a: Int = (n = 1; n + x)| run0 { |y, *, k: Int = (n = 2; n + y + a)| x + y + a + k } }
+
+# In a block of the default, a later parameter's name is the block's own;
+# an outer variable of a later keyword's name is still that variable.
+def f(a: Int = [1, 2].map { |v| b = v * 2; b }.sum, b: String = "x") -> String = b + a.to_s
+p f, f(1, "y")
+j = 5
+o = ->(x: Int, *, k: Int = j + x, j: Int = 1) { k + j }
+p o.call(1), o.call(1, j: 10)
