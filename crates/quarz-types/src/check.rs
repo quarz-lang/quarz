@@ -11127,6 +11127,18 @@ impl Checker {
             && (self.env.self_is_self || m.singleton)
     }
 
+    /// What `Self` is bound to in a call of `m`, or a reference to it, on
+    /// a receiver of type `recv` (`on_self`: `self`, written or implicit):
+    /// `Self` itself where `self_is_opaque_for`, else `self_binding`. The
+    /// one decision for the call and the reference (#2271).
+    fn bound_self(&self, on_self: bool, recv: &Type, m: &MethodInfo) -> Type {
+        if on_self && self.self_is_opaque_for(recv, m) {
+            Type::Param(SELF_PARAM)
+        } else {
+            Self::self_binding(&self.world, m, recv)
+        }
+    }
+
     /// What `Self` stands for in method `m` called on (or run with) `recv`:
     /// the receiver's type, or for a class method (`def self.build ->
     /// Self`), whose receiver is a class, that class's instances.
@@ -18150,7 +18162,11 @@ impl Checker {
             return Type::Nothing;
         }
         let mut subst = subst;
-        subst.insert(SELF_PARAM, Self::self_binding(&self.world, &m, &rt));
+        // (`Self` as the call of `m` on this receiver binds it, #2271:
+        // on `self`, written or the bare form's; not `on_self` above,
+        // which the `Kernel` form sets too.)
+        let self_recv = matches!(recv.kind, ExprKind::SelfRef);
+        subst.insert(SELF_PARAM, self.bound_self(self_recv, &rt, &m));
         let params: Vec<Type> = m
             .params
             .iter()
@@ -21666,11 +21682,7 @@ impl Checker {
             let mut subst = class_subst.clone();
             // A call on `self` in a method body keeps `Self` opaque
             // (`dup` gives a `Self`).
-            let bound_self = if implicit_self && self.self_is_opaque_for(recv_ty, &m) {
-                Type::Param(SELF_PARAM)
-            } else {
-                Self::self_binding(&self.world, &m, recv_ty)
-            };
+            let bound_self = self.bound_self(implicit_self, recv_ty, &m);
             subst.insert(SELF_PARAM, bound_self);
             let mut method_vars = Vec::new();
             if !call.type_args.is_empty() && call.type_args.len() != m.type_params.len() {

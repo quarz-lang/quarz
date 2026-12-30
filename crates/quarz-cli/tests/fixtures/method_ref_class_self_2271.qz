@@ -1,0 +1,26 @@
+# #2271: in a class method, a reference to a class method declared
+# `-> Self` is typed as its call is, a `Self`: what it makes is an
+# instance of the class it runs on, a subclass's too.
+class Shape
+  def self.make -> Self = new
+  def self.by_call -> Self = make
+  def self.by_ref -> Self
+    f = self.:make
+    f.call
+  end
+  def self.by_bare_ref -> Self
+    f = .:make
+    f.call
+  end
+  def self.twice -> Array[Self] = [1, 2].map { |_| (.:make).call }
+  def kind -> String = "shape"
+end
+
+class Square < Shape
+  override def kind -> String = "square"
+end
+
+p Shape.by_call.class, Shape.by_ref.class, Shape.by_bare_ref.class
+p Square.by_ref.class, Square.by_bare_ref.class
+puts Square.by_ref.kind
+p Square.twice.map(&:kind)

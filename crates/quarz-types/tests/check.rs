@@ -9549,11 +9549,45 @@ fn function_reference_names_what_an_implicit_call_finds() {
     // receiver's type is a written `self`'s (#2266's third round, L1).
     ok("class C\n  def me -> Self = self\n  def a -> Self\n    f = .:me\n    f.call\n  end\nend\n");
     ok("module Named\n  def me -> Self = self\n  def a -> Self\n    f = .:me\n    f.call\n  end\nend\n");
-    // (A class method's `self` is the class, no `Self`: its `mk -> Self`
-    // by reference is the class's instances, as `self.:mk`'s, as before.)
+    // A class method's `mk -> Self` by reference in a class method is a
+    // `Self`, as its call `mk` is there (#2271), by either form; on the
+    // class written by name it is the class's instances, as the call's.
+    for r in [".:mk", "self.:mk"] {
+        ok(&format!("class C\n  def self.mk -> Self = new\n  def self.a -> Self\n    f = {r}\n    f.call\n  end\nend\n"));
+    }
     err(
-        "class C\n  def self.mk -> Self = new\n  def self.a -> Self\n    f = .:mk\n    f.call\n  end\nend\n",
+        "class C\n  def self.mk -> Self = new\n  def self.a -> Self\n    f = C.:mk\n    f.call\n  end\nend\n",
         "returns Self but its body has type C",
+    );
+    err(
+        "class C\n  def self.mk -> Self = new\n  def self.a -> Self = C.mk\nend\n",
+        "returns Self but its body has type C",
+    );
+    // (`self` by another spelling is not: as the call `s.mk`, the
+    // class's instances. Nor in a block with a receiver.)
+    err(
+        "class C\n  def self.mk -> Self = new\n  def self.a -> Self\n    s = self\n    f = s.:mk\n    f.call\n  end\nend\n",
+        "returns Self but its body has type C",
+    );
+    err(
+        "class C\n  def self.mk -> Self = new\n  def self.a -> Self = s_of(self).mk\n  def self.s_of(s: Type[C]) -> Type[C] = s\nend\n",
+        "returns Self but its body has type C",
+    );
+    // (A module's class method, and an extension's.)
+    ok("module M\n  def self.mk -> Self = new\n  def self.a -> Self\n    f = .:mk\n    f.call\n  end\nend\nclass X\n  include M\nend\n");
+    ok("class C\nend\nmodule E\n  extension C\n    def self.mk -> Self = new\n    def self.a -> Self\n      f = self.:mk\n      f.call\n    end\n  end\nend\n");
+    err(
+        "class C\n  def self.mk -> Self = new\n  def self.a -> C\n    f = .:mk\n    f = C.:mk\n    f.call\n  end\nend\n",
+        "cannot assign () -> C to `f` of type () -> Self",
+    );
+    // (So a variable it types holds no other instance, as the call's.)
+    err(
+        "class C\n  def self.mk -> Self = new\n  def self.a -> C\n    x = (.:mk).call\n    x = C.new\n    x\n  end\nend\n",
+        "cannot assign C to `x` of type Self",
+    );
+    err(
+        "class C\n  def self.mk -> Self = new\n  def self.a -> C\n    x = mk\n    x = C.new\n    x\n  end\nend\n",
+        "cannot assign C to `x` of type Self",
     );
     // A private method of `self` is named as its call is.
     ok("class P\n  def pub -> (Int) -> Int = .:hidden\n  private def hidden(x: Int) -> Int = x\nend\n");
