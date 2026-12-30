@@ -98,6 +98,14 @@ struct InlineLevel {
     /// The register that loop reads its counted elements into, cleared
     /// where the array is released (#2123).
     elem: Option<Reg>,
+    /// The result a `map`, `select` or `reject` lowered in place is
+    /// building, a register of the call: the loop's end gives it as the
+    /// call's value; a jump that leaves the loop clears it, which lets
+    /// go of what it had collected, as a method called with the block
+    /// lets go of its partial result (docs/03 §4, #2126). (Cleared, not
+    /// released: the register has no `Release` on the loop's other
+    /// roads, where its value is the call's.)
+    built: Option<Reg>,
 }
 
 impl InlineLevel {
@@ -124,6 +132,7 @@ impl InlineLevel {
             regs_from,
             held: Vec::new(),
             elem: None,
+            built: None,
         }
     }
 }
@@ -528,6 +537,10 @@ impl<'a> FnBuilder<'a> {
     ///   interpreter always, in compiled code where the element is not
     ///   borrowed (#2123). A clear and not a `Release`, which would be a
     ///   read: the element could then no longer be moved out in its pass.
+    /// - The result a `map`, `select` or `reject` was building
+    ///   (`InlineLevel::built`) is cleared: what it had collected goes
+    ///   with the loop (#2126). A clear and not a `Release`: its other
+    ///   roads give the value to the call's result.
     fn release_levels(&mut self, from: usize, to: usize) {
         let regs: Vec<(Reg, bool)> = (from..to)
             .rev()
@@ -538,6 +551,7 @@ impl<'a> FnBuilder<'a> {
                     .map(|r| (r, true))
                     .chain(l.elem.map(|r| (r, false)))
                     .chain(l.held.iter().map(|r| (*r, true)))
+                    .chain(l.built.map(|r| (r, false)))
             })
             .collect();
         for (src, release) in regs {
@@ -4920,6 +4934,7 @@ impl<'a> FnBuilder<'a> {
         let held: Vec<Reg> = arr.into_iter().collect();
         l.held = held.clone();
         l.elem = counted_elem;
+        l.built = out;
         self.store_self_slot(SelfOwner::Block(e.id));
         if let Some(block) = block {
             self.declare_pass_vars(&block.body);
