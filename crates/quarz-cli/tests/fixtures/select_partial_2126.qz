@@ -1,0 +1,157 @@
+# What a `select`, `reject` or `map` lowered in place had collected is let
+# go where a `break` or a `return` cuts the loop short, before an `ensure`
+# body and the statements after it, as a method called with the block lets
+# go of its partial result (docs/03 §4, #2126): `a1` before ` ens`, `xm1`
+# before ` after`; with `reject`, a `break` with a value and nested loops.
+# `reduce`'s accumulator already went there. Shown as it
+# is today, and not specified: the order among what one step releases.
+class Res
+  @name: String
+  def initialize(@name: String); end
+  def name -> String = @name
+  def deinitialize
+    print " ~#{@name}"
+  end
+end
+def mka(s: String) -> Array[Res] = [Res.new(s + "1"), Res.new(s + "2"), Res.new(s + "3")]
+
+def sel(n: Int) -> Int
+  begin
+    mka("a").select do |a|
+      print " b:#{a.name}"
+      break if a.name.end_with?("2")
+      true
+    end
+  ensure
+    print " ens"
+  end
+  print " after"
+  n
+end
+
+def sel_plain(n: Int) -> Int
+  mka("s").select do |a|
+    print " b:#{a.name}"
+    break if a.name.end_with?("2")
+    true
+  end
+  print " after"
+  n
+end
+
+def mp(n: Int) -> Int
+  begin
+    mka("m").map do |a|
+      print " b:#{a.name}"
+      break if a.name.end_with?("2")
+      Res.new("x" + a.name)
+    end
+  rescue RuntimeError
+    print " resc"
+  end
+  print " after"
+  n
+end
+
+def red(n: Int) -> Int
+  begin
+    mka("r").reduce(Res.new("acc0")) do |acc, a|
+      print " b:#{a.name}"
+      break if a.name.end_with?("2")
+      Res.new("acc" + a.name)
+    end
+  ensure
+    print " ens"
+  end
+  print " after"
+  n
+end
+
+def red_plain(n: Int) -> Int
+  mka("q").reduce(Res.new("acc0")) do |acc, a|
+    print " b:#{a.name}"
+    break if a.name.end_with?("2")
+    Res.new("acc" + a.name)
+  end
+  print " after"
+  n
+end
+
+def ret(n: Int) -> Int
+  begin
+    mka("t").select do |a|
+      print " b:#{a.name}"
+      return n if a.name.end_with?("2")
+      true
+    end
+  ensure
+    print " ens"
+  end
+  print " after"
+  n
+end
+
+def rej(n: Int) -> Int
+  begin
+    mka("j").reject do |a|
+      print " b:#{a.name}"
+      break if a.name.end_with?("2")
+      false
+    end
+  ensure
+    print " ens"
+  end
+  print " after"
+  n
+end
+
+# A `break` with a value: the value outlives the loop, the rest does not.
+def brk_value(n: Int) -> String
+  got = begin
+    mka("v").map do |a|
+      print " b:#{a.name}"
+      break a if a.name.end_with?("2")
+      Res.new("x" + a.name)
+    end
+  ensure
+    print " ens"
+  end
+  print " after"
+  got.is_a?(Res) ? got.name : "array"
+end
+
+# An inner loop's `break` leaves the outer result whole; a `return` from
+# the inner one lets go of both.
+def nested(n: Int) -> Int
+  begin
+    out = mka("o").map do |a|
+      mka("i" + a.name).select do |b|
+        break if b.name.end_with?("2")
+        true
+      end
+      Res.new("y" + a.name)
+    end
+    print " kept#{out.size}"
+    mka("p").map do |a|
+      mka("k" + a.name).select do |b|
+        return n if a.name.end_with?("2") && b.name.end_with?("2")
+        true
+      end
+      Res.new("z" + a.name)
+    end
+  ensure
+    print " ens"
+  end
+  print " after"
+  n
+end
+
+print "select:"; v = sel(1); puts " got#{v}"
+print "select plain:"; v = sel_plain(1); puts " got#{v}"
+print "map:"; v = mp(1); puts " got#{v}"
+print "reduce:"; v = red(1); puts " got#{v}"
+print "reduce plain:"; v = red_plain(1); puts " got#{v}"
+print "return:"; v = ret(1); puts " got#{v}"
+print "reject:"; v = rej(1); puts " got#{v}"
+print "break value:"; w = brk_value(1); puts " got#{w}"
+print "nested:"; v = nested(1); puts " got#{v}"

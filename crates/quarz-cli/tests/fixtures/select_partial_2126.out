@@ -1,0 +1,9 @@
+select: b:a1 b:a2 ~a2 ~a3 ~a1 ens after got1
+select plain: b:s1 b:s2 ~s2 ~s3 ~s1 after got1
+map: b:m1 b:m2 ~m1 ~m2 ~m3 ~xm1 after got1
+reduce: b:r1 ~acc0 b:r2 ~accr1 ~r1 ~r2 ~r3 ens after got1
+reduce plain: b:q1 ~acc0 b:q2 ~accq1 ~q1 ~q2 ~q3 after got1
+return: b:t1 b:t2 ~t2 ~t3 ~t1 ens got1
+reject: b:j1 b:j2 ~j1 ~j2 ~j3 ens after got1
+break value: b:v1 b:v2 ~v1 ~v3 ~xv1 ens after ~v2 gotv2
+nested: ~io12 ~io13 ~io11 ~io22 ~io23 ~io21 ~io32 ~io33 ~io31 ~o1 ~o2 ~o3 kept3 ~kp11 ~kp12 ~kp13 ~kp22 ~kp23 ~kp21 ~p1 ~p2 ~p3 ~zp1 ens ~yo1 ~yo2 ~yo3 got1
