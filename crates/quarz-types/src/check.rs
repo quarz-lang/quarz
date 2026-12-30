@@ -760,6 +760,12 @@ struct Trial {
     /// for an attempt with `LastFitIs::Left` and for the trials begun
     /// otherwise, none of which saves the two.
     last: Option<LastFit>,
+    /// The refusals of types not known yet as counted where the trial
+    /// began. Not put back by `Checker::trial_undo`: a candidate's are
+    /// the signal `Checker::resolve_pretyped` reads after the undo. The
+    /// sites that give the check up for good, or ask for its answer
+    /// alone, put them back (`World::put_back_undecided`).
+    counts: UndecidedCounts,
     oracle: trial_oracle::OracleMark,
 }
 
@@ -6726,17 +6732,13 @@ impl Checker {
     /// diagnostic's wording only, `bound_note`).
     fn coerces_undone(&mut self, actual: &Type, expected: &Type) -> bool {
         let saved = self.infer.save();
-        let refusals = self.world.undecided_refusals.get();
-        let bound_refusals = self.world.undecided_bound_refusals.get();
-        let seen = self.world.undecided_bound_seen.borrow().clone();
+        let counts = self.world.undecided_counts();
         let oracle = self.oracle_mark();
         let ok = self.coerce(actual, expected);
         self.infer.restore(saved);
         self.infer.refused.take();
-        self.world.undecided_refusals.set(refusals);
-        self.world.undecided_bound_refusals.set(bound_refusals);
+        self.world.put_back_undecided(&counts);
         self.world.undecided_bound.take();
-        *self.world.undecided_bound_seen.borrow_mut() = seen;
         self.oracle_undone(&oracle, trial_oracle::Site::CoercesUndone);
         ok
     }
@@ -9623,6 +9625,7 @@ impl Checker {
             tables: self.table_mark(),
             flow: None,
             last: None,
+            counts: self.world.undecided_counts(),
             oracle,
         }
     }
@@ -11849,6 +11852,7 @@ impl Checker {
                 self.note_reading(expr.id, expr.span, Reading::For { each: true });
                 return self.world.nil();
             }
+            self.world.put_back_undecided(&attempt.trial.counts);
             self.trial_undo(&attempt.trial, trial_oracle::Site::CheckFor);
         }
         if self.out.for_loops.remove(&expr.id) {
@@ -16642,6 +16646,7 @@ impl Checker {
         };
         let (ambiguities, own_pairs) = (count(self, false), count(self, true));
         self.trial_undo_records(&trial);
+        self.world.put_back_undecided(&trial.counts);
         self.touched.truncate(touched);
         self.op_values = saved;
         for n in std::iter::once(id)
@@ -16876,19 +16881,18 @@ impl Checker {
     }
 
     /// `f`, with what it binds undone when it fails: the inference
-    /// variables and the counts of refusals an undecided bound made (as
-    /// the tuple arm of `coerce` does, and `resolve_pretyped`'s trial).
+    /// variables, and the counts of refusals an undecided bound made with
+    /// its text (as the tuple arm of `coerce` does, and
+    /// `resolve_pretyped`'s trial).
     fn trial(&mut self, f: impl FnOnce(&mut Self) -> bool) -> bool {
         let oracle = self.oracle_mark();
         let saved = self.infer.save();
-        let refusals = self.world.undecided_refusals.get();
-        let bound_refusals = self.world.undecided_bound_refusals.get();
+        let counts = self.world.undecided_counts();
         if f(self) {
             return true;
         }
         self.infer.restore(saved);
-        self.world.undecided_refusals.set(refusals);
-        self.world.undecided_bound_refusals.set(bound_refusals);
+        self.world.put_back_undecided(&counts);
         self.oracle_undone(&oracle, trial_oracle::Site::Trial);
         false
     }
@@ -17269,6 +17273,7 @@ impl Checker {
                     }
                     pass += 1;
                     debug_assert!(pass <= seen.len() + 1, "union call passes: {pass}");
+                    self.world.put_back_undecided(&start.counts);
                     self.trial_undo(&start, trial_oracle::Site::UnionPass);
                     result = Type::Nothing;
                     targets.clear();
@@ -21459,8 +21464,10 @@ impl Checker {
                 pre,
             );
         }
-        let refusals = self.world.undecided_refusals.get();
-        let bound_refusals = self.world.undecided_bound_refusals.get();
+        // (What the calls around this one counted and met stays theirs:
+        // put back at each end, #2165.)
+        let counts = self.world.undecided_counts();
+        let (refusals, bound_refusals) = (counts.refusals, counts.bound_refusals);
         self.world.undecided_bound_seen.take();
         self.last_winner = None;
         self.last_tied = None;
@@ -21478,7 +21485,8 @@ impl Checker {
             pre,
         );
         if self.world.undecided_refusals.get() == refusals {
-            self.oracle_counts_back(refusals, bound_refusals);
+            self.world.put_back_undecided(&counts);
+            self.oracle_counts_back(&counts);
             return t;
         }
         // (What this call refused, it deals with here: the count goes
@@ -21537,9 +21545,8 @@ impl Checker {
             is_init,
             pre,
         );
-        self.world.undecided_refusals.set(refusals);
-        self.world.undecided_bound_refusals.set(bound_refusals);
-        self.oracle_counts_back(refusals, bound_refusals);
+        self.world.put_back_undecided(&counts);
+        self.oracle_counts_back(&counts);
         if let (Some(w), Some(k)) = (winner, known) {
             // The choice as if known is another method, or a tie that
             // holds another: whichever of a tie is declared first, the
@@ -23008,17 +23015,13 @@ impl Checker {
         subst: &HashMap<TypeParamId, Type>,
     ) -> bool {
         let saved = self.infer.save();
-        let refusals = self.world.undecided_refusals.get();
-        let bound_refusals = self.world.undecided_bound_refusals.get();
-        let seen = self.world.undecided_bound_seen.borrow().clone();
+        let counts = self.world.undecided_counts();
         let info = self.world.method(m).clone();
         let holds = self.extension_requirement_faults(&info, subst).is_empty();
         self.infer.restore(saved);
         self.infer.refused.take();
-        self.world.undecided_refusals.set(refusals);
-        self.world.undecided_bound_refusals.set(bound_refusals);
+        self.world.put_back_undecided(&counts);
         self.world.undecided_bound.take();
-        *self.world.undecided_bound_seen.borrow_mut() = seen;
         holds
     }
 
@@ -23687,6 +23690,11 @@ impl Checker {
                     let t = self.check_expr(e, None);
                     let t = self.infer.resolve(&t);
                     self.trial_undo_records(&trial);
+                    // (The candidate's check types the literal again
+                    // where it reaches it, and counts again what it
+                    // refuses. The questions below, which decide the
+                    // widened type, are left counted.)
+                    self.world.put_back_undecided(&trial.counts);
                     first.get_or_insert(trial);
                     if t.has_vars() {
                         continue;
@@ -28710,6 +28718,7 @@ impl Checker {
                 .filter(|(id, _)| *id == expr.id)
                 .map(|(_, w)| w)
                 .or_else(|| (cands.len() == 1 && fits).then(|| cands[0].0));
+            self.world.put_back_undecided(&attempt.trial.counts);
             self.trial_undo(&attempt.trial, trial_oracle::Site::CheckSuper);
             // (An ambiguity among them, a cycle's candidate in it: no
             // order, the cycle's error too.)
@@ -28829,6 +28838,7 @@ impl Checker {
         let fits = attempt.value
             && !(self.errors_since(&attempt.mark)).any(|r| r.store == Store::Diagnostics);
         self.out.forwards.remove(&expr.id);
+        self.world.put_back_undecided(&attempt.trial.counts);
         self.trial_undo(&attempt.trial, trial_oracle::Site::ForwardingResolves);
         fits
     }
