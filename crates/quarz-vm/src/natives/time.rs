@@ -12,7 +12,6 @@ use crate::interp::{Args, EvalResult, Flow, Interp, NativeFn};
 use crate::value::*;
 
 use quarz_ir::ClassId;
-use smallvec::smallvec;
 
 use super::{float, int, string};
 
@@ -565,7 +564,7 @@ pub(crate) fn date_from_text(i: &Interp, date: ClassId, text: &str) -> Result<Op
     match i.construct(
         date,
         init,
-        smallvec![Value::Int(year), Value::Int(month), Value::Int(day)],
+        smallvec::SmallVec::from([Value::Int(year), Value::Int(month), Value::Int(day)]),
         Vec::new(),
         None,
     ) {

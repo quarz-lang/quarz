@@ -3,7 +3,6 @@
 //! `Bytes::MatchData`.
 
 use crate::rc::Rc;
-use smallvec::smallvec;
 
 use crate::interp::{Args, EvalResult, Flow, Interp, NativeFn};
 use crate::value::*;
@@ -94,9 +93,9 @@ pub fn register(m: &mut super::Registry<NativeFn>) {
             let matched = Value::bytes_of(&data[st..en]);
             if wants {
                 let md = match_value(&data, groups, &names);
-                rb.call(i, smallvec![matched, md])?;
+                rb.call(i, smallvec::SmallVec::from([matched, md]))?;
             } else {
-                rb.call(i, smallvec![matched])?;
+                rb.call(i, smallvec::SmallVec::from([matched]))?;
             }
             Ok(())
         })?;
@@ -251,9 +250,9 @@ fn bytes_sub(interp: &Interp, recv: &Value, args: Args, global: bool) -> EvalRes
         if let Some(rb) = &rb {
             let v = if wants {
                 let md = match_value(&data, groups, &names);
-                rb.call(interp, smallvec![matched, md])?
+                rb.call(interp, smallvec::SmallVec::from([matched, md]))?
             } else {
-                rb.call(interp, smallvec![matched])?
+                rb.call(interp, smallvec::SmallVec::from([matched]))?
             };
             out.extend_from_slice(&bs(interp, &v)?);
         } else if let Value::Hash(h) = args.arg(1) {

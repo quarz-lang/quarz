@@ -582,7 +582,7 @@ impl Interp {
                 let l = regs[lhs as usize].clone();
                 let r = regs[rhs as usize].clone();
                 let mid = self.resolve_dynamic(&l, method)?;
-                self.invoke(mid, l, smallvec![r], Vec::new(), None)?
+                self.invoke(mid, l, smallvec::SmallVec::from([r]), Vec::new(), None)?
             }
         };
         regs[dst as usize] = v;
@@ -966,7 +966,7 @@ impl Interp {
         }
         let recv = regs[bytes as usize].clone();
         let at = regs[index as usize].clone();
-        let v = self.invoke(method, recv, smallvec::smallvec![at], Vec::new(), None)?;
+        let v = self.invoke(method, recv, smallvec::SmallVec::from([at]), Vec::new(), None)?;
         regs[dst as usize] = v;
         Ok(())
     }

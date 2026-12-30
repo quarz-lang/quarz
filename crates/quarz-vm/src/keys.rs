@@ -169,7 +169,7 @@ pub fn hash(o: &Rc<Object>, mid: MethodId) -> Option<i64> {
             return None;
         }
     }
-    match interp.invoke(mid, Value::Object(o.clone()), smallvec![], Vec::new(), None) {
+    match interp.invoke(mid, Value::Object(o.clone()), smallvec::SmallVec::from([]), Vec::new(), None) {
         Ok(Value::Int(n)) => Some(n),
         Ok(other) => {
             // The checker holds `hash` to `-> Int`; a value of another type
@@ -206,7 +206,7 @@ pub fn eq(a: &Rc<Object>, b: &Value, mid: MethodId) -> bool {
     match interp.invoke(
         mid,
         Value::Object(a.clone()),
-        smallvec![b.clone()],
+        smallvec::SmallVec::from([b.clone()]),
         Vec::new(),
         None,
     ) {

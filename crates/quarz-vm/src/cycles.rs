@@ -627,7 +627,7 @@ mod tests {
 
     /// Objects of a class the registry does not know: one field, a value.
     fn object(v: Value) -> Rc<Object> {
-        let fields: Fields = smallvec![v];
+        let fields: Fields = smallvec::SmallVec::from([v]);
         Object::new(u32::MAX - 1, fields)
     }
 
