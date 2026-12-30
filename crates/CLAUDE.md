@@ -13,7 +13,9 @@ to every change here).
   into registers that never hold a counted value: overwriting one that
   may releases it) →
   `own_dying_receivers`. Anything that renumbers or moves instructions
-  must run before `mark_moves`.
+  must run before `mark_moves` (`own_dying_receivers` alone inserts
+  after it: a `Take` right after the call it rewrites, with the call's
+  line).
 - `Inst::Release` ends the scope of a variable whose release may be
   observed (`World::release_observable`: IO, `deinitialize`, any class
   type, procs, type parameters); it reads and writes the same register,

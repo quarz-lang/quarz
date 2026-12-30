@@ -1,0 +1,68 @@
+# An update whose receiver is another update's result (#2254): the
+# result of the first is a temporary read once, so the second updates it
+# in place, and nothing is left behind in the first one's receiver
+# register (the test runs this with QUARZ_COUNT_COPIES and expects 0).
+# The first three forms differ only in which registers the loop's other
+# values happen to share with the temporaries (2, 1 and 0 copies a round
+# before the fix).
+n = 2000
+
+def deleted_then_put(n: Int) -> Int
+  named: Hash[String, Int] = {}
+  i = 0
+  while i < n
+    name = i.to_s
+    named = named.delete(name).put(name, i)
+    i += 1
+  end
+  named.size
+end
+
+def pushed_twice(n: Int) -> Int
+  xs: Array[Int] = []
+  i = 0
+  while i < n
+    xs = xs.push(i).push(i)
+    i += 1
+  end
+  xs.size
+end
+
+def put_twice(n: Int) -> Int
+  h: Hash[Int, Int] = {}
+  i = 0
+  while i < n
+    h = h.put(i, i).put(i + n, i)
+    i += 1
+  end
+  h.size
+end
+
+# Three links, sets, and a chain that is a method's result.
+def three_links(n: Int) -> Int
+  s: Set[Int] = Set[Int].new
+  i = 0
+  while i < n
+    s = s.add(i).delete(i - 1).add(i + n)
+    i += 1
+  end
+  s.size
+end
+
+def both(xs: Array[Int], v: Int) -> Array[Int] = xs.push(v).push(v + 1)
+
+def through_a_method(n: Int) -> Int
+  xs: Array[Int] = []
+  i = 0
+  while i < n
+    xs = both(xs, i)
+    i += 1
+  end
+  xs.size
+end
+
+puts deleted_then_put(n)
+puts pushed_twice(n)
+puts put_twice(n)
+puts three_links(n)
+puts through_a_method(n)

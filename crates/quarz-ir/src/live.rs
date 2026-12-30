@@ -580,11 +580,17 @@ pub fn take_dying_fields(f: &mut Function, classes: &[crate::RtClass], builtin: 
 /// A call to one of the `IN_PLACE_NATIVES` that reads its receiver
 /// register for the last time becomes an `OwnedCall` on it: the
 /// collection moves into the call and is updated in place (`xs.push(v)`
-/// as a method's result, say). The register is written back, but it is
-/// dead. Run after `mark_moves`.
+/// as a method's result, say). An `OwnedCall` leaves its result in the
+/// receiver's register, which is dead here; the result then moves from
+/// there to the call's destination (a `Take` after the call, which is
+/// marked `unused`), so that the dead register keeps no second reference
+/// to the collection: one kept there until the register's number is
+/// written again made the next update of the result copy it
+/// (`x.delete(k).put(k, v)`, #2254). Run after `mark_moves`.
 pub fn own_dying_receivers(f: &mut Function, in_place: &[bool]) {
     for blk in f.blocks.iter_mut() {
-        for inst in blk.insts.iter_mut() {
+        // (Backwards: an insertion leaves the earlier indices as they are.)
+        for at in (0..blk.insts.len()).rev() {
             let Inst::Call {
                 dst,
                 kind: crate::CallKind::Method(mid),
@@ -600,24 +606,30 @@ pub fn own_dying_receivers(f: &mut Function, in_place: &[bool]) {
                 recv_classes: _,
                 recv_class_objects: _,
                 on_self: _,
-            } = inst
+            } = &mut blk.insts[at]
             else {
                 continue;
             };
             if *moved & (1 << 15) == 0 || !in_place.get(*mid as usize).copied().unwrap_or(false) {
                 continue;
             }
-            *inst = Inst::OwnedCall {
-                dst: *dst,
+            let (dst, r) = (*dst, *r);
+            blk.insts[at] = Inst::OwnedCall {
+                dst,
                 method: *mid,
-                recv: crate::VarLoc::Reg(*r),
+                recv: crate::VarLoc::Reg(r),
                 args: std::mem::take(args),
                 kw: std::mem::take(kw),
-                unused: false,
+                unused: dst != r,
                 // The call's own decision, its arguments' bits.
                 moved: *moved & 0x7fff,
                 kw_moved: *kw_moved,
             };
+            if dst != r {
+                blk.insts.insert(at + 1, Inst::Take { dst, src: r });
+                let line = blk.lines[at];
+                blk.lines.insert(at + 1, line);
+            }
         }
     }
 }
