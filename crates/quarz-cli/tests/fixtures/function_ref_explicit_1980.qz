@@ -1,0 +1,53 @@
+# #1980: `Kernel.:name` is a procedure of the built-in function, as the
+# call `Kernel.name(args)` is always the built-in: also where the file
+# has a `def` of the name, which `.:name` names. (A cog's function by
+# its key, `Key.:f` and `cog.:f`, is in tests/cogs.rs: it takes two cogs.)
+def puts(s: Symbol)
+  Kernel.puts("mine #{s}")
+end
+def Integer(s: Symbol) -> Int = 7
+
+mine = .:puts
+built_in = Kernel.:puts
+mine.call(:a)
+# (A rest parameter is left out of a reference's type and empty in its
+# call: an empty line.)
+built_in.call
+
+# The first of the name's built-ins that needs no block, by the rules of
+# any reference; as a block.
+to_i = Kernel.:Integer
+Kernel.puts to_i.call("300")
+Kernel.puts ["1", "20"].map(&Kernel.:Integer).sum
+own = .:Integer
+Kernel.puts own.call(:x)
+
+# In a class and in a block with a receiver the module names the
+# function whatever `self` is (the bare `.:name` is refused there).
+class Holder
+  def puts(x: Int) -> Int = x
+  def both -> Array[Int]
+    f = Kernel.:Integer
+    g = .:puts
+    [f.call("4"), g.call(5)]
+  end
+  def inner -> Int
+    Holder.new.instance_exec do
+      h = Kernel.:Integer
+      h.call("6")
+    end
+  end
+end
+Kernel.p Holder.new.both, Holder.new.inner
+
+# A function an `extension Kernel` gives is a method of the module, by
+# its reference as by its call.
+module Loud
+  extension Kernel
+    def self.yell(x: Int) -> String = "#{self == Kernel}:#{x}"
+  end
+end
+using Loud
+y = Kernel.:yell
+Kernel.puts y.call(1)
+Kernel.puts y == Kernel.:yell

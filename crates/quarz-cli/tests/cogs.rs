@@ -3511,6 +3511,68 @@ fn a_cogs_public_functions() {
     assert!(err.contains("`protected` does not apply to `p`"), "{err}");
 }
 
+#[test]
+fn a_cogs_public_functions_by_reference() {
+    // #1980: `Key.:f` and `cog.:f` are procedures of the function the
+    // call `Key.f` names, and `Kernel.:name` of the built-in, also where
+    // the cog has a `def` of the name; the cog form's two errors are the
+    // call's.
+    let w = World::new();
+    w.write(
+        "lib/Cog.toml",
+        "[cog]\nname = \"lib\"\nversion = \"1.0.0\"\nmodule = \"Lib\"\n",
+    );
+    w.write(
+        "lib/src/a.qz",
+        "public def greet(name: String) -> String = \"hello, #{name}\"\npublic def greet(n: Int) -> String = \"hello #{n}\"\npublic def each_greet(&b: (String) -> Void)\n  b.call(greet(\"blk\"))\nend\ndef helper(s: String) -> String = s\nclass Greeter\n  def by_ref -> Array[String]\n    f = cog.:greet\n    g = .:greet\n    [f.call(\"ref\"), g.call(\"bare\")]\n  end\nend\n",
+    );
+    w.commit("lib", Some("v1.0.0"));
+    let dep = format!("L = {{ git = \"{}\", tag = \"v1.0.0\" }}\n", w.url("lib"));
+    w.app(
+        &dep,
+        "def puts(s: Symbol)\n  Kernel.puts(\"mine #{s}\")\nend\nf = L.:greet\nmine = .:puts\nbuilt_in = Kernel.:puts\nmine.call(:a)\nbuilt_in.call\nto_i = Kernel.:Integer\nKernel.puts [\"1\", \"20\"].map(&Kernel.:Integer).sum + to_i.call(\"300\")\nKernel.puts f.call(\"app\")\nKernel.puts [\"x\", \"y\"].map(&L.:greet).join(\" / \")\nKernel.puts L::Greeter.new.by_ref.join(\" / \")\nL2 = L\nh = L2.:greet\nKernel.puts h.call(\"alias\")\nKernel.puts f == L.:greet\n",
+    );
+    // (`mine` is the application's `puts`; `built_in` the built-in, whose
+    // rest parameter a reference leaves empty: an empty line. The first
+    // `greet` is the one a reference names. Two references are two
+    // procedures.)
+    let expected = "mine a\n\n321\nhello, app\nhello, x / hello, y\nhello, ref / hello, bare\nhello, alias\nfalse\n";
+    assert_eq!(w.ok("app", &["run"]), expected);
+    w.ok("app", &["build", "-o", "app.bin"]);
+    let exe = Command::new(w.path("app/app.bin")).output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&exe.stdout), expected);
+    for (source, text) in [
+        (
+            "f = L.:helper\n",
+            "`helper` is private to cog `Lib`; declare it `public def helper`",
+        ),
+        (
+            "f = L.:nope\n",
+            "no function `nope` in cog `Lib` (its public functions: each_greet, greet)",
+        ),
+        (
+            "f = L.:each_greet\n",
+            "requires a block, which a reference cannot give it (in `.:each_greet`)",
+        ),
+        (
+            "L2 = L\nf = L2.:helper\n",
+            "`helper` is private to cog `Lib`; declare it `public def helper`",
+        ),
+        (
+            "f = Kernel.:nope\n",
+            "undefined method `nope` for Type[Kernel]",
+        ),
+        (
+            "f = Kernel.:loop\n",
+            "requires a block, which a reference cannot give it (in `.:loop`)",
+        ),
+    ] {
+        w.app(&dep, source);
+        let err = w.fails("app", &["check"]);
+        assert!(err.contains(text), "{source}: {err}");
+    }
+}
+
 /// A cog root's top-level `include` gives its class object the module's
 /// class methods other than `Cog`'s names (#725): `Lib.extra` runs the
 /// module's, while the key, a `Cog` and a `Type` still answer the
