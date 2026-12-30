@@ -348,27 +348,25 @@ impl Checker {
 
     /// Where `resolve_pretyped` ends, having chosen: the refusals its
     /// candidates counted (exempt at `Site::Candidate` and the others as
-    /// the signal it reads) are as they were where it began. The text of
-    /// the bound, which it cleared there, may be left for the calls
-    /// around it: a leak (#2165), said in a listing until it is fixed.
-    pub(super) fn oracle_counts_back(&self, refusals: u64, bound_refusals: u64) {
+    /// the signal it reads) and the text of the bound, which it takes for
+    /// its own error, are as they were where it began.
+    pub(super) fn oracle_counts_back(&self, counts: &UndecidedCounts) {
         if mode() == 0 {
             return;
         }
         const SITE: &str = "resolve_pretyped, its end";
-        let leak = self.world.undecided_bound_seen.borrow().is_some();
-        if mode() == 2 && leak {
-            eprintln!("trial oracle: {SITE}: known leak #2165: world.undecided_bound_seen");
-        }
         let mut diff = Vec::new();
-        if self.world.undecided_refusals.get() != refusals {
+        if self.world.undecided_refusals.get() != counts.refusals {
             diff.push("world.undecided_refusals");
         }
-        if self.world.undecided_bound_refusals.get() != bound_refusals {
+        if self.world.undecided_bound_refusals.get() != counts.bound_refusals {
             diff.push("world.undecided_bound_refusals");
         }
+        if *self.world.undecided_bound_seen.borrow() != counts.seen {
+            diff.push("world.undecided_bound_seen");
+        }
         if diff.is_empty() {
-            if mode() == 2 && !leak {
+            if mode() == 2 {
                 eprintln!("trial oracle: {SITE}: clean");
             }
             return;
@@ -516,33 +514,6 @@ const EVERY: &[Site] = &[
     Site::SecondPass,
     Site::Candidate,
     Site::KeptFit,
-    Site::WidenFromArgs,
-    Site::CheckSuper,
-    Site::ForwardingResolves,
-];
-
-/// Where the two counters of refusals may be left (#2146): at the sites
-/// that do not put them back, `probe_call` and `check_for`, and at the
-/// ones around those that do not either (`trial` and `coerces_undone`
-/// do).
-const COUNTS_LEFT: &[Site] = &[
-    Site::ProbeCall,
-    Site::CheckFor,
-    Site::UnionPass,
-    Site::WidenFromArgs,
-    Site::CheckSuper,
-    Site::ForwardingResolves,
-];
-
-/// Where the text of an undecided bound may be left (#2165, and #2146's
-/// sites). Not at `coerces_undone`, which puts it back, nor at
-/// `resolve_pretyped`'s passes, which take it before each comparison (at
-/// a candidate and the kept fit it is the signal, `Meant`).
-const TEXT_LEFT: &[Site] = &[
-    Site::CheckFor,
-    Site::ProbeCall,
-    Site::Trial,
-    Site::UnionPass,
     Site::WidenFromArgs,
     Site::CheckSuper,
     Site::ForwardingResolves,
@@ -748,21 +719,6 @@ const EXEMPT: &[(&str, Why, &str)] = &[
         "out.self_slots",
         Why::Leak(2132, CHECKS),
         "a discarded candidate's block leaves its `self` slot",
-    ),
-    (
-        "world.undecided_refusals",
-        Why::Leak(2146, COUNTS_LEFT),
-        "`probe_call` does not put the counts back",
-    ),
-    (
-        "world.undecided_bound_refusals",
-        Why::Leak(2146, COUNTS_LEFT),
-        "the same",
-    ),
-    (
-        "world.undecided_bound_seen",
-        Why::Leak(2165, TEXT_LEFT),
-        "`resolve_pretyped` may end with the text set (`probe_call` and `check_for` leave it too, #2146)",
     ),
     (
         "world.undecided_bound",

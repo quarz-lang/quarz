@@ -5486,6 +5486,34 @@ p f(Bx.new({}))
 }
 
 #[test]
+fn an_overloads_bound_survives_an_overloaded_call_in_its_block_2165() {
+    // The outer call's candidate is refused by a bound not known yet, and
+    // its block holds another overloaded call: that one cleared the text
+    // of the bound where it began, and the outer error fell back to the
+    // Shareable wording ("which must be Shareable for h(...)"), which is
+    // not what `h` needs. Each choice now leaves the text as it found it.
+    let out = common::diagnostics(
+        r#"def s2(a: Int) -> Int = a
+def s2(a: String) -> Int = 2
+def h(a: Comparable[Array[Int]], &b: () -> Int) -> String = "A"
+def h(a: Object, &b: () -> Int) -> String = "B"
+x = []
+puts h(x) { s2(1) }
+"#,
+    )
+    .join("\n");
+    assert!(
+        out.contains(
+            "error: which overload this call takes depends on a conditional extension's bound \
+             not yet known here, which h(a: Comparable[Array[Int]], &b: () -> Int) -> String \
+             needs: `Array[T]`'s extension applies only where `T <: Comparable[?0]`"
+        ),
+        "{out}"
+    );
+    assert_eq!(out.matches("error:").count(), 1, "{out}");
+}
+
+#[test]
 fn a_value_escaping_before_its_bound_is_known_is_refused() {
     // #519's reproducers: a `Holder[?]` escaping as a `Parsable[Int]` into
     // an array before `T` is inferred, and an `Array[?]` passed where std's

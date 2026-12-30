@@ -897,7 +897,8 @@ pub struct World {
     #[serde(skip)]
     pub undecided_bound: std::cell::RefCell<Option<(String, ExtensionId, Vec<Type>)>>,
     /// The same, kept for an overloaded call's choice
-    /// (`Checker::resolve_pretyped`), which clears it.
+    /// (`Checker::resolve_pretyped`), which takes what its own first pass
+    /// stored and leaves the field as it found it.
     #[serde(skip)]
     pub undecided_bound_seen: std::cell::RefCell<Option<String>>,
     /// How many of `undecided_refusals` were such bounds (the others are
@@ -1499,6 +1500,14 @@ impl Drop for AncestorsMemo {
 /// The modules found for a module and its type arguments in one walk of
 /// the ancestors.
 type ModuleCache = HashMap<(ClassId, Vec<Type>), Vec<(ClassId, Vec<Type>)>>;
+
+/// `World::undecided_refusals`, `undecided_bound_refusals` and
+/// `undecided_bound_seen` at one point (`World::undecided_counts`).
+pub struct UndecidedCounts {
+    pub refusals: u64,
+    pub bound_refusals: u64,
+    pub seen: Option<String>,
+}
 
 impl World {
     /// The cog whose native code a method of file `file` declared `native`
@@ -2684,17 +2693,37 @@ impl World {
     /// kept sooner is checked at its own first hit.
     fn made_again<T>(&self, walk: impl FnOnce() -> T) -> T {
         let reads = self.context_reads.get();
-        let refusals = self.undecided_refusals.get();
-        let bound_refusals = self.undecided_bound_refusals.get();
+        let counts = self.undecided_counts();
         let bound = self.undecided_bound.borrow().clone();
-        let seen = self.undecided_bound_seen.borrow().clone();
         let again = walk();
         self.context_reads.set(reads);
-        self.undecided_refusals.set(refusals);
-        self.undecided_bound_refusals.set(bound_refusals);
+        self.put_back_undecided(&counts);
         *self.undecided_bound.borrow_mut() = bound;
-        *self.undecided_bound_seen.borrow_mut() = seen;
         again
+    }
+
+    /// The refusals of types not known yet as counted so far, with the
+    /// text of the last bound: what a question that is undone puts back
+    /// (`put_back_undecided`).
+    pub fn undecided_counts(&self) -> UndecidedCounts {
+        UndecidedCounts {
+            refusals: self.undecided_refusals.get(),
+            bound_refusals: self.undecided_bound_refusals.get(),
+            seen: self.undecided_bound_seen.borrow().clone(),
+        }
+    }
+
+    /// The counts and the text as `counts` took them: the one way to take
+    /// back what a check that is undone, or asked for its answer only,
+    /// counted. Left changed, an overloaded call around it reads a
+    /// refusal that was only asked about and chooses twice more, or
+    /// names a bound another call met (#2146, #2165).
+    pub fn put_back_undecided(&self, counts: &UndecidedCounts) {
+        self.undecided_refusals.set(counts.refusals);
+        self.undecided_bound_refusals.set(counts.bound_refusals);
+        if *self.undecided_bound_seen.borrow() != counts.seen {
+            *self.undecided_bound_seen.borrow_mut() = counts.seen.clone();
+        }
     }
 
     /// (Debug builds.) `overrides` is asked about a method of `owner`:
