@@ -10090,7 +10090,10 @@ impl Checker {
     /// narrowings after the call are the join of those `before` it (the
     /// block ran no time, or left by `break` or `next` before a test)
     /// and those where its body ends (`dead`: it never ends), as an `if`
-    /// without `else` joins its branch (#2284). What the body assigns is
+    /// without `else` joins its branch (#2284). For a shareable lambda,
+    /// whose body has not run where it is made, with `dead`: the
+    /// narrowings before it (#2288; `check_lambda` puts `init_st` back
+    /// itself). What the body assigns is
     /// widened by the caller, before and after. Whether the object may
     /// have left `initialize` and which fields are assigned stay as the
     /// body left them: their own rules read the block.
@@ -27286,6 +27289,9 @@ impl Checker {
         // A lambda may run later, after what it captures has changed (a
         // shareable one copies what it captures, and assigns none of it).
         let late = (!shareable).then(|| self.enter_late_closure(&code));
+        // (A shareable one's body adds no fact after it either: it has
+        // not run where the lambda is made, #2288.)
+        let before = shareable.then(|| self.snapshot());
         // A shareable one reads `self`'s fields live, as a task's block.
         let saved_ivars = (shareable && !self.fields_fixed_at_construction())
             .then(|| std::mem::take(&mut self.env.ivar_narrow));
@@ -27410,6 +27416,9 @@ impl Checker {
         }
         if let Some(snap) = late {
             self.leave_late_closure(&snap, &code);
+        }
+        if let Some(before) = &before {
+            self.leave_block_in_place(before, true);
         }
         self.out.frame_sizes.insert(id, frame.vars.len() as u32);
         let ret = self.infer.resolve(&ret_var);
