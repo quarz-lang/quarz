@@ -257,9 +257,7 @@ fn what_static_refuses() {
     for want in [
         "bad.qz:6:17: error: `static(...)`'s receiver and arguments are constants",
         "bad.qz:9:3: error: `static(...)` gives a () -> Int, which cannot be baked",
-        "bad.qz:10:10: error: `mine` is a method of this file",
         "bad.qz:11:28: error: a block in `static(...)` captures nothing: `n` is not a constant",
-        "bad.qz:13:10: error: `own_fn` is a method of this file",
     ] {
         assert!(err.contains(want), "{want}\n{err}");
     }
@@ -599,33 +597,102 @@ fn a_block_in_static_captures_nothing() {
 }
 
 #[test]
-fn a_block_in_static_calls_only_functions_compiled_before_it() {
-    // A function has no `self`: one of a required file may be called (it
-    // is compiled before this one), one of this file may not, nor from a
-    // block with a receiver or a shareable one inside the block
-    // (tmp/repro/static-block-nested-instance-exec*.qz); `Kernel`'s may.
+fn a_block_in_static_calls_functions() {
+    // A function has no `self` and captures nothing: a block of
+    // `static(...)` may call one, of a required file or of this file
+    // (#2275: the expression runs when every file is checked), also
+    // from a block with a receiver or a shareable one inside the block
+    // (tmp/repro/static-block-nested-instance-exec*.qz), through a name
+    // that first fell through an enclosing receiver (#2269) and by its
+    // reference; and the expression's own call may be one. `Kernel`'s
+    // too.
     let d = dir();
     write(
         &d.0,
         "lib.qz",
         &format!("{LIB}def dep(x: Int) -> Bool = x > 2\n"),
     );
-    for body in [
-        "helper(x)",
-        "5.instance_exec { helper(x) }",
-        "Q.count2 { |y| helper(y) } > x",
+    // (`helper` uses a constant and a function declared after it.)
+    for (body, want) in [
+        ("helper(x)", "3"),
+        ("5.instance_exec { helper(x) }", "3"),
+        ("Q.count2 { |y| helper(y) } > x", "2"),
+        (
+            "Over.new.instance_exec { Inner.new.instance_exec { helper(x) } }",
+            "3",
+        ),
+        ("(.:helper).call(x)", "3"),
     ] {
         write(
             &d.0,
-            "bad.qz",
-            &format!("require_relative \"lib\"\ndef helper(x: Int) -> Bool = x > 1\ndef f(n: Int) -> Int = static(Q.count {{ |x| {body} }})\n"),
+            "own.qz",
+            &format!("require_relative \"lib\"\nclass Over\n  def helper(x: Int, &b: (Int) -> Bool) -> Bool = b.call(x)\nend\nclass Inner\nend\ndef f(n: Int) -> Int = static(Q.count {{ |x| {body} }})\ndef helper(x: Int) -> Bool = over(x, LIMIT)\ndef over(x: Int, l: Int) -> Bool = x > l\nLIMIT = 1\np f(0)\n"),
         );
+        let (ok, out, err) = quarz(&d.0, &["run", "own.qz"], &[]);
+        assert!(ok, "{body}: {err}");
+        assert_eq!(out, format!("{want}\n"), "{body}");
+    }
+    // The expression's own call: a function, a class method and a
+    // `static def` of this file; run and compiled.
+    write(
+        &d.0,
+        "direct.qz",
+        "require_relative \"lib\"\nA = static(table(3))\ndef table(n: Int) -> Array[Int] = (1..n).map { |i| i * STEP }\nSTEP = 10\nclass Mine\n  def self.sum(xs: Array[Int]) -> Int = xs.sum\n  static def self.twice(n: Int) -> Int = n * 2\nend\nstatic def top(n: Int) -> Int = n + 1\ndef g -> Int = static(Mine.sum([1, 2])) + static(Mine.twice(4)) + static(top(1))\np A, g, static(table(2)).equal?(A)\n",
+    );
+    let want = "[10, 20, 30]\n13\nfalse\n";
+    let (ok, out, err) = quarz(&d.0, &["run", "direct.qz"], &[]);
+    assert!(ok, "{err}");
+    assert_eq!(out, want);
+    let (ok, _, err) = quarz(&d.0, &["build", "direct.qz", "-o", "direct"], &[]);
+    assert!(ok, "{err}");
+    let built = Command::new(d.0.join("direct"))
+        .output()
+        .expect("run direct");
+    assert_eq!(String::from_utf8_lossy(&built.stdout), want);
+    // In a `static` statement's argument it runs when the statement
+    // does: own code that uses what an earlier statement generated
+    // works, what a later one generates is an error at the statement.
+    write(
+        &d.0,
+        "gen.qz",
+        "class Model\n  static def self.gen(n: Int) -> Void\n    def_method(:n) do -> Int\n      n\n    end\n  end\nend\n",
+    );
+    let stmt = |first: &str, second: &str| {
+        format!("require_relative \"gen\"\ndef own(x: Int) -> Int = Seed.new.n + x\nclass {first} < Model\n  gen({})\nend\nclass {second} < Model\n  gen({})\nend\np Post.new.n\n",
+            if first == "Seed" { "5" } else { "static(own(1))" },
+            if second == "Seed" { "5" } else { "static(own(1))" })
+    };
+    write(&d.0, "stmt.qz", &stmt("Seed", "Post"));
+    let (ok, out, err) = quarz(&d.0, &["run", "stmt.qz"], &[]);
+    assert!(ok, "{err}");
+    assert_eq!(out, "6\n");
+    write(&d.0, "stmt.qz", &stmt("Post", "Seed"));
+    let (ok, _, err) = quarz(&d.0, &["check", "stmt.qz"], &[]);
+    assert!(!ok);
+    assert!(
+        err.contains("`gen` did not run: it may reach `main#own` (stmt.qz:2), which has errors: undefined method `n` for Seed"),
+        "{err}"
+    );
+    // What it reaches is judged when it runs: an error at the
+    // expression, never a value.
+    for (src, want) in [
+        (
+            "def own(x: Int) -> Int = x + B\nB = static(own(1))\np B\n",
+            "`own` raised RuntimeError: constant `B` is used by its own initializer",
+        ),
+        (
+            "def own(x: Int) -> Int = static(own(1))\np own(1)\n",
+            "`own` raised SystemStackError: stack level too deep",
+        ),
+        (
+            "def own(x: Int) -> Int = File.read(\"lib.qz\").size + x\np static(own(1))\n",
+            "`own` reaches `File.read`, which cannot run at compile time",
+        ),
+    ] {
+        write(&d.0, "bad.qz", src);
         let (ok, _, err) = quarz(&d.0, &["check", "bad.qz"], &[]);
-        assert!(!ok, "{body}");
-        assert!(
-            err.contains("`helper` is a function of this file, not yet compiled when `static(...)` runs: only functions of the cogs (or required files) this file depends on can be called here"),
-            "{body}: {err}"
-        );
+        assert!(!ok, "{src}");
+        assert!(err.contains(want), "{src}: {err}");
     }
     write(
         &d.0,
