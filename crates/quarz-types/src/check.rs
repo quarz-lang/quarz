@@ -10036,6 +10036,22 @@ impl Checker {
         self.env.init_st = crate::init::join(self.env.init_st.take(), other.3.clone());
     }
 
+    /// Where a block that runs during its call has been checked: the
+    /// narrowings after the call are the join of those `before` it (the
+    /// block ran no time, or left by `break` or `next` before a test)
+    /// and those where its body ends (`dead`: it never ends), as an `if`
+    /// without `else` joins its branch (#2284). What the body assigns is
+    /// widened by the caller, before and after. Whether the object may
+    /// have left `initialize` and which fields are assigned stay as the
+    /// body left them: their own rules read the block.
+    fn leave_block_in_place(&mut self, before: &Snapshot, dead: bool) {
+        let left = self.env.left.clone();
+        let init_st = self.env.init_st.clone();
+        self.merge_with(before, false, dead);
+        self.env.left = left;
+        self.env.init_st = init_st;
+    }
+
     /// "May have left" on either of two paths (`LeftAt`): the place met
     /// first in the source.
     fn join_left(a: LeftAt, b: LeftAt) -> LeftAt {
@@ -25926,6 +25942,10 @@ impl Checker {
         let within = std::mem::take(&mut self.env.next_block_within_call) == Some(call_id);
         let elsewhere = std::mem::take(&mut self.env.next_block_elsewhere);
         let late = (escapes && !shareable && !is_task).then(|| self.enter_late_closure(&code));
+        // (A block that runs during the call may run no time, or leave
+        // before its end: what its body shows of the variables and fields
+        // holds after the call only if it held before, #2284.)
+        let before = late.is_none().then(|| self.snapshot());
         // A task's block copies the locals it captures, but reads `self`'s
         // fields live, as their declared types (as a late closure does).
         let saved_ivars =
@@ -26326,6 +26346,9 @@ impl Checker {
         self.out
             .frame_sizes
             .insert(call_id, frame.vars.len() as u32);
+        if let Some(before) = &before {
+            self.leave_block_in_place(before, bt.is_nothing());
+        }
         if let Some(ivars) = saved_ivars {
             self.env.ivar_narrow = ivars;
         }
