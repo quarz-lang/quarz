@@ -258,7 +258,10 @@ class Logger
     fields.each do |key, value|
       name = key.to_s
       name = "fields.#{name}" if name == "time" || name == "level" || name == "msg"
-      named = named.delete(name).put(name, value)
+      # (Two statements: each updates `named` in place, where one chain
+      # copies it every round, #2258.)
+      named = named.delete(name)
+      named = named.put(name, value)
     end
     named
   end
