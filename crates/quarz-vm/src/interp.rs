@@ -1642,7 +1642,9 @@ impl Interp {
                 return;
             };
             let recv = Value::Object(obj);
-            if let Err(Flow::Raise(e)) = self.invoke(mid, recv, SmallVec::from([]), Vec::new(), None) {
+            if let Err(Flow::Raise(e)) =
+                self.invoke(mid, recv, SmallVec::from([]), Vec::new(), None)
+            {
                 self.flush();
                 eprintln!(
                     "warning: deinitialize raised {}: {}",
@@ -4569,8 +4571,7 @@ impl Interp {
     ) -> Result<(ArgVec, u64), Flow> {
         let m = self.program.method(mid);
         let n = m.params.len();
-        let mut values: ArgVec =
-            smallvec::from_elem(Value::Nil, n + usize::from(m.has_block));
+        let mut values: ArgVec = smallvec::from_elem(Value::Nil, n + usize::from(m.has_block));
         // The parameters given: `provided`, the activation's mask, has a
         // bit for the first 64 (a method declares no default past them,
         // #1002); `Given` records every one, for the keyword binding
@@ -4871,7 +4872,13 @@ impl Interp {
             // (`values_equal`'s two tails, its lookup cached.)
             Value::Object(_) => match self.object_case_eq(pattern)? {
                 CaseEq::Own(mid) => Ok(self
-                    .invoke(mid, pattern.clone(), SmallVec::from([v.clone()]), vec![], None)?
+                    .invoke(
+                        mid,
+                        pattern.clone(),
+                        SmallVec::from([v.clone()]),
+                        vec![],
+                        None,
+                    )?
                     .is_truthy()),
                 CaseEq::Eq(mid) => self.eq_by(mid, pattern, v),
                 CaseEq::Default => self.builtin_eq(pattern, v),

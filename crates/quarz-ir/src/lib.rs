@@ -1851,9 +1851,7 @@ impl Inst {
             | Inst::NoMatch { src, .. } => smallvec::SmallVec::from([*src]),
             Inst::FieldGet { obj, .. }
             | Inst::FieldTake { obj, .. }
-            | Inst::FieldGetByName { obj, .. } => {
-                smallvec::SmallVec::from([*obj])
-            }
+            | Inst::FieldGetByName { obj, .. } => smallvec::SmallVec::from([*obj]),
             Inst::FieldSet { obj, src, .. } => smallvec::SmallVec::from([*obj, *src]),
             Inst::Call {
                 recv,

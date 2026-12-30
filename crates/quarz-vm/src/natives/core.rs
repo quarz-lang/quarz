@@ -777,7 +777,7 @@ fn method_handle(
             Value::Int(site),
             Value::Bool(singleton),
             Value::Int(method),
-            Value::Class(class)
+            Value::Class(class),
         ]),
     )))
 }
@@ -870,7 +870,7 @@ fn field_ref(interp: &Interp, class: ClassId, name: Symbol, a: &Args) -> EvalRes
             Value::Class(class),
             Value::Symbol(name),
             Value::Int(*site),
-            Value::array(type_args)
+            Value::array(type_args),
         ]),
     )))
 }
@@ -886,7 +886,7 @@ fn meta_field(interp: &Interp, f: &crate::reflect::ReflectField) -> EvalResult {
             Value::Class(f.ty),
             Value::Bool(f.mutable),
             Value::Bool(f.default),
-            type_ref_value(interp, &f.ty_ref)?
+            type_ref_value(interp, &f.ty_ref)?,
         ]),
     )))
 }
@@ -906,13 +906,19 @@ fn type_ref_value(interp: &Interp, t: &crate::reflect::ReflectType) -> EvalResul
         ReflectType::Union(ms) => {
             let ms: Result<Vec<Value>, Flow> =
                 ms.iter().map(|m| type_ref_value(interp, m)).collect();
-            ("Meta::TypeRef::Union", smallvec::SmallVec::from([Value::array(ms?)]))
+            (
+                "Meta::TypeRef::Union",
+                smallvec::SmallVec::from([Value::array(ms?)]),
+            )
         }
         ReflectType::Param(owner, name) => (
             "Meta::TypeRef::Param",
             smallvec::SmallVec::from([Value::Class(*owner), Value::Symbol(interp.intern(name))]),
         ),
-        ReflectType::Other(text) => ("Meta::TypeRef::Other", smallvec::SmallVec::from([Value::str(text)])),
+        ReflectType::Other(text) => (
+            "Meta::TypeRef::Other",
+            smallvec::SmallVec::from([Value::str(text)]),
+        ),
     };
     Ok(Value::Object(Object::new(
         meta_class(interp, variant)?,
@@ -984,7 +990,7 @@ fn meta_method(interp: &Interp, m: &crate::reflect::ReflectMethod) -> EvalResult
                 Value::Class(p.ty),
                 kind,
                 type_ref_value(interp, &p.ty_ref)?,
-                Value::Bool(p.default)
+                Value::Bool(p.default),
             ]),
         )));
     }
@@ -996,7 +1002,7 @@ fn meta_method(interp: &Interp, m: &crate::reflect::ReflectMethod) -> EvalResult
             Value::array(params),
             Value::Class(m.ret),
             Value::Bool(m.is_static),
-            type_ref_value(interp, &m.ret_ref)?
+            type_ref_value(interp, &m.ret_ref)?,
         ]),
     )))
 }

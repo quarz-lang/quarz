@@ -1096,7 +1096,10 @@ fn run_select(interp: &Interp, block: &Value, looping: bool) -> EvalResult {
     let rb = interp.repeated_block(block);
     loop {
         let state = Rc::new(RefCell::new(SelectorState::default()));
-        let built = rb.call(interp, smallvec::SmallVec::from([Value::Selector(state.clone())]));
+        let built = rb.call(
+            interp,
+            smallvec::SmallVec::from([Value::Selector(state.clone())]),
+        );
         let how = match built {
             Ok(_) if !state.borrow().stopped => select_once(interp, &state),
             Ok(_) => Ok(Selected::Ready),

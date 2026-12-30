@@ -369,7 +369,8 @@ pub fn register(m: &mut super::Registry<NativeFn>) {
             // A negative count shifts left, as in Ruby (by 64 or more,
             // `int_shl` overflows without building the number).
             let left = Args {
-                pos: smallvec::SmallVec::from([Value::Int(n.checked_neg().unwrap_or(i64::MAX))]).into(),
+                pos: smallvec::SmallVec::from([Value::Int(n.checked_neg().unwrap_or(i64::MAX))])
+                    .into(),
                 ..Args::default()
             };
             return int_shl(i, r, left);

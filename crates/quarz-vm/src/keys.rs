@@ -17,7 +17,6 @@
 use std::cell::{Cell, RefCell};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-
 use crate::interp::{Flow, Interp};
 use crate::rc::Rc;
 use crate::value::{Object, Value};
@@ -168,7 +167,13 @@ pub fn hash(o: &Rc<Object>, mid: MethodId) -> Option<i64> {
             return None;
         }
     }
-    match interp.invoke(mid, Value::Object(o.clone()), smallvec::SmallVec::from([]), Vec::new(), None) {
+    match interp.invoke(
+        mid,
+        Value::Object(o.clone()),
+        smallvec::SmallVec::from([]),
+        Vec::new(),
+        None,
+    ) {
         Ok(Value::Int(n)) => Some(n),
         Ok(other) => {
             // The checker holds `hash` to `-> Int`; a value of another type

@@ -225,7 +225,10 @@ pub(super) fn md<'a>(interp: &Interp, v: &'a Value) -> Result<&'a Rc<MatchDataVa
 fn string_build(interp: &Interp, _: &Value, args: Args) -> EvalResult {
     let b = block(interp, &args)?;
     let builder = Rc::new(RefCell::new(StrBuf::default()));
-    interp.call_block(&b, smallvec::SmallVec::from([Value::StringBuilder(builder.clone())]))?;
+    interp.call_block(
+        &b,
+        smallvec::SmallVec::from([Value::StringBuilder(builder.clone())]),
+    )?;
     let v = Value::drain_text(&mut builder.borrow_mut());
     Ok(v)
 }

@@ -966,7 +966,13 @@ impl Interp {
         }
         let recv = regs[bytes as usize].clone();
         let at = regs[index as usize].clone();
-        let v = self.invoke(method, recv, smallvec::SmallVec::from([at]), Vec::new(), None)?;
+        let v = self.invoke(
+            method,
+            recv,
+            smallvec::SmallVec::from([at]),
+            Vec::new(),
+            None,
+        )?;
         regs[dst as usize] = v;
         Ok(())
     }

@@ -51,7 +51,10 @@ pub fn register(m: &mut super::Registry<NativeFn>) {
     native!(m, "Bytes.build", |i, _, a| {
         let b = block(i, &a)?;
         let builder = Rc::new(RefCell::new(BytesBuf::new()));
-        i.call_block(&b, smallvec::SmallVec::from([Value::BytesBuilder(builder.clone())]))?;
+        i.call_block(
+            &b,
+            smallvec::SmallVec::from([Value::BytesBuilder(builder.clone())]),
+        )?;
         let out = builder.borrow_mut().finish();
         Ok(Value::Bytes(out))
     });

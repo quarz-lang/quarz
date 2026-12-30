@@ -525,9 +525,13 @@ impl Decoder<'_> {
                     .map(|(k, v)| (Value::string(k), v))
                     .collect();
                 // Built from its fields, no `initialize` of its own run.
-                let obj = self
-                    .interp
-                    .construct(cid, None, smallvec::SmallVec::from([]), Vec::new(), None)?;
+                let obj = self.interp.construct(
+                    cid,
+                    None,
+                    smallvec::SmallVec::from([]),
+                    Vec::new(),
+                    None,
+                )?;
                 let Value::Object(o) = &obj else {
                     return Err(DecodeFail::Raised(
                         self.interp.err_type("JSON.decode: not a data type"),
@@ -1233,7 +1237,8 @@ fn generate(
             }
             if native("Decimal").is_some_and(|d| world.class_is_a(o.class, d)) {
                 let mid = interp.std_method("Decimal#to_s");
-                let r = interp.invoke(mid, v.clone(), smallvec::SmallVec::from([]), vec![], None)?;
+                let r =
+                    interp.invoke(mid, v.clone(), smallvec::SmallVec::from([]), vec![], None)?;
                 out.push_str(&interp.to_s(&r)?);
                 return Ok(());
             }
