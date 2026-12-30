@@ -10775,6 +10775,86 @@ fn a_shareable_lambdas_body_adds_no_fact_after_it_2288() {
     ok("def h(a: Int?) -> Int\n  return 0 if a.nil?\n  f: shareable () -> Int = -> { a + 1 }\n  a + f.call\nend");
 }
 
+/// A parameter's default runs only when its argument is left out: a
+/// local it declares ends with it (#2283), and what a test or an
+/// assignment in it shows of an earlier parameter does not hold after it
+/// (#2292).
+#[test]
+fn a_parameters_default_keeps_its_locals_and_facts_2283_2292() {
+    let undefined = "undefined local variable `n`";
+    for src in [
+        "def f(a: Int = (n = 41; n + 1), b: Int = n) -> Int = a + b",
+        "def f(a: Int = (n = 41; n + 1)) -> Int = a + n",
+        "def f(a: Int = (n: Int = 41; n + 1)) -> Int = a + n",
+        "def f(*, a: Int = (n = 41; n + 1), b: Int = n) -> Int = a + b",
+        "class C\n  def m(a: Int = (n = 41; n + 1), b: Int = n) -> Int = a + b\nend",
+        "class C\n  def self.m(a: Int = (n = 41; n + 1), b: Int = n) -> Int = a + b\nend",
+        "class C\n  def initialize(@a: Int = (n = 41; n + 1), @b: Int = n); end\nend",
+    ] {
+        err(src, undefined);
+    }
+    // The name is free again after the default.
+    ok("def f(a: Int = (n = 41; n + 1), b: Int = (n = 1; n)) -> String\n  n = \"s\"\n  n + a.to_s + b.to_s\nend");
+    let nil = "undefined method `+` for Nil";
+    for src in [
+        "def f(a: Int?, b: Int = (raise \"n\" if a.nil?; 1)) -> Int = a + b",
+        "def f(a: Int?, b: Int = (raise \"n\" if a.nil?; 1), c: Int = a + 1) -> Int = c",
+        "def f(a: Int?, b: Int = (return 0 if a.nil?; 1)) -> Int = a + b",
+        "def f(a: Int?, b: Int = (a = 5; 1)) -> Int = a + b",
+        "def f(a: Int?, *, b: Int = (raise \"n\" if a.nil?; 1)) -> Int = a + b",
+        "class C\n  def m(a: Int?, b: Int = (raise \"n\" if a.nil?; 1)) -> Int = a + b\nend",
+        "class C\n  @x: Int\n  def initialize(a: Int?, b: Int = (raise \"n\" if a.nil?; 1))\n    @x = a + b\n  end\nend",
+    ] {
+        err(src, nil);
+    }
+    err(
+        "def f(a: Int | String, b: Int = (raise \"n\" unless a.is_a?(Int); 1)) -> Int = a + b",
+        "+",
+    );
+    // A field's fact, `||=`, a default that never ends, and `:=`.
+    err(
+        "class C\n  @x: Int?\n  def initialize(@x: Int?); end\n  def m(b: Int = (raise \"n\" if @x.nil?; 1)) -> Int = @x + b\nend",
+        nil,
+    );
+    err("def f(a: Int?, b: Int = (a ||= 3; 1)) -> Int = a + b", nil);
+    err(
+        "def f(a: Int?, b: Int = (a = 5; raise \"x\")) -> Int = a + b",
+        nil,
+    );
+    err("def f(a: Int = (n := 41; n + 1)) -> Int = a + n", undefined);
+    // A block's or a lambda's keyword-only default, the same (#2295).
+    let run = "def run(&b: (Int?, *, k: Int) -> Int) -> Int = b.call(nil, k: 5)\n";
+    err(
+        &format!("{run}def h -> Int = run {{ |x, *, k: Int = (n = 41; n + 1)| k + n }}"),
+        undefined,
+    );
+    err(
+        &format!("{run}def h -> Int = run {{ |x, *, k: Int = (raise \"n\" if x.nil?; 1)| x + k }}"),
+        nil,
+    );
+    err(
+        "def h -> Int\n  l = ->(x: Int, *, k: Int = (n = 41; n + 1)) { x + k + n }\n  l.call(1, k: 5)\nend",
+        undefined,
+    );
+    err(
+        "def h -> Int\n  l = ->(x: Int?, *, k: Int = (raise \"n\" if x.nil?; 1)) { x + k }\n  l.call(nil, k: 5)\nend",
+        nil,
+    );
+    // ... for a later keyword's default too.
+    err(
+        "def h -> Int\n  l = ->(x: Int, *, k: Int = (n = 41; n + 1), j: Int = n) { x + k + j }\n  l.call(1, k: 5)\nend",
+        undefined,
+    );
+    err(
+        "def h -> Int\n  l = ->(x: Int?, *, k: Int = (raise \"n\" if x.nil?; 1), j: Int = x + 1) { k + j }\n  l.call(nil, k: 5)\nend",
+        nil,
+    );
+    ok("def h -> Int\n  l = ->(x: Int?, *, k: Int = (raise \"n\" if x.nil?; x + 1), j: Int = k + 1) { k + j }\n  l.call(2)\nend");
+    // In the default itself the test holds, and a default reads the
+    // parameters before it.
+    ok("def f(a: Int?, b: Int = (raise \"n\" if a.nil?; a + 1), c: Int = b + 1) -> Int = b + c");
+}
+
 /// A block that runs during its call (one only yielded to) may run no
 /// time, or leave before its end by `break` or `next`: a test in its
 /// body narrows nothing after the call (#2284). What held before the

@@ -1,0 +1,37 @@
+# A parameter's default runs only when its argument is left out: its
+# locals are its own, and what it tests holds in it alone (#2283, #2292).
+def f(a: Int = (n = 41; n + 1), b: Int = (n = 1; n + a)) -> Int
+  n = 100
+  a + b + n
+end
+
+def g(a: Int?, b: Int = (raise "none" if a.nil?; a + 1)) -> Int
+  (a || 0) + b
+end
+
+class C
+  @a: Int
+  @b: String
+  def initialize(@a: Int = (n = 41; n + 1), @b: String = (n = "s"; n + a.to_s)); end
+  attr_reader :a, :b
+end
+
+class D
+  def m(xs: Array[Int], *, k: Int = (t = xs.sum; t * 2)) -> Int = k
+end
+
+p f, f(1), f(1, 2)
+p g(1), g(nil, 5)
+begin
+  g(nil)
+rescue RuntimeError => e
+  p e.message
+end
+c = C.new
+p c.a, c.b
+p C.new(7).b, C.new(7, "x").b
+p D.new.m([1, 2, 3]), D.new.m([1], k: 9)
+
+# A lambda's keyword default, the same (#2295).
+l = ->(x: Int?, *, k: Int = (raise "none" if x.nil?; x + 1)) { (x || 0) + k }
+p l.call(nil, k: 5), l.call(2)
