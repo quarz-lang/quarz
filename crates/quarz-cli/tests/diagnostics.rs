@@ -999,6 +999,88 @@ p f
         .unwrap();
     let err = String::from_utf8_lossy(&out.stderr);
     assert_eq!(err.matches(warning).count(), 1, "run: {err}");
+    // A builder of one constant's or field's initializer and one of
+    // another's are two locals, though both are their initializer's
+    // first (#2186): what one does with its builder (it leaves it,
+    // `keep`) says nothing of the other's, whose conversion is warned
+    // of, at its line. (Under `run`: `check` gives no initializer's
+    // warning, #2280.) In the order of the declarations and the other;
+    // a constant first checked by a use in another's initializer, and by
+    // one in an overload's trial that is thrown away; the fields of two
+    // classes; and none leaving, where both are warned of.
+    let keep = "def keep(b: Array::Builder[Int]) -> Int = 0\n";
+    let left = |c: &str, x: &str| {
+        format!("{c} = begin\n  {x} = Array::Builder[Int].new\n  keep({x})\n  {x}.to_a\nend\n")
+    };
+    let kept = |c: &str, x: &str, v: &str| {
+        format!("{c} = begin\n  {x} = Array::Builder[Int].new\n  {x} << {v}\n  {x}.to_a\nend\n")
+    };
+    let field = |c: &str, body: &str| {
+        format!("class {c}\n  @a: Array[Int] = begin\n    x = Array::Builder[Int].new\n    {body}\n    x.to_a\n  end\n  def a -> Array[Int] = @a\nend\n")
+    };
+    let initializers: [(&str, String, &[usize]); 6] = [
+        (
+            "left_first",
+            format!("{keep}{}{}p A, B\n", left("A", "x"), kept("B", "y", "1")),
+            &[10],
+        ),
+        (
+            "left_second",
+            format!("{keep}{}{}p A, B\n", kept("B", "y", "1"), left("A", "x")),
+            &[5],
+        ),
+        (
+            "lazy",
+            format!(
+                "{keep}{}{}p A, B\n",
+                kept("B", "y", "A.size"),
+                left("A", "x")
+            ),
+            &[5],
+        ),
+        (
+            "trial",
+            format!(
+                "{keep}def ov(f: () -> String) -> Int = 1\ndef ov(f: () -> Int) -> Int = 2\nB = ov(-> {{ A.size }})\n{}{}p A, B, E\n",
+                kept("A", "x", "1"),
+                left("E", "z")
+            ),
+            &[8],
+        ),
+        (
+            "fields",
+            format!(
+                "{keep}{}{}p C.new.a, D.new.a\n",
+                field("C", "keep(x)"),
+                field("D", "x << 2")
+            ),
+            &[14],
+        ),
+        (
+            "both",
+            format!("{}{}p A, B\n", kept("A", "x", "1"), kept("B", "y", "1")),
+            &[4, 9],
+        ),
+    ];
+    for (name, src, lines) in &initializers {
+        let file = format!("init_{name}.qz");
+        std::fs::write(dir.join(&file), src).unwrap();
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_quarz"))
+            .args(["run", &file])
+            .current_dir(&dir)
+            .output()
+            .unwrap();
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success(), "{name}: {err}");
+        assert_eq!(err.matches(warning).count(), lines.len(), "{name}: {err}");
+        for line in *lines {
+            assert!(
+                err.contains(&format!("{file}:{line}:3: warning: {warning}"))
+                    || err.contains(&format!("{file}:{line}:5: warning: {warning}")),
+                "{name}: {err}"
+            );
+        }
+    }
     let _ = std::fs::remove_dir_all(&dir);
 }
 

@@ -466,8 +466,11 @@ pub struct DrainSite {
 }
 
 /// A local, for #1576's precondition: its frame's owner (the method,
-/// function, unit or block it lives in) and its slot.
-type DrainKey = (SelfOwner, usize);
+/// function, unit or block it lives in), for the root frame of a
+/// constant's or field's initializer or a `static` statement the
+/// initializer's expression (those share their owner, `SelfOwner::Init`
+/// or a file's unit, #2186), and its slot.
+type DrainKey = (SelfOwner, Option<NodeId>, usize);
 
 /// What a local's uses say (#1576): whether a builder was assigned to it
 /// fresh, whether it left the local, and its conversions.
@@ -951,6 +954,10 @@ impl Vars {
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 struct Env {
     frames: Vec<Frame>,
+    /// The expression being checked as a constant's or field's
+    /// initializer or a `static` statement, whose locals are the root
+    /// frame's (`drain_key`).
+    initializer: Option<NodeId>,
     self_type: Type,
     /// In a method body (every one but a file's top-level methods', which
     /// only where their signature mentions `Self`, #1837): `self` (and what
@@ -2435,6 +2442,7 @@ impl Checker {
                 is_block: false,
                 owner: SelfOwner::Init,
             }],
+            initializer: None,
             self_type: Type::class(file_mains.iter().flatten().next().copied().unwrap_or(0)),
             self_opaque: false,
             self_is_self: false,
@@ -4274,6 +4282,7 @@ impl Checker {
                 scope.in_default = true;
                 self.env.init = Some(scope);
                 self.env.init_st = Some(before.iter().cloned().collect());
+                self.env.initializer = Some(d.id);
                 let mark = self.error_mark();
                 let t = self.check_expr(d, Some(&f.ty));
                 let scope = self.env.init.take().unwrap();
@@ -5523,6 +5532,7 @@ impl Checker {
             self.world
                 .extensions_active_at(Some(stmt.class), stmt.file, stmt.expr.span.start);
         let saved_active = std::mem::replace(self.world.active_extensions.get_mut(), active);
+        self.env.initializer = Some(stmt.expr.id);
         let t = self.check_expr(&stmt.expr, None);
         let _ = self.settle_vars(&t);
         *self.world.active_extensions.get_mut() = saved_active;
@@ -5712,6 +5722,7 @@ impl Checker {
                 is_block: false,
                 owner,
             }],
+            initializer: None,
             self_type,
             self_opaque: false,
             self_is_self: false,
@@ -6409,24 +6420,6 @@ impl Checker {
                 self.lazy_symbols.insert(*id);
             }
         }
-        // (A body's builder record whose key an entry before the mark
-        // names too: the initializers share their owner, so their locals'
-        // keys collide (#2186). The check thrown away would put the
-        // record back to what it was before the body wrote it; the
-        // entry is made to put back what the body left.)
-        let written: Vec<DrainKey> = (self.table_journal[mark.0..].iter())
-            .filter_map(|undo| match undo {
-                TableUndo::DrainLocal(key, _) => Some(*key),
-                _ => None,
-            })
-            .collect();
-        for undo in &mut self.table_journal[..mark.0] {
-            if let TableUndo::DrainLocal(key, before) = undo {
-                if written.contains(key) {
-                    *before = self.drain_locals.get(key).cloned();
-                }
-            }
-        }
         self.table_journal.truncate(mark.0);
         let found = self.ambiguous.split_off(mark.1);
         self.kept_ambiguous.extend(found);
@@ -6478,6 +6471,7 @@ impl Checker {
             .world
             .extensions_active_at(info.owner, info.file, value.span.start);
         let saved_active = std::mem::replace(self.world.active_extensions.get_mut(), active);
+        self.env.initializer = Some(value.id);
         let t = self.check_expr(&value, None);
         *self.world.active_extensions.get_mut() = saved_active;
         let t = self.settle_vars(&t);
@@ -9498,6 +9492,8 @@ impl Checker {
             in_alternative: _,
             decl_scope: _,
             implicit_call: _,
+            // (Set once, before the initializer's expression is checked.)
+            initializer: _,
         } = &self.env;
         TrialState {
             snap,
@@ -11500,7 +11496,15 @@ impl Checker {
     fn drain_key(&self, name: &str) -> Option<(DrainKey, bool)> {
         let (depth, slot) = self.lookup_var(name)?;
         let frame = self.env.frames.len() - 1 - depth;
-        Some(((self.env.frames[frame].owner, slot), depth == 0))
+        let initializer = if frame == 0 {
+            self.env.initializer
+        } else {
+            None
+        };
+        Some((
+            (self.env.frames[frame].owner, initializer, slot),
+            depth == 0,
+        ))
     }
 
     /// An assignment to the local `name` of `value` (of type `vt`), for
