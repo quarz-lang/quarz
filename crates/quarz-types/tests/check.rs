@@ -10740,6 +10740,41 @@ fn nil_p_and_is_a_are_sealed() {
     );
 }
 
+/// A shareable lambda's body has not run where the lambda is made: a
+/// test in it narrows nothing after it (#2288), as a lambda's that is
+/// not shareable. What held before it holds after it.
+#[test]
+fn a_shareable_lambdas_body_adds_no_fact_after_it_2288() {
+    let nil = "undefined method `+` for Nil";
+    let body = "-> { raise \"n\" if a.nil?; 1 }";
+    for src in [
+        format!("def h(a: Int?) -> Int\n  f: shareable () -> Int = {body}\n  a + 1\nend"),
+        format!("def use(f: shareable () -> Int) -> Int = 0\ndef h(a: Int?) -> Int\n  use({body})\n  a + 1\nend"),
+        format!("def h(a: Int?, xs: Array[Int]) -> Int\n  xs.each do |i|\n    f: shareable () -> Int = {body}\n    p a + 1\n  end\n  0\nend"),
+        format!("def h(a: Int?, xs: Array[Int]) -> Int\n  g = -> {{\n    f: shareable () -> Int = {body}\n    a + 1\n  }}\n  g.call\nend"),
+        format!("class C\n  var @f: (shareable () -> Int)? = nil\n  def initialize; end\n  def h(a: Int?) -> Int\n    @f = {body}\n    a + 1\n  end\nend"),
+    ] {
+        err(&src, nil);
+    }
+    // An immutable field of a `data` type (whose fields are fixed at
+    // construction; a class's were put back already).
+    err(
+        "def h(a: Int | String) -> Int\n  f: shareable () -> Int = -> { raise \"n\" unless a.is_a?(Int); 1 }\n  a + 1\nend",
+        "+",
+    );
+    // An inner shareable lambda's test, read in the outer one.
+    err(
+        "def h(a: Int?) -> Int\n  g: shareable () -> Int = -> {\n    f: shareable () -> Int = -> { raise \"n\" if a.nil?; 1 }\n    a + 1\n  }\n  g.call\nend",
+        nil,
+    );
+    err(
+        "data P = (a: Int?)\ndef h(p: P) -> Int = 0\nextension P\n  def h2 -> Int\n    f: shareable () -> Int = -> { raise \"n\" if @a.nil?; 1 }\n    @a + 1\n  end\nend",
+        nil,
+    );
+    // What held before the lambda holds after it, and in it.
+    ok("def h(a: Int?) -> Int\n  return 0 if a.nil?\n  f: shareable () -> Int = -> { a + 1 }\n  a + f.call\nend");
+}
+
 /// A block that runs during its call (one only yielded to) may run no
 /// time, or leave before its end by `break` or `next`: a test in its
 /// body narrows nothing after the call (#2284). What held before the
