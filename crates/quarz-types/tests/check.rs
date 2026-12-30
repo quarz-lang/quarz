@@ -752,6 +752,7 @@ fn definite_initialization() {
         "  @b: Int = (-> { n }).call\n",
         "  @b: Int = begin\n    n += 1\n    n\n  end\n",
         "  attr_reader :a\n  @b: Int = n\n",
+        "  @b: String = \"x#{n}\"\n",
     ] {
         err(
             &format!("{first}{second}end\nC.new"),
@@ -761,6 +762,29 @@ fn definite_initialization() {
     ok(&format!(
         "{first}  @b: Int = begin\n    n = @a\n    n + 1\n  end\nend\nC.new"
     ));
+    // The same in a generic class, in a `data` type's header and in a
+    // variant's.
+    err(
+        "class Box[T]\n  @items: Array[T] = begin\n    tmp: Array[T] = []\n    tmp\n  end\n  @n: Int = tmp.size\nend\nBox[Int].new",
+        "undefined local variable `tmp`",
+    );
+    err(
+        "data P = (x: Int = (n = 1; n), y: Int = n)\nP.new",
+        "undefined local variable `n`",
+    );
+    err(
+        "enum S\n  variant V(x: Int = (n = 1; n), y: Int = n)\nend\nS::V.new",
+        "undefined local variable `n`",
+    );
+    // What a default showed of an immutable field holds in the next:
+    // every default runs, in order, before `initialize`. Not of a `var`
+    // field.
+    let narrowed = "  @b: Int = begin\n    raise \"nil\" if @a.nil?\n    @a + 1\n  end\n  @c: Int = @a + 2\nend\nC.new";
+    ok(&format!("class C\n  @a: Int? = 5\n{narrowed}"));
+    err(
+        &format!("class C\n  var @a: Int? = 5\n{narrowed}"),
+        "undefined method `+` for Nil",
+    );
     // `raise` ends a path, as does a call of type `Nothing`.
     ok("class C\n  @x: Int\n  def initialize(v: Int)\n    if v > 0\n      @x = v\n    else\n      abort(\"neg\")\n    end\n    show\n  end\n  def show -> Void = p(@x)\nend\nC.new(1)");
     err("raise(\"a\") { puts 1 }", "`raise` takes no block");

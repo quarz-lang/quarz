@@ -1,0 +1,61 @@
+# What a field's default shows of an immutable field holds in the later
+# defaults (#2281): every default of an object runs, in the order of the
+# declarations, the superclass's first, before any `initialize`, whether
+# or not a parameter of `initialize` then stores the field. So `@c`'s
+# default reads `@a` as the `Int` that `@b`'s default found.
+class C
+  @a: Int? = 5
+  @b: Int = begin
+    raise "nil" if @a.nil?
+    @a + 1
+  end
+  @c: Int = @a + 2
+  attr_reader :a, :b, :c
+  def initialize; end
+end
+
+# A parameter stores its field after the defaults ran.
+class D
+  @a: Int? = 5
+  @b: Int = begin
+    raise "nil" if @a.nil?
+    @a + 1
+  end
+  @c: Int = @a + 2
+  attr_reader :a, :b, :c
+  def initialize(@a: Int?, @b: Int); end
+end
+
+# A subclass's `initialize` runs after its own and the inherited
+# defaults.
+class E < C
+  @d: Int = (puts "d"; 9)
+  attr_reader :d
+  def initialize
+    puts "init"
+    super
+  end
+end
+
+# The first default raises: the later one does not run.
+class F
+  @a: Int? = nil
+  @b: Int = begin
+    raise "nil" if @a.nil?
+    @a + 1
+  end
+  @c: Int = (puts "c"; @a + 2)
+  def initialize(@b: Int); end
+end
+
+c = C.new
+p c.a, c.b, c.c
+d = D.new(nil, 1)
+p d.a, d.b, d.c
+e = E.new
+p e.b, e.c, e.d
+begin
+  F.new(1)
+rescue RuntimeError => err
+  puts "raised #{err.message}"
+end

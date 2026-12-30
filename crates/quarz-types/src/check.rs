@@ -4254,6 +4254,11 @@ impl Checker {
                     set.push(f.name.clone());
                 }
             }
+            // (What the defaults before one have shown of the fields: every
+            // default of an object runs, in this order, before any
+            // `initialize`, so a fact that holds where one ends holds
+            // where the next begins.)
+            let mut field_facts: HashMap<String, Type> = HashMap::default();
             for f in &class.fields {
                 let Some(d) = &f.default else {
                     continue;
@@ -4274,6 +4279,7 @@ impl Checker {
                 let saved_frame_vars = std::mem::take(&mut self.frame_vars);
                 let saved_temp_stmts = std::mem::take(&mut self.temp_stmts);
                 let saved_elem_reads = std::mem::take(&mut self.elem_reads);
+                self.env.ivar_narrow = std::mem::take(&mut field_facts);
                 *self.world.active_extensions.get_mut() =
                     self.world
                         .extensions_active_at(Some(cid), class.file, d.span.start);
@@ -4317,6 +4323,13 @@ impl Checker {
                     self.defaults_with_errors.push((cid, f.name.clone()));
                 }
                 self.finish_frame_types();
+                // (A fact whose type this default's inference left open
+                // is not kept: its variables end with the table.)
+                field_facts = std::mem::take(&mut self.env.ivar_narrow)
+                    .into_iter()
+                    .map(|(name, t)| (name, self.infer.resolve(&t)))
+                    .filter(|(_, t)| !t.has_vars())
+                    .collect();
                 self.env = saved_env;
                 self.infer = saved_infer;
                 self.touched = saved_touched;
