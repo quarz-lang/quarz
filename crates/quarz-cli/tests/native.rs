@@ -804,15 +804,15 @@ fn a_cargo_configurations_include_makes_a_fetched_cog_local() {
     assert!(!err.contains("building"), "{err}");
 }
 
-/// Under an `include`, what the key covers is still not left to cargo
-/// (#1204): an `[env]` value of the including file that the build script
-/// reads without declaring it.
-#[test]
-fn an_edit_of_a_configuration_that_includes_is_seen() {
-    let dir = std::env::temp_dir().join(format!("quarz-native-incenv-{}", std::process::id()));
+/// What the key covers is not left to cargo when a build is not kept by it:
+/// an `[env]` value that the build script reads without declaring it, in a
+/// cargo configuration starting with `config`, for a package with the
+/// dependencies `deps` (made for the test's directory).
+fn an_env_value_is_seen(name: &str, deps: impl Fn(&Path) -> String, config: &str) {
+    let dir = std::env::temp_dir().join(format!("quarz-native-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let raw = dir.join("raw");
-    raw_cog(&raw, "env!(\"GOT\").parse().unwrap()", "");
+    raw_cog(&raw, "env!(\"GOT\").parse().unwrap()", &deps(&dir));
     std::fs::write(
         raw.join("native/build.rs"),
         "fn main() {\n    println!(\"cargo:rustc-env=GOT={}\", std::env::var(\"ANSWER\").unwrap());\n}\n",
@@ -831,7 +831,7 @@ fn an_edit_of_a_configuration_that_includes_is_seen() {
     for answer in ["1", "2", "1"] {
         std::fs::write(
             home.join("config.toml"),
-            format!("include = [\"extra.toml\"]\n[env]\nANSWER = \"{answer}\"\n"),
+            format!("{config}[env]\nANSWER = \"{answer}\"\n"),
         )
         .unwrap();
         let (ok, out, err) = quarz(&app, &["run"], &as_refs(&envs));
@@ -839,6 +839,31 @@ fn an_edit_of_a_configuration_that_includes_is_seen() {
         assert_eq!(out, format!("{answer}\n"));
     }
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A package `helper` in `dir`, and the line that depends on it by path.
+fn path_dependency(dir: &Path) -> String {
+    let helper = dir.join("helper");
+    std::fs::create_dir_all(helper.join("src")).unwrap();
+    std::fs::write(
+        helper.join("Cargo.toml"),
+        "[package]\nname = \"helper\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    )
+    .unwrap();
+    std::fs::write(helper.join("src/lib.rs"), "").unwrap();
+    format!("helper = {{ path = {helper:?} }}\n")
+}
+
+/// Under an `include` (#1204), in the file that includes.
+#[test]
+fn an_edit_of_a_configuration_that_includes_is_seen() {
+    an_env_value_is_seen("incenv", |_| String::new(), "include = [\"extra.toml\"]\n");
+}
+
+/// With a path dependency (#2313).
+#[test]
+fn an_edit_of_a_configuration_is_seen_with_a_path_dependency() {
+    an_env_value_is_seen("pathenv", path_dependency, "");
 }
 
 /// Every file under `dir` given the time `t`.
@@ -912,6 +937,12 @@ fn a_vendored_cog_of_another_version_is_built_under_an_include() {
             "include = [\"extra.toml\"]\n".to_string()
         },
     );
+}
+
+/// With a path dependency (#2313), built by cargo as under an `include`.
+#[test]
+fn a_vendored_cog_of_another_version_is_built_with_a_path_dependency() {
+    vendored_versions_run_their_own("pathvendor", path_dependency, |_| String::new());
 }
 
 /// Under a `build-dir` of the user's (#2314), which no build uses: cargo's

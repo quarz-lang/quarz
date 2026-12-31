@@ -10,21 +10,19 @@
 //!   sum, touched on use, swept by age and size). A library is only ever
 //!   loaded from there, never from a target directory, which a concurrent
 //!   cargo may rewrite under a loaded library.
-//! - A cog the lock pins (fetched, or in `vendor/`), whose package has no
-//!   path dependency, has a key: the lock's hash of its tree, the rustc,
-//!   the ABI's major version and the environment
-//!   (`quarz_cog::native::environment`). Its build is kept by it: a hit
-//!   runs no cargo. A miss builds in a temporary target directory,
-//!   removed once the library is kept.
-//! - Such a cog under a cargo configuration with an `include` is built by
-//!   cargo on every run, since the key does not cover the files included
-//!   (#1204), in a target directory of that key's own: cargo is left to
-//!   judge only what the key does not cover. It does not see everything
-//!   (an `[env]` value of an included file that a build script reads
-//!   without declaring it: `QUARZ_NO_CACHE=1` rebuilds).
-//! - Any other cog (the application's own package, a `[patch]`, a package
-//!   with a path dependency) is built by cargo on every run, which judges
-//!   what changed.
+//! - A cog the lock pins (fetched, or in `vendor/`) has a key: the lock's
+//!   hash of its tree, the rustc, the ABI's major version and the
+//!   environment (`quarz_cog::native::environment`). When that covers the
+//!   whole build, it is kept by it: a hit runs no cargo. A miss builds in
+//!   a temporary target directory, removed once the library is kept.
+//! - Such a cog whose build depends on files the key does not cover (a
+//!   path dependency's, or those a cargo configuration includes, #1204) is
+//!   built by cargo on every run, in a target directory of that key's own:
+//!   cargo is left to judge only what the key does not cover. It does not
+//!   see everything (an `[env]` value of an included file that a build
+//!   script reads without declaring it: `QUARZ_NO_CACHE=1` rebuilds).
+//! - Any other cog (the application's own package, a `[patch]`) is built
+//!   by cargo on every run, which judges what changed.
 //!
 //! The last two are built in `target/<cog>-<hash>` (`local_target_name`:
 //! of the package's path, and of the key when there is one), its use
@@ -323,10 +321,10 @@ fn build_one(
             .map_err(|e| format!("{who}: {}: {e}", archive_path.display()))?;
         Ok((library, archive))
     };
-    // The key of a tree the lock pins, and whether the environment has an
-    // `include`, whose files the key does not cover.
-    let pinned = cog.hash.as_ref().filter(|_| !package.path_dependencies);
-    let keyed = pinned.map(|hash| {
+    // The key of a tree the lock pins, and whether it covers the whole
+    // build: not the files of a path dependency, nor those a configuration
+    // includes.
+    let keyed = cog.hash.as_ref().map(|hash| {
         let env = cog_native::environment(&package.dir);
         let abi = quarz_ext::sys::QZ_ABI_MAJOR.to_string();
         let k = key(&[
@@ -337,9 +335,9 @@ fn build_one(
             package.library.as_bytes(),
             env.text.as_bytes(),
         ]);
-        (k, env.includes)
+        (k, !package.path_dependencies && !env.includes)
     });
-    if let Some((k, false)) = &keyed {
+    if let Some((k, true)) = &keyed {
         // Kept by the key. A hit (the file the command uses kept whole)
         // runs no cargo; a miss builds both.
         if let Some(file) = store_of(used).fetch_path(k) {
@@ -363,7 +361,7 @@ fn build_one(
         return keep(&library, &archive, k);
     }
     // Any other: cargo on every run, in the target directory of the package
-    // (and of the key, #1204); the file the command uses kept by the
+    // (and of the key, #1204, #2313); the file the command uses kept by the
     // SHA-256 of its bytes.
     let cargo = cog_native::toolchain(&who, &package.dir).map_err(|e| e.to_string())?;
     let targets = root.join("target");
@@ -417,7 +415,7 @@ fn build_one(
 /// The hash is also of the package's `key` when it has one: cargo does
 /// not see every change the key does. A `vendor/` of another version has
 /// the same path and may have older times, and an `[env]` value is seen
-/// only by a build script that declares it (#1204).
+/// only by a build script that declares it (#1204, #2313).
 fn local_target_name(cog: &str, dir: &Path, key: Option<&str>) -> String {
     let path = dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
     let mut h = Sha256::new();
