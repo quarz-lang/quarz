@@ -1059,6 +1059,51 @@ fn an_edit_under_a_configurations_paths_is_seen() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Built through rustup, a cog is built by the toolchain's rustc, not by
+/// the `$RUSTC` that was refused, nor a configuration's (#2319). (rustup is
+/// a script that runs what it is given on the test's own `PATH`.)
+#[test]
+fn a_refused_rustc_builds_nothing_through_rustup() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = std::env::temp_dir().join(format!("quarz-native-rustup-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let raw = dir.join("raw");
+    raw_cog(&raw, "42", "");
+    let app = app_on(&dir, "Raw", &raw, "p Raw::Calc.answer\n");
+    let bin = dir.join("stub-bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let script = |name: &str, body: &str| {
+        let p = bin.join(name);
+        std::fs::write(&p, format!("#!/bin/sh\n{body}\n")).unwrap();
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+        p.display().to_string()
+    };
+    let path = std::env::var("PATH").unwrap();
+    script(
+        "rustup",
+        &format!("[ \"$1\" = run ] || exit 0\nshift 2\nPATH='{path}' exec \"$@\""),
+    );
+    let refused = script(
+        "old-rustc",
+        "[ \"$1\" = -vV ] || exit 1\nprintf 'rustc 1.0.0 (deadbeef0 2015-05-15)\\nbinary: rustc\\ncommit-hash: deadbeef00\\nrelease: 1.0.0\\n'",
+    );
+    let home = dir.join("cargo-home");
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::write(
+        home.join("config.toml"),
+        format!("[build]\nrustc = {refused:?}\n"),
+    )
+    .unwrap();
+    let mut envs = own_caches(&dir);
+    envs.push(("CARGO_HOME", home.display().to_string()));
+    envs.push(("PATH", format!("{}:{path}", bin.display())));
+    envs.push(("RUSTC", refused));
+    let (ok, out, err) = quarz(&app, &["run"], &as_refs(&envs));
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(ok, "{err}");
+    assert_eq!(out, "42\n");
+}
+
 /// A relative `CARGO_HOME` is cargo's, from the directory it runs in, the
 /// package's (#2312): an edit of its configuration is another key. And a
 /// configuration file that is there but cannot be read (here a directory)

@@ -422,6 +422,10 @@ pub fn build(
         Cargo::Rustup(toolchain) => {
             let mut c = Command::new("rustup");
             c.args(["run", toolchain, "cargo"]);
+            // (The one `toolchain` compared, as `rustup run` finds it: not
+            // the user's `$RUSTC`, which it refused, nor a configuration's
+            // `build.rustc`, #2319.)
+            c.env("RUSTC", "rustc");
             c
         }
     };
