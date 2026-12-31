@@ -276,7 +276,7 @@ crate = "native"            # a directory inside the cog
   1. the `cargo` found (`$CARGO`, else on `PATH`), given as its `RUSTC` the rustc compared (`$RUSTC`, else `rustc`);
   2. rustup's toolchain of that release, cargo and rustc both, whatever `$RUSTC` or `PATH` name.
 
-  Otherwise it stops with an error that names the cog, the dependency path that brought it, and what to install ("run `rustup toolchain install 1.100.0`").
+  Otherwise it stops with an error that names the cog, the dependency path that brought it, and what to install ("run `rustup toolchain install 1.100.0`"). Looking for the toolchain has rustup install nothing, not even one that a `rust-toolchain` file of the application names.
 - **The environment.**
   - Flags that would reach rustc are cleared, and a configuration file's `rustflags` are overridden.
   - A configuration's `target-dir` and `build-dir` are overridden: each cog is built in directories of its own. (Not the `build-dir` when the cache directory's path holds a `{` or `}`, which cargo would read as a template: such a setting is then shared by every cog's build, and an older version's can be used; `QUARZ_NO_CACHE=1` rebuilds, in the system's temporary directory.)

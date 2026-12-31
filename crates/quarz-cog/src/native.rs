@@ -166,10 +166,8 @@ pub enum Cargo {
 
 /// The path of the rustc of rustup's installed `toolchain`.
 fn rustup_rustc(toolchain: &str, dir: &Path) -> Option<PathBuf> {
-    let out = Command::new("rustup")
+    let out = question("rustup")
         .args(["which", "--toolchain", toolchain, "rustc"])
-        // (Asking installs nothing.)
-        .env("RUSTUP_AUTO_INSTALL", "0")
         .current_dir(dir)
         .output()
         .ok()?;
@@ -179,6 +177,16 @@ fn rustup_rustc(toolchain: &str, dir: &Path) -> Option<PathBuf> {
             .trim_end_matches(['\r', '\n']),
     );
     (out.status.success() && path.is_absolute()).then_some(path)
+}
+
+/// `program`, to be asked something: a rustup, or a proxy of it, which then
+/// installs nothing. (It would first install a missing toolchain that a
+/// `rust-toolchain` file names, in the directory it runs in or above,
+/// #2323.)
+fn question(program: impl AsRef<std::ffi::OsStr>) -> Command {
+    let mut cmd = Command::new(program);
+    cmd.env("RUSTUP_AUTO_INSTALL", "0");
+    cmd
 }
 
 /// The `rustc -vV` of `cmd` run in `dir` (a `rust-toolchain` file there
@@ -200,7 +208,7 @@ fn version_of(mut cmd: Command, dir: &Path) -> Option<(String, String)> {
 }
 
 fn runs(program: &OsString) -> bool {
-    Command::new(program)
+    question(program)
         .arg("--version")
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -220,7 +228,7 @@ pub fn toolchain(who: &str, dir: &Path) -> Result<Cargo, Error> {
     let want = &QUARZ_RUSTC;
     let release = want.release;
     let rustc = std::env::var_os("RUSTC").unwrap_or_else(|| OsString::from("rustc"));
-    let mut cmd = Command::new(&rustc);
+    let mut cmd = question(&rustc);
     cmd.arg("-vV");
     let here = version_of(cmd, dir);
     if let Some((_, commit)) = &here {
@@ -230,7 +238,7 @@ pub fn toolchain(who: &str, dir: &Path) -> Result<Cargo, Error> {
     }
     let rustup = runs(&OsString::from("rustup"));
     if rustup && !release.is_empty() && !release.contains('-') {
-        let mut cmd = Command::new("rustup");
+        let mut cmd = question("rustup");
         cmd.args(["run", release, "rustc", "-vV"]);
         // (`rustup run` installs nothing, whatever rustup's version.)
         if version_of(cmd, dir).is_none() {
@@ -240,7 +248,7 @@ pub fn toolchain(who: &str, dir: &Path) -> Result<Cargo, Error> {
             )));
         }
         if let Some(rustc) = rustup_rustc(release, dir) {
-            let mut cmd = Command::new(&rustc);
+            let mut cmd = question(&rustc);
             cmd.arg("-vV");
             if version_of(cmd, dir).is_some_and(|(_, commit)| commit == want.commit) {
                 return Ok(Cargo::Rustup {

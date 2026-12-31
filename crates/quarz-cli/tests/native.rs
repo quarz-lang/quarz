@@ -489,7 +489,8 @@ fn a_native_build_needs_quarzs_rustc() {
     std::fs::create_dir_all(&empty).unwrap();
     let script = |name: &str, body: &str| {
         let p = bin.join(name);
-        std::fs::write(&p, format!("#!/bin/sh\n{body}\n")).unwrap();
+        let ask = "[ \"$RUSTUP_AUTO_INSTALL\" = 0 ] || echo \"$0 $*\" >> \"$ASKED\"";
+        std::fs::write(&p, format!("#!/bin/sh\n{ask}\n{body}\n")).unwrap();
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
         p
@@ -500,6 +501,9 @@ fn a_native_build_needs_quarzs_rustc() {
     );
     let empty_path = empty.display().to_string();
     let bin_path = bin.display().to_string();
+    // (What was asked in a way that lets rustup install a toolchain, #2323.)
+    let asked = dir.join("asked");
+    let asked_path = asked.display().to_string();
     let missing = dir.join("no-such-program").display().to_string();
     // No cargo, no rustc, no rustup.
     let (ok, _, err) = quarz(
@@ -522,6 +526,7 @@ fn a_native_build_needs_quarzs_rustc() {
         &["run"],
         &[
             ("PATH", &bin_path),
+            ("ASKED", &asked_path),
             ("CARGO", &missing),
             ("RUSTC", rustc.to_str().unwrap()),
         ],
@@ -534,6 +539,20 @@ fn a_native_build_needs_quarzs_rustc() {
             && err.contains(" and its cargo first on PATH, or install rustup"),
         "{err}"
     );
+    // A rustc that does not run, and a cargo that does.
+    let cargo = script("cargo", "exit 0");
+    let (ok, _, err) = quarz(
+        &dir,
+        &["run"],
+        &[
+            ("PATH", &empty_path),
+            ("ASKED", &asked_path),
+            ("CARGO", &cargo.display().to_string()),
+            ("RUSTC", &missing),
+        ],
+    );
+    assert!(!ok);
+    assert!(err.contains("` does not run"), "{err}");
     // rustup, without that toolchain.
     script(
         "rustup",
@@ -544,16 +563,19 @@ fn a_native_build_needs_quarzs_rustc() {
         &["run"],
         &[
             ("PATH", &bin_path),
+            ("ASKED", &asked_path),
             ("CARGO", &missing),
             ("RUSTC", rustc.to_str().unwrap()),
         ],
     );
+    let asked = std::fs::read_to_string(&asked).unwrap_or_default();
     let _ = std::fs::remove_dir_all(&dir);
     assert!(!ok);
     assert!(
         err.contains(", the version this quarz was built with, but that toolchain is not installed: run `rustup toolchain install "),
         "{err}"
     );
+    assert_eq!(asked, "");
 }
 
 /// A git repository in `dir` holding `quarz-ext` and `quarz-ext-macros`
