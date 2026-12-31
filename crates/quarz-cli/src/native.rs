@@ -413,11 +413,11 @@ fn build_one(
 }
 
 /// The target directory's name for the native package at `dir` of cog
-/// `cog`, built by cargo on every run: the cog's name and a hash of the package's canonical
-/// path. Two packages of one cog's name elsewhere (two applications, two
-/// checkouts) each get their own: cargo fingerprints a path package by
-/// its place in its own workspace, the same for both, and judges
-/// freshness by the sources' times, so in one directory one's build
+/// `cog`, built by cargo on every run: the cog's name and a hash of the
+/// package's canonical path. Two packages of one cog's name elsewhere (two
+/// applications, two checkouts) each get their own: cargo fingerprints a
+/// path package by its place in its own workspace, the same for both, and
+/// judges freshness by the sources' times, so in one directory one's build
 /// could be taken for the other's (#1220).
 ///
 /// The hash is also of the package's `key` when it has one: cargo does

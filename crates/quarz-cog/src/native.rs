@@ -395,8 +395,9 @@ fn config_files(dir: &Path, cargo_home: Option<OsString>, home: Option<PathBuf>)
 /// Errs towards true: towards running cargo.
 ///
 /// (Not a `[patch]` of the configuration: what it replaces is written in
-/// `Cargo.lock`, and is a path dependency there. Nor a `[source]` replaced by a local
-/// directory: cargo itself does not look for an edit there.)
+/// `Cargo.lock`, and is a path dependency there. Nor a `[source]`
+/// replaced by a local directory: cargo itself does not look for an edit
+/// there.)
 fn may_reach_others(bytes: &[u8]) -> bool {
     std::str::from_utf8(bytes)
         .ok()
