@@ -285,8 +285,9 @@ pub fn toolchain(who: &str, dir: &Path) -> Result<Cargo, Error> {
 /// The variables cleared for cargo: the flags that would reach rustc
 /// (`CARGO_ENCODED_RUSTFLAGS` is then set empty, which also overrides
 /// every configuration file's `rustflags`), wrappers, a target or a
-/// target directory of the user's, and what cargo sets for a package it
-/// builds or tests (a `quarz` run from a build script or a test).
+/// target directory of the user's (a configuration's wrapper is kept,
+/// docs/10), and what cargo sets for a package it builds or tests (a
+/// `quarz` run from a build script or a test).
 const CLEARED: &[&str] = &[
     "RUSTFLAGS",
     "RUSTDOCFLAGS",
