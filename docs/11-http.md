@@ -88,7 +88,7 @@ class Body
   def read(max: Int? = nil) -> String  # the whole body; HTTP::PayloadTooLarge past max_body_bytes or max
   def read_bytes(max: Int? = nil) -> Bytes
   def each_chunk(max: Int? = nil, &: (Bytes) -> Void) -> Void   # as it arrives; without max, no limit
-  def read_chunk(max: Int = 16_384) -> Bytes # the next piece (empty at the end)
+  def read_chunk(max: Int = 16_384) -> Bytes # the next piece (empty at the end); ArgumentError for max < 1
   def size -> Int?                     # Content-Length, when there is one
   def consumed? -> Bool                # whether it has been read to the end
   def self.from(source: Source, *, limit: Int, length: Int? = nil, read_timeout: Duration? = nil) -> Body   # for another host (below)

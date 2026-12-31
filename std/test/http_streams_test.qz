@@ -195,6 +195,32 @@ class HttpStreamsTest < Test::Case
     assert_equal ["ab"], got.value
   end
 
+  # An empty piece is the body's end, so a read of no bytes is refused, and
+  # leaves the body as it was (#2239).
+  def test_a_chunk_of_no_bytes_is_refused
+    [0, -1].each do |max|
+      # With a length.
+      b = HTTP::Body.of("abc")
+      e = assert_raise(ArgumentError) { b.read_chunk(max) }
+      assert_equal "max must be at least 1, not #{max}", e.message
+      refute b.started?
+      refute b.failed?
+      assert_equal "a", b.read_chunk(1).decode
+      assert_raise(ArgumentError) { b.read_chunk(max) }
+      assert_equal 2, b.remaining
+      assert_equal "bc", b.read
+      # At its end too.
+      assert_raise(ArgumentError) { b.read_chunk(max) }
+      # Read to the end of what gives it.
+      s = body(["hello"])
+      assert_equal "h", s.read_chunk(1).decode
+      assert_raise(ArgumentError) { s.read_chunk(max) }
+      refute s.consumed?
+      refute s.failed?
+      assert_equal "ello", s.read
+    end
+  end
+
   def test_the_length_is_not_compared
     assert_equal "ab", body(["ab"], length: 4).read
     assert_equal "abcdef", body(["ab", "cdef"], length: 4).read
