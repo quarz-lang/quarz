@@ -50,6 +50,10 @@ fn rustc() {
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     rustc();
+    // (`quarz_cog::native::QUARZ_TARGET`.)
+    if let Ok(target) = std::env::var("TARGET") {
+        println!("cargo:rustc-env=QUARZ_TARGET={target}");
+    }
     // Only in quarz's own repository (not a copy unpacked inside another).
     let dir = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap_or_default());
     let workspace = std::fs::canonicalize(dir.join("../..")).ok();

@@ -116,23 +116,18 @@ pub fn load_natives(world: &quarz_ir::RtWorld, natives: &Natives) -> Result<(), 
         cogs.push(c.clone());
     }
     for (name, built) in native::build_all(&cogs, natives.offline, native::Use::Load)? {
-        let loaded = quarz_vm::native_ext::load(&name, &built.file);
-        if built.remove_after {
-            if let Some(dir) = built.file.parent() {
-                let _ = std::fs::remove_dir_all(dir);
-            }
-        }
-        loaded?;
+        // (A copy is removed once loaded, with `built`.)
+        quarz_vm::native_ext::load(&name, &built.file)?;
     }
     quarz_vm::native_ext::check(world)
 }
 
-/// The archives to link, by cog, and the directories to remove after.
-type Archives = (Vec<quarz_aot::Archive>, Vec<std::path::PathBuf>);
+/// The archives to link, by cog, and what keeps their files until then.
+type Archives = (Vec<quarz_aot::Archive>, Vec<native::Built>);
 
 /// The archives `quarz build` links of `world`'s native cogs, by cog
-/// (built, or found kept: `native::build_all`), and the directories to
-/// remove once linked (copies, with the cache off).
+/// (built, or found kept: `native::build_all`), and those builds, to drop
+/// once linked (copies, with the cache off).
 fn archives(world: &quarz_ir::RtWorld, natives: &Natives) -> Result<Archives, String> {
     let mut cogs = Vec::new();
     for name in world.native_cogs.iter().map(|c| &c.name) {
@@ -144,22 +139,20 @@ fn archives(world: &quarz_ir::RtWorld, natives: &Natives) -> Result<Archives, St
         cogs.push(c.clone());
     }
     let mut out = Vec::new();
-    let mut remove = Vec::new();
+    let mut builds = Vec::new();
     for (c, (name, built)) in cogs.iter().zip(native::build_all(
         &cogs,
         natives.offline,
         native::Use::Link,
     )?) {
-        if built.remove_after {
-            remove.extend(built.file.parent().map(|p| p.to_path_buf()));
-        }
         out.push(quarz_aot::Archive {
             cog: name,
             who: c.who(),
-            path: built.file,
+            path: built.file.clone(),
         });
+        builds.push(built);
     }
-    Ok((out, remove))
+    Ok((out, builds))
 }
 
 /// `quarz_aot::build_with_jobs` with the archives of the module's native
@@ -172,8 +165,8 @@ fn build_linked(
     natives: &Natives,
     platform: quarz_aot::Platform,
 ) -> Result<(), String> {
-    let (archives, remove) = archives(&module.world, natives)?;
-    let built = quarz_aot::build_with_jobs(
+    let (archives, _builds) = archives(&module.world, natives)?;
+    quarz_aot::build_with_jobs(
         module,
         &file_groups(checked),
         output,
@@ -181,11 +174,7 @@ fn build_linked(
         object_cache().as_deref(),
         &archives,
         platform,
-    );
-    for dir in remove {
-        let _ = std::fs::remove_dir_all(dir);
-    }
-    built
+    )
 }
 
 /// Run a lowered program (for tests that change its QIR first).

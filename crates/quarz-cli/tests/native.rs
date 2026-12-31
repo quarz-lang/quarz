@@ -939,6 +939,292 @@ fn a_native_cog_is_built_in_a_cache_whose_path_holds_braces() {
     assert_eq!(out, "42\n");
 }
 
+/// A relative cache directory, or temporary one without the cache, is
+/// quarz's, from the directory it runs in (#2316): the build is found
+/// there, run and linked, and nothing is written in the cog's tree, which
+/// the next command finds as the lock has it.
+#[test]
+fn a_native_cog_is_built_in_a_relative_directory() {
+    let dir = std::env::temp_dir().join(format!("quarz-native-relcache-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let raw = dir.join("raw");
+    raw_cog(&raw, "42", "");
+    let app = app_on(&dir, "Raw", &raw, "p Raw::Calc.answer\n");
+    std::fs::create_dir_all(app.join("reltmp")).unwrap();
+    let mut cached = own_caches(&dir);
+    cached.push(("QUARZ_CACHE_DIR", "relcache".to_string()));
+    let mut uncached = own_caches(&dir);
+    uncached.push(("QUARZ_NO_CACHE", "1".to_string()));
+    uncached.push(("TMPDIR", "reltmp".to_string()));
+    let exe = dir.join("app-bin");
+    for envs in [&cached, &uncached] {
+        for _ in 0..2 {
+            let (ok, out, err) = quarz(&app, &["run"], &as_refs(envs));
+            assert!(ok, "{err}");
+            assert_eq!(out, "42\n");
+        }
+        let args = ["build", "-o", exe.to_str().unwrap()];
+        let (ok, _, err) = quarz(&app, &args, &as_refs(envs));
+        assert!(ok, "{err}");
+        let (ok, out, err) = run_exe(&exe);
+        assert!(ok, "{err}");
+        assert_eq!(out, "42\n");
+        std::fs::remove_file(&exe).unwrap();
+    }
+    assert!(app.join("relcache/native").is_dir());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A configuration's `build.target` naming the host (#2317): cargo puts the
+/// library in that target's directory; run and built, and the build kept.
+#[test]
+fn a_native_cog_is_built_under_a_configured_target() {
+    let dir = std::env::temp_dir().join(format!("quarz-native-target-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let raw = dir.join("raw");
+    raw_cog(&raw, "42", "");
+    let app = app_on(&dir, "Raw", &raw, "p Raw::Calc.answer\n");
+    let home = dir.join("cargo-home");
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::write(
+        home.join("config.toml"),
+        format!(
+            "[build]\ntarget = \"{}\"\n",
+            quarz_cog::native::QUARZ_TARGET
+        ),
+    )
+    .unwrap();
+    let mut envs = own_caches(&dir);
+    envs.push(("CARGO_HOME", home.display().to_string()));
+    let (ok, out, err) = quarz(&app, &["run"], &as_refs(&envs));
+    assert!(ok, "{err}");
+    assert_eq!(out, "42\n");
+    let exe = dir.join("app-bin");
+    let (ok, _, err) = quarz(
+        &app,
+        &["build", "-o", exe.to_str().unwrap()],
+        &as_refs(&envs),
+    );
+    assert!(ok, "{err}");
+    assert!(!err.contains("building the native code"), "{err}");
+    let (ok, out, err) = run_exe(&exe);
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(ok, "{err}");
+    assert_eq!(out, "42\n");
+}
+
+/// A configuration's `build.target` naming another target only (#2317): an
+/// error that says so. (cargo is a script giving the message it gives then:
+/// the test's machine need have no other target.)
+#[test]
+fn a_native_cog_built_for_another_target_is_refused() {
+    use std::env::consts::{DLL_PREFIX, DLL_SUFFIX};
+    use std::os::unix::fs::PermissionsExt;
+    let dir = std::env::temp_dir().join(format!("quarz-native-foreign-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let raw = dir.join("raw");
+    raw_cog(&raw, "42", "");
+    let app = app_on(&dir, "Raw", &raw, "p Raw::Calc.answer\n");
+    let cargo = dir.join("stub-cargo");
+    std::fs::write(
+        &cargo,
+        format!("#!/bin/sh\nprintf '{{\"reason\":\"compiler-artifact\",\"filenames\":[\"%s/some-other-target/release/{DLL_PREFIX}raw_native{DLL_SUFFIX}\"],\"fresh\":false}}\\n' \"$CARGO_TARGET_DIR\"\n"),
+    )
+    .unwrap();
+    std::fs::set_permissions(&cargo, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let mut envs = own_caches(&dir);
+    envs.push(("CARGO", cargo.display().to_string()));
+    let (ok, _, err) = quarz(&app, &["run"], &as_refs(&envs));
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(!ok);
+    assert!(
+        err.contains(&format!(
+            "cargo built its native code for some-other-target, which a cargo configuration's `build.target` names, but quarz runs on {0}: remove that setting, or add \"{0}\" to it",
+            quarz_cog::native::QUARZ_TARGET
+        )),
+        "{err}"
+    );
+}
+
+/// A package used in place of a dependency by a configuration's `paths`
+/// (#2318): cargo builds on every run, so that an edit of it is seen.
+#[test]
+fn an_edit_under_a_configurations_paths_is_seen() {
+    let dir = std::env::temp_dir().join(format!("quarz-native-paths-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let helper = |at: &Path, value: i64| {
+        std::fs::create_dir_all(at.join("src")).unwrap();
+        std::fs::write(
+            at.join("Cargo.toml"),
+            "[package]\nname = \"helper\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+        )
+        .unwrap();
+        std::fs::write(
+            at.join("src/lib.rs"),
+            format!("pub fn value() -> i64 {{ {value} }}\n"),
+        )
+        .unwrap();
+    };
+    helper(&dir.join("helper"), 4);
+    commit_tagged(&dir.join("helper"));
+    let raw = dir.join("raw");
+    raw_cog(&raw, "helper::value()", "");
+    // (Its lock again, by git now: a local fetch, so no `--offline`.)
+    let manifest = raw.join("native/Cargo.toml");
+    let text = std::fs::read_to_string(&manifest).unwrap();
+    let dependency = format!(
+        "[dependencies]\nhelper = {{ git = \"file://{}\", tag = \"v0.1.0\" }}\n",
+        dir.join("helper").display()
+    );
+    std::fs::write(&manifest, text.replace("[dependencies]\n", &dependency)).unwrap();
+    let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_string());
+    let ok = Command::new(cargo)
+        .args(["generate-lockfile", "--quiet"])
+        .current_dir(raw.join("native"))
+        .status()
+        .unwrap()
+        .success();
+    assert!(ok, "cargo generate-lockfile");
+    git(&raw, &["add", "-A"]);
+    git(&raw, &["commit", "-q", "-m", "a git dependency"]);
+    git(&raw, &["tag", "-f", "v0.1.0"]);
+    let app = app_on(&dir, "Raw", &raw, "p Raw::Calc.answer\n");
+    let home = dir.join("cargo-home");
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::write(
+        home.join("config.toml"),
+        format!("paths = [{:?}]\n", dir.join("local")),
+    )
+    .unwrap();
+    let mut envs = own_caches(&dir);
+    envs.push(("CARGO_HOME", home.display().to_string()));
+    for value in [5, 6] {
+        helper(&dir.join("local"), value);
+        let (ok, out, err) = quarz(&app, &["run"], &as_refs(&envs));
+        assert!(ok, "{err}");
+        assert_eq!(out, format!("{value}\n"));
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Built through rustup, a cog is built by the toolchain's rustc, which was
+/// compared, not by the one refused (#2319): `$RUSTC`, or the first `rustc`
+/// on `PATH`, where cargo would look; nor by a configuration's. (rustup is
+/// a script that finds the test's own toolchain, and leaves `PATH` as it
+/// is, as rustup does.)
+#[test]
+fn a_refused_rustc_builds_nothing_through_rustup() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = std::env::temp_dir().join(format!("quarz-native-rustup-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let raw = dir.join("raw");
+    raw_cog(&raw, "42", "");
+    let app = app_on(&dir, "Raw", &raw, "p Raw::Calc.answer\n");
+    let bin = dir.join("stub-bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let script = |name: &str, body: &str| {
+        let p = bin.join(name);
+        std::fs::write(&p, format!("#!/bin/sh\n{body}\n")).unwrap();
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+        p.display().to_string()
+    };
+    let sysroot = Command::new("rustc")
+        .args(["--print", "sysroot"])
+        .output()
+        .unwrap();
+    let rustc = Path::new(String::from_utf8(sysroot.stdout).unwrap().trim()).join("bin/rustc");
+    assert!(rustc.is_file(), "{}", rustc.display());
+    let rustc = rustc.display();
+    let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_string());
+    script(
+        "rustup",
+        &format!(
+            "case \"$1 $3\" in\n'run rustc') shift 3; exec '{rustc}' \"$@\";;\n'run cargo') shift 3; exec '{cargo}' \"$@\";;\n'which '*) echo '{rustc}';;\nesac"
+        ),
+    );
+    // (It says its version, and builds nothing.)
+    let refused = script(
+        "rustc",
+        "[ \"$1\" = -vV ] || exit 1\nprintf 'rustc 1.0.0 (deadbeef0 2015-05-15)\\nbinary: rustc\\ncommit-hash: deadbeef00\\nrelease: 1.0.0\\n'",
+    );
+    let home = dir.join("cargo-home");
+    std::fs::create_dir_all(&home).unwrap();
+    let path = std::env::var("PATH").unwrap();
+    for (rustc, config) in [
+        (refused.as_str(), String::new()),
+        ("rustc", String::new()),
+        ("rustc", format!("[build]\nrustc = {refused:?}\n")),
+    ] {
+        std::fs::write(home.join("config.toml"), config).unwrap();
+        let mut envs = own_caches(&dir);
+        envs.push(("QUARZ_NO_CACHE", "1".to_string()));
+        envs.push(("CARGO_HOME", home.display().to_string()));
+        envs.push(("PATH", format!("{}:{path}", bin.display())));
+        envs.push(("RUSTC", rustc.to_string()));
+        let (ok, out, err) = quarz(&app, &["run"], &as_refs(&envs));
+        assert!(ok, "{err}");
+        assert_eq!(out, "42\n");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Without the cache, a command that fails leaves nothing in the temporary
+/// directory (#2320): not the build that failed, nor another cog's made
+/// before it; nor one not loaded yet when a library cannot be; nor when no
+/// cargo is found.
+#[test]
+fn a_failed_command_without_the_cache_leaves_nothing() {
+    let dir = std::env::temp_dir().join(format!("quarz-native-failed-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    // (Built and loaded in the order of their names.)
+    let (early, good, late) = (dir.join("early"), dir.join("good"), dir.join("late"));
+    raw_cog_named(&good, "good", "42", "", "");
+    raw_cog_named(&late, "late", "no_such_function()", "", "");
+    // (Built, and refused when it is loaded: it has no `init`.)
+    raw_cog_named(&early, "early", "42", "", "");
+    let source = early.join("native/src/lib.rs");
+    let text = std::fs::read_to_string(&source).unwrap();
+    std::fs::write(&source, text.replace("qz_cog_init_early", "another_name")).unwrap();
+    git(&early, &["commit", "-q", "-a", "-m", "no init"]);
+    git(&early, &["tag", "-f", "v0.1.0"]);
+    let tmp = dir.join("tmp");
+    std::fs::create_dir_all(&tmp).unwrap();
+    let mut envs = own_caches(&dir);
+    envs.push(("TMPDIR", tmp.display().to_string()));
+    envs.push(("QUARZ_NO_CACHE", "1".to_string()));
+    let missing = dir.join("no-such-program").display().to_string();
+    let mut no_cargo = envs.clone();
+    for name in ["CARGO", "RUSTC", "PATH"] {
+        no_cargo.push((name, missing.clone()));
+    }
+    let both = |other: &str, repo: &Path| {
+        let _ = std::fs::remove_dir_all(dir.join("app"));
+        let main = format!("p Good::Calc.answer\np {other}::Calc.answer\n");
+        app_on_all(&dir, &[("Good", &good), (other, repo)], &main)
+    };
+    let fails = |app: &Path, args: &[&str], envs: &[(&'static str, String)], why: &str| {
+        let (ok, _, err) = quarz(app, args, &as_refs(envs));
+        assert!(!ok, "{args:?}");
+        assert!(err.contains(why), "{err}");
+        let left: Vec<_> = std::fs::read_dir(&tmp)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name())
+            .filter(|n| n.to_string_lossy().starts_with("quarz-native-"))
+            .collect();
+        assert!(left.is_empty(), "{args:?} left {left:?}");
+    };
+    let exe = dir.join("app-bin");
+    let build = ["build", "-o", exe.to_str().unwrap()];
+    let app = both("Early", &early);
+    fails(&app, &["run"], &envs, "`early`");
+    let app = both("Late", &late);
+    fails(&app, &["run"], &envs, "no_such_function");
+    fails(&app, &build, &envs, "no_such_function");
+    fails(&app, &["run"], &no_cargo, "no `cargo` was found");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A relative `CARGO_HOME` is cargo's, from the directory it runs in, the
 /// package's (#2312): an edit of its configuration is another key. And a
 /// configuration file that is there but cannot be read (here a directory)

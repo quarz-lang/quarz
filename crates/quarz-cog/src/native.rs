@@ -32,6 +32,10 @@ pub const QUARZ_RUSTC: Rustc = Rustc {
     line: or_empty(option_env!("QUARZ_RUSTC_LINE")),
 };
 
+/// The target `quarz` was built for (`x86_64-unknown-linux-gnu`): a cog's
+/// library must be for it.
+pub const QUARZ_TARGET: &str = or_empty(option_env!("QUARZ_TARGET"));
+
 /// A native package that passed `check_package`.
 pub struct Package {
     /// Its directory (with its `Cargo.toml` and `Cargo.lock`).
@@ -151,11 +155,30 @@ pub fn check_package(who: &str, declared: &str, dir: &Path) -> Result<Package, E
 
 /// How cargo is run: as found (`$CARGO`, else `cargo` on `PATH`), given
 /// the rustc compared as its `RUSTC`, so that it builds with that one by
-/// construction; or through rustup with the toolchain of `QUARZ_RUSTC`'s
-/// release.
+/// construction; or through rustup, the `toolchain` of `QUARZ_RUSTC`'s
+/// release, given that toolchain's `rustc`, compared too, in the same way:
+/// by its path, since cargo looks for a `rustc` on `PATH`, where another
+/// may be first (#2319).
 pub enum Cargo {
     Found(OsString),
-    Rustup(String),
+    Rustup { toolchain: String, rustc: PathBuf },
+}
+
+/// The path of the rustc of rustup's installed `toolchain`.
+fn rustup_rustc(toolchain: &str, dir: &Path) -> Option<PathBuf> {
+    let out = Command::new("rustup")
+        .args(["which", "--toolchain", toolchain, "rustc"])
+        // (Asking installs nothing.)
+        .env("RUSTUP_AUTO_INSTALL", "0")
+        .current_dir(dir)
+        .output()
+        .ok()?;
+    let path = PathBuf::from(
+        String::from_utf8(out.stdout)
+            .ok()?
+            .trim_end_matches(['\r', '\n']),
+    );
+    (out.status.success() && path.is_absolute()).then_some(path)
 }
 
 /// The `rustc -vV` of `cmd` run in `dir` (a `rust-toolchain` file there
@@ -209,16 +232,21 @@ pub fn toolchain(who: &str, dir: &Path) -> Result<Cargo, Error> {
     if rustup && !release.is_empty() && !release.contains('-') {
         let mut cmd = Command::new("rustup");
         cmd.args(["run", release, "rustc", "-vV"]);
-        match version_of(cmd, dir) {
-            Some((_, commit)) if commit == want.commit => {
-                return Ok(Cargo::Rustup(release.to_string()))
-            }
-            Some(_) => {}
-            None => {
-                return Err(Error::new(format!(
-                    "{who} brings native code, which must be built by {}, the version this quarz was built with, but that toolchain is not installed: run `rustup toolchain install {release}`",
-                    want.line
-                )))
+        // (`rustup run` installs nothing, whatever rustup's version.)
+        if version_of(cmd, dir).is_none() {
+            return Err(Error::new(format!(
+                "{who} brings native code, which must be built by {}, the version this quarz was built with, but that toolchain is not installed: run `rustup toolchain install {release}`",
+                want.line
+            )));
+        }
+        if let Some(rustc) = rustup_rustc(release, dir) {
+            let mut cmd = Command::new(&rustc);
+            cmd.arg("-vV");
+            if version_of(cmd, dir).is_some_and(|(_, commit)| commit == want.commit) {
+                return Ok(Cargo::Rustup {
+                    toolchain: release.to_string(),
+                    rustc,
+                });
             }
         }
     }
@@ -282,7 +310,7 @@ pub struct Environment {
     /// What it covers, as text, for a build's key.
     pub text: String,
     /// Whether that is every configuration file cargo reads: false when
-    /// one includes others (`may_include`, #1204), or is there and cannot
+    /// one names others (`may_reach_others`), or is there and cannot
     /// be read (#2312; cargo then says why). A build is then not kept by a
     /// key made of `text`.
     pub complete: bool,
@@ -292,12 +320,12 @@ pub struct Environment {
 /// files, its toolchain and what `build` sets: every variable named
 /// `CARGO_PROFILE_*`, `CARGO_BUILD_*` or `CARGO_TARGET_*` that `build`
 /// neither clears nor sets (name and value), and the bytes of every
-/// configuration file cargo reads for `dir` (`config_files`). Part of a kept build's
-/// key, so that a profile or a linker of the user's never serves a build
-/// made without it.
+/// configuration file cargo reads for `dir` (`config_files`). Part of a
+/// kept build's key, so that a profile or a linker of the user's never
+/// serves a build made without it.
 ///
-/// The files these include are not read, and `complete` is then false. An
-/// approximation besides, erring towards a stale build
+/// The files these name (`may_reach_others`) are not read, and `complete`
+/// is then false. An approximation besides, erring towards a stale build
 /// (`QUARZ_NO_CACHE=1` rebuilds): what a build script reads is not in the
 /// key, that is the variables it likes (`CC`, `CFLAGS`,
 /// `PKG_CONFIG_PATH`, any other), files outside the package, the system's
@@ -325,7 +353,7 @@ pub fn environment(dir: &Path) -> Environment {
     for p in config_files(dir, std::env::var_os("CARGO_HOME"), std::env::home_dir()) {
         match std::fs::read(&p) {
             Ok(bytes) => {
-                complete &= !may_include(&bytes);
+                complete &= !may_reach_others(&bytes);
                 let name = p.display().to_string();
                 out.push_str(&format!("{}:{name}\n{}:", name.len(), bytes.len()));
                 out.push_str(&String::from_utf8_lossy(&bytes));
@@ -360,14 +388,21 @@ fn config_files(dir: &Path, cargo_home: Option<OsString>, home: Option<PathBuf>)
         .collect()
 }
 
-/// Whether the cargo configuration file `bytes` has an `include`, whatever
-/// its value (an empty list too), or is no TOML that could tell. Errs
-/// towards true: towards running cargo.
-fn may_include(bytes: &[u8]) -> bool {
+/// Whether the cargo configuration file `bytes` names other files the build
+/// depends on and its key does not cover: it has an `include` (#1204) or
+/// `paths`, the local packages to use in place of dependencies (#2318),
+/// whatever the value (an empty list too); or is no TOML that could tell.
+/// Errs towards true: towards running cargo.
+///
+/// (Not a `[patch]` of the configuration: what it replaces is written in
+/// `Cargo.lock`, and is a path dependency there. Nor a `[source]`
+/// replaced by a local directory: cargo itself does not look for an edit
+/// there.)
+fn may_reach_others(bytes: &[u8]) -> bool {
     std::str::from_utf8(bytes)
         .ok()
         .and_then(|text| toml::from_str::<toml::Table>(text).ok())
-        .is_none_or(|config| config.contains_key("include"))
+        .is_none_or(|config| config.contains_key("include") || config.contains_key("paths"))
 }
 
 /// cargo's `--config` that puts a build's intermediate files in `target`
@@ -387,7 +422,8 @@ fn build_dir_setting(target: &Path) -> Option<String> {
     ))
 }
 
-/// Build `who`'s `package` with `cargo` into `target` (`cargo build
+/// Build `who`'s `package` with `cargo` into `target`, an absolute path
+/// (cargo runs in the package's directory) (`cargo build
 /// --release --locked --lib`, `--offline` when `offline`) in the
 /// environment `environment` describes, the flags cleared and the panic
 /// strategy unwinding. cargo's output is kept, and shown only when it
@@ -407,9 +443,10 @@ pub fn build(
             c.env("RUSTC", rustc);
             c
         }
-        Cargo::Rustup(toolchain) => {
+        Cargo::Rustup { toolchain, rustc } => {
             let mut c = Command::new("rustup");
             c.args(["run", toolchain, "cargo"]);
+            c.env("RUSTC", rustc);
             c
         }
     };
@@ -459,6 +496,7 @@ pub fn build(
         text
     });
     let mut told = false;
+    let mut libraries = Vec::new();
     if let Some(out) = child.stdout.take() {
         for line in std::io::BufReader::new(out).lines().map_while(Result::ok) {
             if !told
@@ -468,6 +506,7 @@ pub fn build(
                 told = true;
                 rebuilding();
             }
+            libraries.extend(built_library(&line, &package.library, target));
         }
     }
     let status = child
@@ -486,15 +525,54 @@ pub fn build(
             }
         )));
     }
-    let library = target.join("release").join(&package.library);
-    if !library.is_file() {
-        return Err(Error::new(format!(
+    // (A configuration's `build.target` may name several.)
+    let ours = |l: &&BuiltLibrary| l.target.as_deref().is_none_or(|t| t == QUARZ_TARGET);
+    if let Some(l) = libraries.iter().find(ours) {
+        return Ok(l.file.clone());
+    }
+    Err(Error::new(match libraries.first().and_then(|l| l.target.as_deref()) {
+        Some(other) => format!(
+            "{who}: cargo built its native code for {other}, which a cargo configuration's `build.target` names, but quarz runs on {QUARZ_TARGET}: remove that setting, or add \"{QUARZ_TARGET}\" to it"
+        ),
+        None => format!(
             "{who}: cargo built no {} in {}",
             package.library,
-            target.join("release").display()
-        )));
+            target.display()
+        ),
+    }))
+}
+
+/// A package's library as cargo built it: the file, and the target whose
+/// directory it is in, when a configuration names one (`build.target`).
+#[derive(Debug, PartialEq)]
+struct BuiltLibrary {
+    file: PathBuf,
+    target: Option<String>,
+}
+
+/// The library named `library` that `line`, one of cargo's messages, says
+/// it built (or found fresh) in the target directory `dir`. Its place is
+/// cargo's to say: with a target named, even the host's, it is in
+/// `<target>/release` there, not in `release` (#2317).
+fn built_library(line: &str, library: &str, dir: &Path) -> Option<BuiltLibrary> {
+    // (Most lines are other crates'.)
+    if !line.contains(library) {
+        return None;
     }
-    Ok(library)
+    let message: serde_json::Value = serde_json::from_str(line).ok()?;
+    if message["reason"] != "compiler-artifact" {
+        return None;
+    }
+    let file = message["filenames"]
+        .as_array()?
+        .iter()
+        .filter_map(|f| f.as_str())
+        .map(PathBuf::from)
+        .find(|f| f.file_name().is_some_and(|n| n == library))?;
+    // (By its name: cargo may write the path to it otherwise.)
+    let above = file.parent()?.parent()?.file_name()?;
+    let target = (Some(above) != dir.file_name()).then(|| above.to_string_lossy().into_owned());
+    Some(BuiltLibrary { file, target })
 }
 
 #[cfg(test)]
@@ -545,6 +623,43 @@ mod tests {
         let _ = std::fs::remove_dir_all(&tmp);
     }
 
+    /// A library is taken from cargo's messages, with the target whose
+    /// directory it is in.
+    #[test]
+    fn the_library_cargo_says_it_built() {
+        let dir = Path::new("/c/raw-0123");
+        let line = |reason: &str, at: &str| {
+            format!(
+                r#"{{"reason":"{reason}","target":{{"name":"raw"}},"filenames":["{at}/libraw.a","{at}/libraw.so"],"fresh":true}}"#
+            )
+        };
+        let built = |line: &str| built_library(line, "libraw.so", dir);
+        assert_eq!(
+            built(&line("compiler-artifact", "/c/raw-0123/release")),
+            Some(BuiltLibrary {
+                file: PathBuf::from("/c/raw-0123/release/libraw.so"),
+                target: None
+            })
+        );
+        assert_eq!(
+            built(&line("compiler-artifact", "/c/raw-0123/t-u-v/release")),
+            Some(BuiltLibrary {
+                file: PathBuf::from("/c/raw-0123/t-u-v/release/libraw.so"),
+                target: Some("t-u-v".to_string())
+            })
+        );
+        assert_eq!(built(&line("other", "/c/raw-0123/release")), None);
+        assert_eq!(
+            built_library(
+                &line("compiler-artifact", "/c/raw-0123/release"),
+                "libra.so",
+                dir
+            ),
+            None
+        );
+        assert_eq!(built("not JSON: libraw.so"), None);
+    }
+
     /// The setting is TOML whatever the path, and none for one cargo would
     /// read as a template.
     #[test]
@@ -559,28 +674,29 @@ mod tests {
         }
     }
 
-    /// Only a top-level `include` counts, whatever its value (cargo refuses
+    /// Only a top-level `include` or `paths` counts, whatever its value (cargo refuses
     /// some); a file that cannot be read as TOML is taken to have one.
     #[test]
-    fn a_configuration_that_may_include_others() {
+    fn a_configuration_that_may_reach_others() {
         for text in [
             "include = [\"extra.toml\"]\n",
             "include = \"extra.toml\"\n",
             "include = [{ path = \"extra.toml\", optional = true }]\n",
             "[[include]]\npath = \"extra.toml\"\n",
             "\"include\" = []\n",
+            "paths = [\"/a\"]\n",
             "include = [\n",
         ] {
-            assert!(may_include(text.as_bytes()), "{text}");
+            assert!(may_reach_others(text.as_bytes()), "{text}");
         }
-        assert!(may_include(b"\xff"));
+        assert!(may_reach_others(b"\xff"));
         for text in [
             "",
             "# include = [\"extra.toml\"]\n",
-            "[env]\ninclude = \"x\"\n",
+            "[env]\ninclude = \"x\"\npaths = \"y\"\n",
             "[profile.release]\nopt-level = 1\n",
         ] {
-            assert!(!may_include(text.as_bytes()), "{text}");
+            assert!(!may_reach_others(text.as_bytes()), "{text}");
         }
     }
 }

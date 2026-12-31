@@ -16,7 +16,8 @@
 //!   whole build, it is kept by it: a hit runs no cargo. A miss builds in
 //!   a temporary target directory, removed once the library is kept.
 //! - Such a cog whose build depends on files the key does not cover (a
-//!   path dependency's, or those a cargo configuration includes, #1204) is
+//!   path dependency's, or those a cargo configuration names by `include`,
+//!   #1204, or `paths`, #2318) is
 //!   built by cargo on every run, in a target directory of that key's own:
 //!   cargo is left to judge only what the key does not cover. It does not
 //!   see everything (an `[env]` value of an included file that a build
@@ -140,8 +141,8 @@ fn key(parts: &[&[u8]]) -> String {
 /// changes: a new value makes every older one a miss. (2: a key holds
 /// the archive beside the dynamic library, #677's fourth step. 3: a build
 /// kept before could be another version's, by a shared `build-dir`,
-/// #2314.)
-const KEY_VERSION: &str = "quarz-native-3";
+/// #2314. 4: or another rustc's, #2319.)
+const KEY_VERSION: &str = "quarz-native-4";
 
 /// What a command does with a cog's build: load its dynamic library
 /// (`quarz run`, `quarz test`), or link its archive (`quarz build`).
@@ -151,11 +152,26 @@ pub enum Use {
     Link,
 }
 
-/// The file a command uses: where, and whether it is a copy to remove
-/// once used (the cache off).
+/// The file a command uses, there until this is dropped.
 pub struct Built {
     pub file: PathBuf,
-    pub remove_after: bool,
+    /// The directory of a copy (the cache off).
+    _copy: Option<TemporaryDir>,
+}
+
+/// A directory removed with this, however its use ends (#2320).
+struct TemporaryDir(PathBuf);
+
+impl Drop for TemporaryDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// `path` from the directory quarz runs in: cargo runs in the package's,
+/// and the linker has a link to the archive elsewhere (#2316).
+fn absolute(path: &Path) -> Result<PathBuf, String> {
+    std::path::absolute(path).map_err(|e| format!("{}: {e}", path.display()))
 }
 
 /// Build (or find kept) the file `used` needs of each of `cogs`, `offline`
@@ -166,7 +182,10 @@ pub fn build_all(
     offline: bool,
     used: Use,
 ) -> Result<Vec<(String, Built)>, String> {
-    let root = quarz_types::cache::dir().map(|d| d.join("native"));
+    let root = match quarz_types::cache::dir() {
+        Some(d) => Some(absolute(&d.join("native"))?),
+        None => None,
+    };
     cogs.iter()
         .map(|c| {
             Ok((
@@ -262,15 +281,16 @@ fn build_one(
     let Some(root) = root else {
         // The cache off: a temporary build, used from a copy, in a
         // directory of this process's own (`private_dir`).
-        let tmp = private_dir(&std::env::temp_dir(), "quarz-native")
-            .map_err(|e| format!("{who}: a directory to build in: {e}"))?;
         let cargo = cog_native::toolchain(&who, &package.dir).map_err(|e| e.to_string())?;
+        let tmp = private_dir(&absolute(&std::env::temp_dir())?, "quarz-native")
+            .map(TemporaryDir)
+            .map_err(|e| format!("{who}: a directory to build in: {e}"))?;
         let mut told = false;
         let built = cog_native::build(
             &who,
             &package,
             &cargo,
-            &tmp.join("target"),
+            &tmp.0.join("target"),
             offline,
             &mut || {
                 if !told {
@@ -279,16 +299,13 @@ fn build_one(
                 }
             },
         );
-        let result = built.map_err(|e| e.to_string()).and_then(|lib| {
-            let from = wanted(&lib);
-            let copy = tmp.join(from.file_name().unwrap_or_default());
-            std::fs::copy(&from, &copy).map_err(|e| format!("{who}: {e}"))?;
-            Ok(copy)
-        });
-        let _ = std::fs::remove_dir_all(tmp.join("target"));
+        let from = wanted(&built.map_err(|e| e.to_string())?);
+        let file = tmp.0.join(from.file_name().unwrap_or_default());
+        std::fs::copy(&from, &file).map_err(|e| format!("{who}: {e}"))?;
+        let _ = std::fs::remove_dir_all(tmp.0.join("target"));
         return Ok(Built {
-            file: result?,
-            remove_after: true,
+            file,
+            _copy: Some(tmp),
         });
     };
     // The kept builds: libraries and archives, by key, the same rules,
@@ -309,10 +326,7 @@ fn build_one(
         let file = store_of(used)
             .fetch_path(k)
             .ok_or_else(|| format!("{who}: its build could not be kept in {}", root.display()))?;
-        Ok(Built {
-            file,
-            remove_after: false,
-        })
+        Ok(Built { file, _copy: None })
     };
     let read_both = |lib: &Path| -> Result<(Vec<u8>, Vec<u8>), String> {
         let library = std::fs::read(lib).map_err(|e| format!("{who}: {e}"))?;
@@ -323,7 +337,7 @@ fn build_one(
     };
     // The key of a tree the lock pins, and whether it covers the whole
     // build: not the files of a path dependency, nor those a configuration
-    // includes, nor one that cannot be read.
+    // names, nor one that cannot be read.
     let keyed = cog.hash.as_ref().map(|hash| {
         let env = cog_native::environment(&package.dir);
         let abi = quarz_ext::sys::QZ_ABI_MAJOR.to_string();
@@ -341,10 +355,7 @@ fn build_one(
         // Kept by the key. A hit (the file the command uses kept whole)
         // runs no cargo; a miss builds both.
         if let Some(file) = store_of(used).fetch_path(k) {
-            return Ok(Built {
-                file,
-                remove_after: false,
-            });
+            return Ok(Built { file, _copy: None });
         }
         let cargo = cog_native::toolchain(&who, &package.dir).map_err(|e| e.to_string())?;
         say();
@@ -398,18 +409,15 @@ fn build_one(
     let file = store
         .fetch_path(&k)
         .ok_or_else(|| format!("{who}: its build could not be kept in {}", root.display()))?;
-    Ok(Built {
-        file,
-        remove_after: false,
-    })
+    Ok(Built { file, _copy: None })
 }
 
 /// The target directory's name for the native package at `dir` of cog
-/// `cog`, built by cargo on every run: the cog's name and a hash of the package's canonical
-/// path. Two packages of one cog's name elsewhere (two applications, two
-/// checkouts) each get their own: cargo fingerprints a path package by
-/// its place in its own workspace, the same for both, and judges
-/// freshness by the sources' times, so in one directory one's build
+/// `cog`, built by cargo on every run: the cog's name and a hash of the
+/// package's canonical path. Two packages of one cog's name elsewhere (two
+/// applications, two checkouts) each get their own: cargo fingerprints a
+/// path package by its place in its own workspace, the same for both, and
+/// judges freshness by the sources' times, so in one directory one's build
 /// could be taken for the other's (#1220).
 ///
 /// The hash is also of the package's `key` when it has one: cargo does
