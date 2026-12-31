@@ -277,6 +277,16 @@ fn cleared(name: &str) -> bool {
     CLEARED.contains(&name) || CLEARED_PREFIXES.iter().any(|p| name.starts_with(p))
 }
 
+/// `environment`'s answer.
+pub struct Environment {
+    /// What it covers, as text, for a build's key.
+    pub text: String,
+    /// Whether one of the configuration files includes others
+    /// (`may_include`), which `text` does not cover: a build is then not
+    /// kept by a key made of it (#1204).
+    pub includes: bool,
+}
+
 /// What of the environment changes a native build besides the package's
 /// files, its toolchain and what `build` sets: every variable named
 /// `CARGO_PROFILE_*`, `CARGO_BUILD_*` or `CARGO_TARGET_*` that `build`
@@ -287,16 +297,14 @@ fn cleared(name: &str) -> bool {
 /// key, so that a profile or a linker of the user's never serves a build
 /// made without it.
 ///
-/// Approximations, each erring towards a stale build (`QUARZ_NO_CACHE=1`
-/// rebuilds):
-/// - a configuration file's (unstable) `include` is not followed, so a
-///   change in an included file keeps the key (#1204);
-/// - what a build script reads is not in the key: the variables it
-///   likes (`CC`, `CFLAGS`, `PKG_CONFIG_PATH`, any other), files outside
-///   the package, the system's libraries. A kept library can be stale
-///   against those; making the key cover them would mean knowing what
-///   each build script reads, which nothing declares.
-pub fn environment(dir: &Path) -> String {
+/// The files these include are not read, and `includes` says that there
+/// are some. An approximation besides, erring towards a stale build
+/// (`QUARZ_NO_CACHE=1` rebuilds): what a build script reads is not in the key, that is the
+/// variables it likes (`CC`, `CFLAGS`, `PKG_CONFIG_PATH`, any other),
+/// files outside the package, the system's libraries. A kept library can
+/// be stale against those; making the key cover them would mean knowing
+/// what each build script reads, which nothing declares.
+pub fn environment(dir: &Path) -> Environment {
     let mut vars: Vec<(String, String)> = std::env::vars_os()
         .filter_map(|(k, v)| Some((k.into_string().ok()?, v.to_string_lossy().into_owned())))
         .filter(|(k, _)| {
@@ -326,15 +334,30 @@ pub fn environment(dir: &Path) -> String {
         files.push(h.join("config.toml"));
         files.push(h.join("config"));
     }
+    let mut includes = false;
     for p in files {
         if let Ok(bytes) = std::fs::read(&p) {
+            includes |= may_include(&bytes);
             let name = p.display().to_string();
             out.push_str(&format!("{}:{name}\n{}:", name.len(), bytes.len()));
             out.push_str(&String::from_utf8_lossy(&bytes));
             out.push('\n');
         }
     }
-    out
+    Environment {
+        text: out,
+        includes,
+    }
+}
+
+/// Whether the cargo configuration file `bytes` has an `include`, whatever
+/// its value (an empty list too), or is no TOML that could tell. Errs
+/// towards true: towards running cargo.
+fn may_include(bytes: &[u8]) -> bool {
+    std::str::from_utf8(bytes)
+        .ok()
+        .and_then(|text| toml::from_str::<toml::Table>(text).ok())
+        .is_none_or(|config| config.contains_key("include"))
 }
 
 /// Build `who`'s `package` with `cargo` into `target` (`cargo build
@@ -442,4 +465,34 @@ pub fn build(
         )));
     }
     Ok(library)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Only a top-level `include` counts, whatever its value (cargo refuses
+    /// some); a file that cannot be read as TOML is taken to have one.
+    #[test]
+    fn a_configuration_that_may_include_others() {
+        for text in [
+            "include = [\"extra.toml\"]\n",
+            "include = \"extra.toml\"\n",
+            "include = [{ path = \"extra.toml\", optional = true }]\n",
+            "[[include]]\npath = \"extra.toml\"\n",
+            "\"include\" = []\n",
+            "include = [\n",
+        ] {
+            assert!(may_include(text.as_bytes()), "{text}");
+        }
+        assert!(may_include(b"\xff"));
+        for text in [
+            "",
+            "# include = [\"extra.toml\"]\n",
+            "[env]\ninclude = \"x\"\n",
+            "[profile.release]\nopt-level = 1\n",
+        ] {
+            assert!(!may_include(text.as_bytes()), "{text}");
+        }
+    }
 }

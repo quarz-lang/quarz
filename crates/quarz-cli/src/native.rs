@@ -11,17 +11,26 @@
 //!   loaded from there, never from a target directory, which a concurrent
 //!   cargo may rewrite under a loaded library.
 //! - A cog the lock pins (fetched, or in `vendor/`), whose package has no
-//!   path dependency, is keyed by the lock's hash of its tree, the rustc,
+//!   path dependency, has a key: the lock's hash of its tree, the rustc,
 //!   the ABI's major version and the environment
-//!   (`quarz_cog::native::environment`): a hit runs no cargo. A miss
-//!   builds in a temporary target directory, removed once the library is
-//!   kept.
+//!   (`quarz_cog::native::environment`). Its build is kept by it: a hit
+//!   runs no cargo. A miss builds in a temporary target directory,
+//!   removed once the library is kept.
+//! - Such a cog under a cargo configuration with an `include` is built by
+//!   cargo on every run, since the key does not cover the files included
+//!   (#1204), in a target directory of that key's own: cargo is left to
+//!   judge only what the key does not cover. It does not see everything
+//!   (an `[env]` value of an included file that a build script reads
+//!   without declaring it: `QUARZ_NO_CACHE=1` rebuilds).
 //! - Any other cog (the application's own package, a `[patch]`, a package
 //!   with a path dependency) is built by cargo on every run, which judges
-//!   what changed, in `target/<cog>-<hash of the package's path>`, one
-//!   per package (`local_target_name`; its use stamp beside it,
-//!   `<that>.used`; unused for the object cache's `UNUSED`, it is
-//!   removed), and its library is kept by the SHA-256 of its bytes.
+//!   what changed.
+//!
+//! The last two are built in `target/<cog>-<hash>` (`local_target_name`:
+//! of the package's path, and of the key when there is one), its use
+//! stamp beside it, `<that>.used`; unused for the object cache's
+//! `UNUSED`, it is removed. Their library is kept by the SHA-256 of its
+//! bytes.
 //!
 //! With the cache off (`QUARZ_NO_CACHE=1`), each build is made in a
 //! temporary directory, and its library is loaded from a copy removed
@@ -312,20 +321,26 @@ fn build_one(
             .map_err(|e| format!("{who}: {}: {e}", archive_path.display()))?;
         Ok((library, archive))
     };
-    if let (Some(hash), false) = (&cog.hash, package.path_dependencies) {
-        // A tree the lock pins: kept by its key. A hit (the file the
-        // command uses kept whole) runs no cargo; a miss builds both.
-        let abi = quarz_ext::sys::QZ_ABI_MAJOR.to_string();
+    // The key of a tree the lock pins, and whether the environment has an
+    // `include`, whose files the key does not cover.
+    let pinned = cog.hash.as_ref().filter(|_| !package.path_dependencies);
+    let keyed = pinned.map(|hash| {
         let env = cog_native::environment(&package.dir);
+        let abi = quarz_ext::sys::QZ_ABI_MAJOR.to_string();
         let k = key(&[
             KEY_VERSION.as_bytes(),
             hash.as_bytes(),
             QUARZ_RUSTC.commit.as_bytes(),
             abi.as_bytes(),
             package.library.as_bytes(),
-            env.as_bytes(),
+            env.text.as_bytes(),
         ]);
-        if let Some(file) = store_of(used).fetch_path(&k) {
+        (k, env.includes)
+    });
+    if let Some((k, false)) = &keyed {
+        // Kept by the key. A hit (the file the command uses kept whole)
+        // runs no cargo; a miss builds both.
+        if let Some(file) = store_of(used).fetch_path(k) {
             return Ok(Built {
                 file,
                 remove_after: false,
@@ -343,16 +358,20 @@ fn build_one(
             .and_then(|lib| read_both(&lib));
         let _ = std::fs::remove_dir_all(&target);
         let (library, archive) = files?;
-        return keep(&library, &archive, &k);
+        return keep(&library, &archive, k);
     }
-    // Any other: cargo on every run, in the package's own target
-    // directory; the file the command uses kept by the SHA-256 of its
-    // bytes.
+    // Any other: cargo on every run, in the target directory of the package
+    // (and of the key, #1204); the file the command uses kept by the
+    // SHA-256 of its bytes.
     let cargo = cog_native::toolchain(&who, &package.dir).map_err(|e| e.to_string())?;
     let targets = root.join("target");
     let _ = std::fs::create_dir_all(&targets);
     sweep_targets(&targets);
-    let target = local_target_name(&cog.name, &package.dir);
+    let target = local_target_name(
+        &cog.name,
+        &package.dir,
+        keyed.as_ref().map(|(k, _)| k.as_str()),
+    );
     let stamp = targets.join(format!("{target}.used"));
     let _ = std::fs::write(&stamp, "");
     let mut told = false;
@@ -385,22 +404,34 @@ fn build_one(
     })
 }
 
-/// The target directory's name for the local native package at `dir`
-/// of cog `cog`: the cog's name and a hash of the package's canonical
+/// The target directory's name for the native package at `dir` of cog
+/// `cog`, built by cargo on every run: the cog's name and a hash of the package's canonical
 /// path. Two packages of one cog's name elsewhere (two applications, two
 /// checkouts) each get their own: cargo fingerprints a path package by
 /// its place in its own workspace, the same for both, and judges
 /// freshness by the sources' times, so in one directory one's build
 /// could be taken for the other's (#1220).
-fn local_target_name(cog: &str, dir: &Path) -> String {
+///
+/// The hash is also of the package's `key` when it has one: cargo does
+/// not see every change the key does. A `vendor/` of another version has
+/// the same path and may have older times, and an `[env]` value is seen
+/// only by a build script that declares it (#1204).
+fn local_target_name(cog: &str, dir: &Path, key: Option<&str>) -> String {
     let path = dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
-    let digest = Sha256::digest(path.as_os_str().as_encoded_bytes());
+    let mut h = Sha256::new();
+    if let Some(k) = key {
+        // (A key's length is fixed: no two pairs hash alike.)
+        h.update(k);
+    }
+    h.update(path.as_os_str().as_encoded_bytes());
+    let digest = h.finalize();
     let hex: String = digest[..8].iter().map(|b| format!("{b:02x}")).collect();
     format!("{cog}-{hex}")
 }
 
-/// Remove the target directories of local cogs not built for the object
-/// cache's `UNUSED` (their stamp `<cog>.used` says when they last were).
+/// Remove the target directories `local_target_name` names not built in
+/// for the object cache's `UNUSED` (their stamp, `<name>.used`, says when
+/// they last were).
 fn sweep_targets(targets: &Path) {
     let now = SystemTime::now();
     let Ok(entries) = std::fs::read_dir(targets) else {

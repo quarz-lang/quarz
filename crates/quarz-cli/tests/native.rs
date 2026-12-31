@@ -749,6 +749,152 @@ fn a_path_dependency_makes_a_fetched_cog_local() {
     );
 }
 
+/// A cargo configuration with an `include` (#1204): a fetched cog is
+/// built by cargo on every run, so that an edit of the included file is
+/// seen; without the `include` it is kept by its key again.
+#[test]
+fn a_cargo_configurations_include_makes_a_fetched_cog_local() {
+    let dir = std::env::temp_dir().join(format!("quarz-native-include-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    raw_cog(
+        &dir.join("raw"),
+        "if cfg!(debug_assertions) { 1 } else { 2 }",
+        "",
+    );
+    let app = app_on(&dir, "Raw", &dir.join("raw"), "p Raw::Calc.answer\n");
+    let home = dir.join("cargo-home");
+    std::fs::create_dir_all(&home).unwrap();
+    let assertions = |on: bool| {
+        let text = format!("[profile.release]\ndebug-assertions = {on}\n");
+        std::fs::write(home.join("extra.toml"), text).unwrap();
+    };
+    assertions(true);
+    std::fs::write(home.join("config.toml"), "include = [\"extra.toml\"]\n").unwrap();
+    let mut envs = own_caches(&dir);
+    envs.push(("CARGO_HOME", home.display().to_string()));
+    let building = "quarz: building the native code of cog raw (app → raw) with cargo";
+    let (ok, out, err) = quarz(&app, &["run"], &as_refs(&envs));
+    assert!(ok, "{err}");
+    assert_eq!(out, "1\n");
+    assert!(err.contains(building), "{err}");
+    // Nothing changed: cargo runs, and finds its build fresh.
+    let (ok, out, err) = quarz(&app, &["run"], &as_refs(&envs));
+    assert!(ok, "{err}");
+    assert_eq!(out, "1\n");
+    assert!(!err.contains("building"), "{err}");
+    // The included file changed, and not the one that includes it.
+    assertions(false);
+    let (ok, out, err) = quarz(&app, &["run"], &as_refs(&envs));
+    assert!(ok, "{err}");
+    assert_eq!(out, "2\n");
+    assert!(err.contains(building), "{err}");
+    // No `include`: built once more, then kept (no cargo could run).
+    std::fs::write(home.join("config.toml"), "").unwrap();
+    let (ok, out, err) = quarz(&app, &["run"], &as_refs(&envs));
+    assert!(ok, "{err}");
+    assert_eq!(out, "2\n");
+    assert!(err.contains(building), "{err}");
+    let missing = dir.join("no-such-program").display().to_string();
+    envs.push(("CARGO", missing.clone()));
+    envs.push(("RUSTC", missing));
+    let (ok, out, err) = quarz(&app, &["run"], &as_refs(&envs));
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(ok, "{err}");
+    assert_eq!(out, "2\n");
+    assert!(!err.contains("building"), "{err}");
+}
+
+/// Under an `include`, what the key covers is still not left to cargo
+/// (#1204): an `[env]` value of the including file that the build script
+/// reads without declaring it.
+#[test]
+fn an_edit_of_a_configuration_that_includes_is_seen() {
+    let dir = std::env::temp_dir().join(format!("quarz-native-incenv-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let raw = dir.join("raw");
+    raw_cog(&raw, "env!(\"GOT\").parse().unwrap()", "");
+    std::fs::write(
+        raw.join("native/build.rs"),
+        "fn main() {\n    println!(\"cargo:rustc-env=GOT={}\", std::env::var(\"ANSWER\").unwrap());\n}\n",
+    )
+    .unwrap();
+    git(&raw, &["add", "-A"]);
+    git(&raw, &["commit", "-q", "-m", "a build script"]);
+    git(&raw, &["tag", "-f", "v0.1.0"]);
+    let app = app_on(&dir, "Raw", &raw, "p Raw::Calc.answer\n");
+    let home = dir.join("cargo-home");
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::write(home.join("extra.toml"), "").unwrap();
+    let mut envs = own_caches(&dir);
+    envs.push(("CARGO_HOME", home.display().to_string()));
+    // (The first again at the end: its own build, not the last one's.)
+    for answer in ["1", "2", "1"] {
+        std::fs::write(
+            home.join("config.toml"),
+            format!("include = [\"extra.toml\"]\n[env]\nANSWER = \"{answer}\"\n"),
+        )
+        .unwrap();
+        let (ok, out, err) = quarz(&app, &["run"], &as_refs(&envs));
+        assert!(ok, "{err}");
+        assert_eq!(out, format!("{answer}\n"));
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Every file under `dir` given the time `t`.
+fn set_times(dir: &Path, t: std::time::SystemTime) {
+    for e in std::fs::read_dir(dir).unwrap() {
+        let p = e.unwrap().path();
+        if p.is_dir() {
+            set_times(&p, t);
+        } else {
+            let f = std::fs::File::options().write(true).open(&p).unwrap();
+            f.set_modified(t).unwrap();
+        }
+    }
+}
+
+/// Under an `include`, another version in `vendor/`, at the same path and
+/// with older times, is not taken for the one built before (#1204).
+#[test]
+fn a_vendored_cog_of_another_version_is_built_under_an_include() {
+    let dir = std::env::temp_dir().join(format!("quarz-native-incvendor-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let raw = dir.join("raw");
+    raw_cog(&raw, "20", "");
+    let source = raw.join("native/src/lib.rs");
+    let text = std::fs::read_to_string(&source).unwrap();
+    assert!(text.contains("(cx, 20)"), "{text}");
+    std::fs::write(&source, text.replace("(cx, 20)", "(cx, 200)")).unwrap();
+    git(&raw, &["add", "-A"]);
+    git(&raw, &["commit", "-q", "-m", "another answer"]);
+    git(&raw, &["tag", "v0.2.0"]);
+    let app = app_on(&dir, "Raw", &raw, "p Raw::Calc.answer\n");
+    let home = dir.join("cargo-home");
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::write(home.join("extra.toml"), "").unwrap();
+    std::fs::write(home.join("config.toml"), "include = [\"extra.toml\"]\n").unwrap();
+    let mut envs = own_caches(&dir);
+    envs.push(("CARGO_HOME", home.display().to_string()));
+    let old = std::time::SystemTime::now() - std::time::Duration::from_secs(24 * 60 * 60);
+    for (tag, answer) in [("v0.1.0", "20\n"), ("v0.2.0", "200\n")] {
+        let manifest = app.join("Cog.toml");
+        let text = std::fs::read_to_string(&manifest).unwrap();
+        std::fs::write(
+            &manifest,
+            text.replace("v0.1.0\" }", &format!("{tag}\" }}")),
+        )
+        .unwrap();
+        let (ok, _, err) = quarz(&app, &["cog", "vendor"], &as_refs(&envs));
+        assert!(ok, "{err}");
+        set_times(&app.join("vendor"), old);
+        let (ok, out, err) = quarz(&app, &["run"], &as_refs(&envs));
+        assert!(ok, "{err}");
+        assert_eq!(out, answer);
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A cog's repository without the native package its manifest declares,
 /// at the version locked: refused when it is fetched.
 #[test]
