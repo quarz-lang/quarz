@@ -854,14 +854,19 @@ fn set_times(dir: &Path, t: std::time::SystemTime) {
     }
 }
 
-/// Under an `include`, another version in `vendor/`, at the same path and
-/// with older times, is not taken for the one built before (#1204).
-#[test]
-fn a_vendored_cog_of_another_version_is_built_under_an_include() {
-    let dir = std::env::temp_dir().join(format!("quarz-native-incvendor-{}", std::process::id()));
+/// Two versions of a cog (its package's dependencies `deps`) in `vendor/`
+/// in turn, at the same path and the second with times older than the
+/// first one's build, under the cargo configuration `config` (made for the
+/// test's directory): each runs its own code.
+fn vendored_versions_run_their_own(
+    name: &str,
+    deps: impl Fn(&Path) -> String,
+    config: impl Fn(&Path) -> String,
+) {
+    let dir = std::env::temp_dir().join(format!("quarz-native-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let raw = dir.join("raw");
-    raw_cog(&raw, "20", "");
+    raw_cog(&raw, "20", &deps(&dir));
     let source = raw.join("native/src/lib.rs");
     let text = std::fs::read_to_string(&source).unwrap();
     assert!(text.contains("(cx, 20)"), "{text}");
@@ -872,8 +877,7 @@ fn a_vendored_cog_of_another_version_is_built_under_an_include() {
     let app = app_on(&dir, "Raw", &raw, "p Raw::Calc.answer\n");
     let home = dir.join("cargo-home");
     std::fs::create_dir_all(&home).unwrap();
-    std::fs::write(home.join("extra.toml"), "").unwrap();
-    std::fs::write(home.join("config.toml"), "include = [\"extra.toml\"]\n").unwrap();
+    std::fs::write(home.join("config.toml"), config(&dir)).unwrap();
     let mut envs = own_caches(&dir);
     envs.push(("CARGO_HOME", home.display().to_string()));
     let old = std::time::SystemTime::now() - std::time::Duration::from_secs(24 * 60 * 60);
@@ -893,6 +897,32 @@ fn a_vendored_cog_of_another_version_is_built_under_an_include() {
         assert_eq!(out, answer);
     }
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Under an `include` (#1204): cargo builds both, in directories of their
+/// own.
+#[test]
+fn a_vendored_cog_of_another_version_is_built_under_an_include() {
+    vendored_versions_run_their_own(
+        "incvendor",
+        |_| String::new(),
+        |dir| {
+            let extra = dir.join("cargo-home/extra.toml");
+            std::fs::write(extra, "").unwrap();
+            "include = [\"extra.toml\"]\n".to_string()
+        },
+    );
+}
+
+/// Under a `build-dir` of the user's (#2314), which no build uses: cargo's
+/// intermediate files of one version are not the other's.
+#[test]
+fn a_vendored_cog_of_another_version_is_built_under_a_build_dir() {
+    vendored_versions_run_their_own(
+        "builddir",
+        |_| String::new(),
+        |dir| format!("[build]\nbuild-dir = {:?}\n", dir.join("shared")),
+    );
 }
 
 /// A cog's repository without the native package its manifest declares,

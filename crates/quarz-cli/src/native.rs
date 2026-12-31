@@ -140,8 +140,10 @@ fn key(parts: &[&[u8]]) -> String {
 
 /// Changed when what a kept build depends on beyond its key's inputs
 /// changes: a new value makes every older one a miss. (2: a key holds
-/// the archive beside the dynamic library, #677's fourth step.)
-const KEY_VERSION: &str = "quarz-native-2";
+/// the archive beside the dynamic library, #677's fourth step. 3: a build
+/// kept before could be another version's, by a shared `build-dir`,
+/// #2314.)
+const KEY_VERSION: &str = "quarz-native-3";
 
 /// What a command does with a cog's build: load its dynamic library
 /// (`quarz run`, `quarz test`), or link its archive (`quarz build`).

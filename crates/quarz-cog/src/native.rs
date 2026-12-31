@@ -406,6 +406,9 @@ pub fn build(
     cmd.env("CARGO_ENCODED_RUSTFLAGS", "")
         .env("CARGO_PROFILE_RELEASE_PANIC", "unwind")
         .env("CARGO_TARGET_DIR", target)
+        // (Else a configuration's `build.build-dir` would hold the
+        // intermediate files of every cog's builds, #2314.)
+        .env("CARGO_BUILD_BUILD_DIR", target)
         .current_dir(&package.dir)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
