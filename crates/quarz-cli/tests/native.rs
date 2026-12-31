@@ -939,6 +939,27 @@ fn a_native_cog_is_built_in_a_cache_whose_path_holds_braces() {
     assert_eq!(out, "42\n");
 }
 
+/// A relative `QUARZ_CACHE_DIR` is quarz's, from the directory it runs in
+/// (#2316): the build is found there, and nothing is written in the cog's
+/// tree, which a second run finds as the lock has it.
+#[test]
+fn a_native_cog_is_built_in_a_relative_cache() {
+    let dir = std::env::temp_dir().join(format!("quarz-native-relcache-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let raw = dir.join("raw");
+    raw_cog(&raw, "42", "");
+    let app = app_on(&dir, "Raw", &raw, "p Raw::Calc.answer\n");
+    let mut envs = own_caches(&dir);
+    envs.push(("QUARZ_CACHE_DIR", "relcache".to_string()));
+    for _ in 0..2 {
+        let (ok, out, err) = quarz(&app, &["run"], &as_refs(&envs));
+        assert!(ok, "{err}");
+        assert_eq!(out, "42\n");
+    }
+    assert!(app.join("relcache/native").is_dir());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A relative `CARGO_HOME` is cargo's, from the directory it runs in, the
 /// package's (#2312): an edit of its configuration is another key. And a
 /// configuration file that is there but cannot be read (here a directory)

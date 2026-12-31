@@ -401,6 +401,10 @@ pub fn build(
     offline: bool,
     rebuilding: &mut dyn FnMut(),
 ) -> Result<PathBuf, Error> {
+    // (cargo runs in the package's directory, and would take a relative
+    // one, by a relative cache or temporary directory, from there, #2316.)
+    let target = &std::path::absolute(target)
+        .map_err(|e| Error::new(format!("{who}: {}: {e}", target.display())))?;
     let mut cmd = match cargo {
         Cargo::Found(rustc) => {
             let mut c = Command::new(cargo_program());
