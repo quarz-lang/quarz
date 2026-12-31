@@ -86,6 +86,8 @@ fn fixture(name: &str, src: &[(&str, &str)]) -> PathBuf {
 fn quarz(dir: &Path, args: &[&str], envs: &[(&str, &str)]) -> (bool, String, String) {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_quarz"));
     cmd.args(args).current_dir(dir).env("QUARZ_THREADS", "1");
+    // (The caller's would hide that quarz sets it, #2323.)
+    cmd.env_remove("RUSTUP_AUTO_INSTALL");
     for (k, v) in envs {
         cmd.env(k, v);
     }
@@ -479,8 +481,8 @@ fn a_wrong_native_package_is_refused() {
 
 /// The toolchain: the rustc that built `quarz`, else an error saying what
 /// to install. Stubs stand for the programs: no cargo at all; another
-/// rustc without rustup; a rustc that does not run; rustup without that
-/// toolchain. None is asked in a way that lets rustup install one (#2323).
+/// rustc without rustup; a rustc that does not run; the right one with a
+/// cargo that fails; rustup without that toolchain. None is asked in a way that lets rustup install one (#2323).
 #[test]
 fn a_native_build_needs_quarzs_rustc() {
     let dir = fixture("toolchain", &[]);
@@ -554,6 +556,29 @@ fn a_native_build_needs_quarzs_rustc() {
     );
     assert!(!ok);
     assert!(err.contains("` does not run"), "{err}");
+    // The right rustc and a cargo that fails: cargo's failure, not a word
+    // about the rustc.
+    let sysroot = Command::new("rustc")
+        .args(["--print", "sysroot"])
+        .output()
+        .unwrap();
+    let right = Path::new(String::from_utf8(sysroot.stdout).unwrap().trim()).join("bin/rustc");
+    let failing = script("failing-cargo", "echo 'this cargo fails' >&2\nexit 1");
+    let (ok, _, err) = quarz(
+        &dir,
+        &["run"],
+        &[
+            ("PATH", &empty_path),
+            ("ASKED", &asked_path),
+            ("CARGO", &failing.display().to_string()),
+            ("RUSTC", right.to_str().unwrap()),
+        ],
+    );
+    assert!(!ok);
+    assert!(
+        err.contains("this cargo fails") && err.contains("`cargo build --release --locked` failed"),
+        "{err}"
+    );
     // rustup, without that toolchain.
     script(
         "rustup",

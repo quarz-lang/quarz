@@ -79,8 +79,8 @@ pub fn check_package(who: &str, declared: &str, dir: &Path) -> Result<Package, E
         )));
     }
     // The toolchain is quarz's (#677): rustup's proxies obey such a file
-    // in the directory they run in, and would install what it names
-    // before the comparison refuses it.
+    // in the directory they run in, and one naming another toolchain could
+    // only be refused.
     for file in ["rust-toolchain", "rust-toolchain.toml"] {
         if dir.join(file).exists() {
             return Err(Error::new(format!(
@@ -274,7 +274,8 @@ pub fn toolchain(who: &str, dir: &Path) -> Result<Cargo, Error> {
         }
     }
     if ours {
-        // (Without rustup, `build` says what is wrong with the cargo.)
+        // (With no toolchain of rustup's to turn to, `build` says what is
+        // wrong with the cargo.)
         return Ok(Cargo::Found(rustc));
     }
     match here {
