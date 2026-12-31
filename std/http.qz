@@ -566,7 +566,13 @@ module HTTP
     def remaining -> Int? = @chunked || @until_eof ? nil : @remaining
 
     # The next piece of the body, up to `max` bytes; empty at its end.
+    #
+    # ## Raises
+    #
+    # [ArgumentError] for a `max` below 1; the body is left as it was.
     def read_chunk(max: Int = 16_384) -> Bytes
+      # (A read of 0 bytes gives the empty piece that means the end, #2239.)
+      raise ArgumentError.new("max must be at least 1, not #{max}") if max < 1
       begin
         raise BadRequest.new("the body could not be read") if @failed
         @failed = true
