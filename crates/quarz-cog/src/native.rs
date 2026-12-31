@@ -296,12 +296,14 @@ pub struct Environment {
 /// key, so that a profile or a linker of the user's never serves a build
 /// made without it.
 ///
-/// The files these include are not read, and `complete` is then false. An approximation besides, erring towards a stale build
-/// (`QUARZ_NO_CACHE=1` rebuilds): what a build script reads is not in the key, that is the
-/// variables it likes (`CC`, `CFLAGS`, `PKG_CONFIG_PATH`, any other),
-/// files outside the package, the system's libraries. A kept library can
-/// be stale against those; making the key cover them would mean knowing
-/// what each build script reads, which nothing declares.
+/// The files these include are not read, and `complete` is then false. An
+/// approximation besides, erring towards a stale build
+/// (`QUARZ_NO_CACHE=1` rebuilds): what a build script reads is not in the
+/// key, that is the variables it likes (`CC`, `CFLAGS`,
+/// `PKG_CONFIG_PATH`, any other), files outside the package, the system's
+/// libraries. A kept library can be stale against those; making the key
+/// cover them would mean knowing what each build script reads, which
+/// nothing declares.
 pub fn environment(dir: &Path) -> Environment {
     let mut vars: Vec<(String, String)> = std::env::vars_os()
         .filter_map(|(k, v)| Some((k.into_string().ok()?, v.to_string_lossy().into_owned())))
@@ -368,6 +370,23 @@ fn may_include(bytes: &[u8]) -> bool {
         .is_none_or(|config| config.contains_key("include"))
 }
 
+/// cargo's `--config` that puts a build's intermediate files in `target`
+/// too: a configuration file's `build.build-dir` would hold those of every
+/// cog's builds (#2314). Not `CARGO_BUILD_BUILD_DIR`, which a build script
+/// inherits: a cargo it runs would wait for the lock of the one that runs
+/// it, for ever.
+///
+/// `None` for a path with a brace, which cargo would take for a template's
+/// variable (and one not UTF-8): a configuration's `build-dir` then stays
+/// in force.
+fn build_dir_setting(target: &Path) -> Option<String> {
+    let path = target.to_str().filter(|p| !p.contains(['{', '}']))?;
+    Some(format!(
+        "build.build-dir={}",
+        toml::Value::String(path.to_string())
+    ))
+}
+
 /// Build `who`'s `package` with `cargo` into `target` (`cargo build
 /// --release --locked --lib`, `--offline` when `offline`) in the
 /// environment `environment` describes, the flags cleared and the panic
@@ -404,6 +423,9 @@ pub fn build(
     if offline {
         cmd.arg("--offline");
     }
+    if let Some(setting) = build_dir_setting(target) {
+        cmd.args(["--config", &setting]);
+    }
     for (k, _) in std::env::vars_os() {
         if let Some(k) = k.to_str() {
             if cleared(k) {
@@ -414,9 +436,6 @@ pub fn build(
     cmd.env("CARGO_ENCODED_RUSTFLAGS", "")
         .env("CARGO_PROFILE_RELEASE_PANIC", "unwind")
         .env("CARGO_TARGET_DIR", target)
-        // (Else a configuration's `build.build-dir` would hold the
-        // intermediate files of every cog's builds, #2314.)
-        .env("CARGO_BUILD_BUILD_DIR", target)
         .current_dir(&package.dir)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -524,6 +543,20 @@ mod tests {
             );
         }
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    /// The setting is TOML whatever the path, and none for one cargo would
+    /// read as a template.
+    #[test]
+    fn the_build_directorys_setting() {
+        for path in ["/a/b", "/a b/c", "/a\"b\\c'd", "/é"] {
+            let setting = build_dir_setting(Path::new(path)).unwrap();
+            let read: toml::Table = toml::from_str(&setting).unwrap();
+            assert_eq!(read["build"]["build-dir"].as_str(), Some(path));
+        }
+        for path in ["/a/{b}/c", "/a{", "/a}"] {
+            assert_eq!(build_dir_setting(Path::new(path)), None);
+        }
     }
 
     /// Only a top-level `include` counts, whatever its value (cargo refuses

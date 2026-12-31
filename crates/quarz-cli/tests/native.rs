@@ -866,6 +866,79 @@ fn an_edit_of_a_configuration_is_seen_with_a_path_dependency() {
     an_env_value_is_seen("pathenv", path_dependency, "");
 }
 
+/// A build script that runs cargo itself, in a target directory of its own:
+/// the inner cargo does not take the outer one's build directory, whose
+/// lock it would wait for without end (#2315). (The script gives it a
+/// minute.)
+#[test]
+fn a_build_script_can_run_cargo() {
+    let dir = std::env::temp_dir().join(format!("quarz-native-nested-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let raw = dir.join("raw");
+    raw_cog(&raw, "42", "");
+    std::fs::write(
+        raw.join("native/build.rs"),
+        r#"use std::{env, fs, path::Path, process::Command, time::{Duration, Instant}};
+
+fn main() {
+    let out = env::var("OUT_DIR").unwrap();
+    let inner = Path::new(&out).join("inner");
+    fs::create_dir_all(inner.join("src")).unwrap();
+    let manifest = "[package]\nname = \"inner\"\nversion = \"0.1.0\"\n\n[workspace]\n";
+    fs::write(inner.join("Cargo.toml"), manifest).unwrap();
+    fs::write(inner.join("src/lib.rs"), "").unwrap();
+    let mut cargo = Command::new(env::var("CARGO").unwrap())
+        .args(["build", "--release", "--offline", "--target-dir"])
+        .arg(inner.join("target"))
+        .current_dir(&inner)
+        .spawn()
+        .unwrap();
+    let start = Instant::now();
+    let status = loop {
+        if let Some(s) = cargo.try_wait().unwrap() {
+            break s;
+        }
+        if start.elapsed() > Duration::from_secs(60) {
+            cargo.kill().unwrap();
+            panic!("the inner cargo waits");
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    assert!(status.success());
+}
+"#,
+    )
+    .unwrap();
+    git(&raw, &["add", "-A"]);
+    git(&raw, &["commit", "-q", "-m", "a build script"]);
+    git(&raw, &["tag", "-f", "v0.1.0"]);
+    let app = app_on(&dir, "Raw", &raw, "p Raw::Calc.answer\n");
+    let (ok, out, err) = quarz(&app, &["run"], &as_refs(&own_caches(&dir)));
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(ok, "{err}");
+    assert_eq!(out, "42\n");
+}
+
+/// A cache directory whose path holds braces, which cargo reads as a
+/// template in a `build-dir` (#2315).
+#[test]
+fn a_native_cog_is_built_in_a_cache_whose_path_holds_braces() {
+    let dir = std::env::temp_dir().join(format!("quarz-native-braces-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let raw = dir.join("raw");
+    raw_cog(&raw, "42", "");
+    let app = app_on(&dir, "Raw", &raw, "p Raw::Calc.answer\n");
+    let mut envs = own_caches(&dir);
+    envs.push((
+        "QUARZ_CACHE_DIR",
+        dir.join("br{a}ce/cache").display().to_string(),
+    ));
+    let (ok, out, err) = quarz(&app, &["run"], &as_refs(&envs));
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(ok, "{err}");
+    assert_eq!(out, "42\n");
+}
+
 /// A relative `CARGO_HOME` is cargo's, from the directory it runs in, the
 /// package's (#2312): an edit of its configuration is another key. And a
 /// configuration file that is there but cannot be read (here a directory)
