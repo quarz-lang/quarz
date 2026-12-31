@@ -1104,6 +1104,44 @@ fn a_refused_rustc_builds_nothing_through_rustup() {
     assert_eq!(out, "42\n");
 }
 
+/// Without the cache, a build that fails leaves nothing in the temporary
+/// directory (#2320); nor does a toolchain that is not found.
+#[test]
+fn a_failed_build_without_the_cache_leaves_nothing() {
+    let dir = std::env::temp_dir().join(format!("quarz-native-failed-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let raw = dir.join("raw");
+    raw_cog(&raw, "no_such_function()", "");
+    let app = app_on(&dir, "Raw", &raw, "p Raw::Calc.answer\n");
+    let tmp = dir.join("tmp");
+    std::fs::create_dir_all(&tmp).unwrap();
+    let mut envs = own_caches(&dir);
+    envs.push(("TMPDIR", tmp.display().to_string()));
+    envs.push(("QUARZ_NO_CACHE", "1".to_string()));
+    let missing = dir.join("no-such-program").display().to_string();
+    let mut no_cargo = envs.clone();
+    no_cargo.push(("CARGO", missing.clone()));
+    no_cargo.push(("RUSTC", missing.clone()));
+    no_cargo.push(("PATH", missing));
+    // (The first fetches the cog, which needs git.)
+    for (envs, why) in [
+        (&envs, "no_such_function"),
+        (&no_cargo, "no `cargo` was found"),
+    ] {
+        let (ok, _, err) = quarz(&app, &["run"], &as_refs(envs));
+        assert!(!ok);
+        assert!(err.contains(why), "{err}");
+        let left: Vec<_> = std::fs::read_dir(&tmp)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name())
+            .filter(|n| n.to_string_lossy().starts_with("quarz-native-"))
+            .collect();
+        assert!(left.is_empty(), "{left:?}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A relative `CARGO_HOME` is cargo's, from the directory it runs in, the
 /// package's (#2312): an edit of its configuration is another key. And a
 /// configuration file that is there but cannot be read (here a directory)

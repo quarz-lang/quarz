@@ -263,9 +263,9 @@ fn build_one(
     let Some(root) = root else {
         // The cache off: a temporary build, used from a copy, in a
         // directory of this process's own (`private_dir`).
+        let cargo = cog_native::toolchain(&who, &package.dir).map_err(|e| e.to_string())?;
         let tmp = private_dir(&std::env::temp_dir(), "quarz-native")
             .map_err(|e| format!("{who}: a directory to build in: {e}"))?;
-        let cargo = cog_native::toolchain(&who, &package.dir).map_err(|e| e.to_string())?;
         let mut told = false;
         let built = cog_native::build(
             &who,
@@ -286,7 +286,11 @@ fn build_one(
             std::fs::copy(&from, &copy).map_err(|e| format!("{who}: {e}"))?;
             Ok(copy)
         });
-        let _ = std::fs::remove_dir_all(tmp.join("target"));
+        // (All of it when there is nothing to use, #2320.)
+        let _ = std::fs::remove_dir_all(match &result {
+            Ok(_) => tmp.join("target"),
+            Err(_) => tmp.clone(),
+        });
         return Ok(Built {
             file: result?,
             remove_after: true,
