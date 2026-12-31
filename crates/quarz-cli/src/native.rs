@@ -152,11 +152,26 @@ pub enum Use {
     Link,
 }
 
-/// The file a command uses: where, and whether it is a copy to remove
-/// once used (the cache off).
+/// The file a command uses, there until this is dropped.
 pub struct Built {
     pub file: PathBuf,
-    pub remove_after: bool,
+    /// The directory of a copy (the cache off).
+    _copy: Option<TemporaryDir>,
+}
+
+/// A directory removed with this, however its use ends (#2320).
+struct TemporaryDir(PathBuf);
+
+impl Drop for TemporaryDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// `path` from the directory quarz runs in: cargo runs in the package's,
+/// and the linker has a link to the archive elsewhere (#2316).
+fn absolute(path: &Path) -> Result<PathBuf, String> {
+    std::path::absolute(path).map_err(|e| format!("{}: {e}", path.display()))
 }
 
 /// Build (or find kept) the file `used` needs of each of `cogs`, `offline`
@@ -167,7 +182,10 @@ pub fn build_all(
     offline: bool,
     used: Use,
 ) -> Result<Vec<(String, Built)>, String> {
-    let root = quarz_types::cache::dir().map(|d| d.join("native"));
+    let root = match quarz_types::cache::dir() {
+        Some(d) => Some(absolute(&d.join("native"))?),
+        None => None,
+    };
     cogs.iter()
         .map(|c| {
             Ok((
@@ -264,14 +282,15 @@ fn build_one(
         // The cache off: a temporary build, used from a copy, in a
         // directory of this process's own (`private_dir`).
         let cargo = cog_native::toolchain(&who, &package.dir).map_err(|e| e.to_string())?;
-        let tmp = private_dir(&std::env::temp_dir(), "quarz-native")
+        let tmp = private_dir(&absolute(&std::env::temp_dir())?, "quarz-native")
+            .map(TemporaryDir)
             .map_err(|e| format!("{who}: a directory to build in: {e}"))?;
         let mut told = false;
         let built = cog_native::build(
             &who,
             &package,
             &cargo,
-            &tmp.join("target"),
+            &tmp.0.join("target"),
             offline,
             &mut || {
                 if !told {
@@ -280,20 +299,13 @@ fn build_one(
                 }
             },
         );
-        let result = built.map_err(|e| e.to_string()).and_then(|lib| {
-            let from = wanted(&lib);
-            let copy = tmp.join(from.file_name().unwrap_or_default());
-            std::fs::copy(&from, &copy).map_err(|e| format!("{who}: {e}"))?;
-            Ok(copy)
-        });
-        // (All of it when there is nothing to use, #2320.)
-        let _ = std::fs::remove_dir_all(match &result {
-            Ok(_) => tmp.join("target"),
-            Err(_) => tmp.clone(),
-        });
+        let from = wanted(&built.map_err(|e| e.to_string())?);
+        let file = tmp.0.join(from.file_name().unwrap_or_default());
+        std::fs::copy(&from, &file).map_err(|e| format!("{who}: {e}"))?;
+        let _ = std::fs::remove_dir_all(tmp.0.join("target"));
         return Ok(Built {
-            file: result?,
-            remove_after: true,
+            file,
+            _copy: Some(tmp),
         });
     };
     // The kept builds: libraries and archives, by key, the same rules,
@@ -314,10 +326,7 @@ fn build_one(
         let file = store_of(used)
             .fetch_path(k)
             .ok_or_else(|| format!("{who}: its build could not be kept in {}", root.display()))?;
-        Ok(Built {
-            file,
-            remove_after: false,
-        })
+        Ok(Built { file, _copy: None })
     };
     let read_both = |lib: &Path| -> Result<(Vec<u8>, Vec<u8>), String> {
         let library = std::fs::read(lib).map_err(|e| format!("{who}: {e}"))?;
@@ -346,10 +355,7 @@ fn build_one(
         // Kept by the key. A hit (the file the command uses kept whole)
         // runs no cargo; a miss builds both.
         if let Some(file) = store_of(used).fetch_path(k) {
-            return Ok(Built {
-                file,
-                remove_after: false,
-            });
+            return Ok(Built { file, _copy: None });
         }
         let cargo = cog_native::toolchain(&who, &package.dir).map_err(|e| e.to_string())?;
         say();
@@ -403,10 +409,7 @@ fn build_one(
     let file = store
         .fetch_path(&k)
         .ok_or_else(|| format!("{who}: its build could not be kept in {}", root.display()))?;
-    Ok(Built {
-        file,
-        remove_after: false,
-    })
+    Ok(Built { file, _copy: None })
 }
 
 /// The target directory's name for the native package at `dir` of cog
