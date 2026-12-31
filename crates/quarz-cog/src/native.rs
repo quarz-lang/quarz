@@ -287,16 +287,17 @@ fn cleared(name: &str) -> bool {
 /// key, so that a profile or a linker of the user's never serves a build
 /// made without it.
 ///
-/// Approximations, each erring towards a stale build (`QUARZ_NO_CACHE=1`
-/// rebuilds):
-/// - a configuration file's (unstable) `include` is not followed, so a
-///   change in an included file keeps the key (#1204);
-/// - what a build script reads is not in the key: the variables it
-///   likes (`CC`, `CFLAGS`, `PKG_CONFIG_PATH`, any other), files outside
-///   the package, the system's libraries. A kept library can be stale
-///   against those; making the key cover them would mean knowing what
-///   each build script reads, which nothing declares.
-pub fn environment(dir: &Path) -> String {
+/// `None` when one of those files includes others (`may_include`): the
+/// key would not cover them, so a build is not kept by it, and cargo,
+/// which reads them, runs every time (#1204).
+///
+/// An approximation, erring towards a stale build (`QUARZ_NO_CACHE=1`
+/// rebuilds): what a build script reads is not in the key, that is the
+/// variables it likes (`CC`, `CFLAGS`, `PKG_CONFIG_PATH`, any other),
+/// files outside the package, the system's libraries. A kept library can
+/// be stale against those; making the key cover them would mean knowing
+/// what each build script reads, which nothing declares.
+pub fn environment(dir: &Path) -> Option<String> {
     let mut vars: Vec<(String, String)> = std::env::vars_os()
         .filter_map(|(k, v)| Some((k.into_string().ok()?, v.to_string_lossy().into_owned())))
         .filter(|(k, _)| {
@@ -328,13 +329,26 @@ pub fn environment(dir: &Path) -> String {
     }
     for p in files {
         if let Ok(bytes) = std::fs::read(&p) {
+            if may_include(&bytes) {
+                return None;
+            }
             let name = p.display().to_string();
             out.push_str(&format!("{}:{name}\n{}:", name.len(), bytes.len()));
             out.push_str(&String::from_utf8_lossy(&bytes));
             out.push('\n');
         }
     }
-    out
+    Some(out)
+}
+
+/// Whether the cargo configuration file `bytes` has an `include`, whatever
+/// its value (an empty list too), or is no TOML that could tell. Errs
+/// towards true: towards running cargo.
+fn may_include(bytes: &[u8]) -> bool {
+    std::str::from_utf8(bytes)
+        .ok()
+        .and_then(|text| toml::from_str::<toml::Table>(text).ok())
+        .is_none_or(|config| config.contains_key("include"))
 }
 
 /// Build `who`'s `package` with `cargo` into `target` (`cargo build
@@ -442,4 +456,34 @@ pub fn build(
         )));
     }
     Ok(library)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Only a top-level `include` counts, in any form; a file that cannot
+    /// be read as TOML is taken to have one.
+    #[test]
+    fn a_configuration_that_may_include_others() {
+        for text in [
+            "include = [\"extra.toml\"]\n",
+            "include = \"extra.toml\"\n",
+            "include = [{ path = \"extra.toml\", optional = true }]\n",
+            "[[include]]\npath = \"extra.toml\"\n",
+            "\"include\" = []\n",
+            "include = [\n",
+        ] {
+            assert!(may_include(text.as_bytes()), "{text}");
+        }
+        assert!(may_include(b"\xff"));
+        for text in [
+            "",
+            "# include = [\"extra.toml\"]\n",
+            "[env]\ninclude = \"x\"\n",
+            "[profile.release]\nopt-level = 1\n",
+        ] {
+            assert!(!may_include(text.as_bytes()), "{text}");
+        }
+    }
 }

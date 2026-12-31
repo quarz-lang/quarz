@@ -11,15 +11,17 @@
 //!   loaded from there, never from a target directory, which a concurrent
 //!   cargo may rewrite under a loaded library.
 //! - A cog the lock pins (fetched, or in `vendor/`), whose package has no
-//!   path dependency, is keyed by the lock's hash of its tree, the rustc,
-//!   the ABI's major version and the environment
+//!   path dependency and is built with no cargo configuration that
+//!   includes another file, is keyed by the lock's hash of its tree, the
+//!   rustc, the ABI's major version and the environment
 //!   (`quarz_cog::native::environment`): a hit runs no cargo. A miss
 //!   builds in a temporary target directory, removed once the library is
 //!   kept.
 //! - Any other cog (the application's own package, a `[patch]`, a package
-//!   with a path dependency) is built by cargo on every run, which judges
-//!   what changed, in `target/<cog>-<hash of the package's path>`, one
-//!   per package (`local_target_name`; its use stamp beside it,
+//!   with a path dependency, any cog under a cargo configuration with an
+//!   `include`) is built by cargo on every run, which judges what
+//!   changed, in `target/<cog>-<hash of the package's path>`, one per
+//!   package (`local_target_name`; its use stamp beside it,
 //!   `<that>.used`; unused for the object cache's `UNUSED`, it is
 //!   removed), and its library is kept by the SHA-256 of its bytes.
 //!
@@ -312,11 +314,15 @@ fn build_one(
             .map_err(|e| format!("{who}: {}: {e}", archive_path.display()))?;
         Ok((library, archive))
     };
-    if let (Some(hash), false) = (&cog.hash, package.path_dependencies) {
+    let pinned = cog
+        .hash
+        .as_ref()
+        .filter(|_| !package.path_dependencies)
+        .and_then(|hash| Some((hash, cog_native::environment(&package.dir)?)));
+    if let Some((hash, env)) = pinned {
         // A tree the lock pins: kept by its key. A hit (the file the
         // command uses kept whole) runs no cargo; a miss builds both.
         let abi = quarz_ext::sys::QZ_ABI_MAJOR.to_string();
-        let env = cog_native::environment(&package.dir);
         let k = key(&[
             KEY_VERSION.as_bytes(),
             hash.as_bytes(),

@@ -749,6 +749,61 @@ fn a_path_dependency_makes_a_fetched_cog_local() {
     );
 }
 
+/// A cargo configuration with an `include` (#1204): a fetched cog is
+/// built by cargo on every run, so that an edit of the included file is
+/// seen; without the `include` it is kept by its key again.
+#[test]
+fn a_cargo_configurations_include_makes_a_fetched_cog_local() {
+    let dir = std::env::temp_dir().join(format!("quarz-native-include-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    raw_cog(
+        &dir.join("raw"),
+        "if cfg!(debug_assertions) { 1 } else { 2 }",
+        "",
+    );
+    let app = app_on(&dir, "Raw", &dir.join("raw"), "p Raw::Calc.answer\n");
+    let home = dir.join("cargo-home");
+    std::fs::create_dir_all(&home).unwrap();
+    let assertions = |on: bool| {
+        let text = format!("[profile.release]\ndebug-assertions = {on}\n");
+        std::fs::write(home.join("extra.toml"), text).unwrap();
+    };
+    assertions(true);
+    std::fs::write(home.join("config.toml"), "include = [\"extra.toml\"]\n").unwrap();
+    let mut envs = own_caches(&dir);
+    envs.push(("CARGO_HOME", home.display().to_string()));
+    let building = "quarz: building the native code of cog raw (app → raw) with cargo";
+    let (ok, out, err) = quarz(&app, &["run"], &as_refs(&envs));
+    assert!(ok, "{err}");
+    assert_eq!(out, "1\n");
+    assert!(err.contains(building), "{err}");
+    // Nothing changed: cargo runs, and finds its build fresh.
+    let (ok, out, err) = quarz(&app, &["run"], &as_refs(&envs));
+    assert!(ok, "{err}");
+    assert_eq!(out, "1\n");
+    assert!(!err.contains("building"), "{err}");
+    // The included file changed, and not the one that includes it.
+    assertions(false);
+    let (ok, out, err) = quarz(&app, &["run"], &as_refs(&envs));
+    assert!(ok, "{err}");
+    assert_eq!(out, "2\n");
+    assert!(err.contains(building), "{err}");
+    // No `include`: built once more, then kept (no cargo could run).
+    std::fs::write(home.join("config.toml"), "").unwrap();
+    let (ok, out, err) = quarz(&app, &["run"], &as_refs(&envs));
+    assert!(ok, "{err}");
+    assert_eq!(out, "2\n");
+    assert!(err.contains(building), "{err}");
+    let missing = dir.join("no-such-program").display().to_string();
+    envs.push(("CARGO", missing.clone()));
+    envs.push(("RUSTC", missing));
+    let (ok, out, err) = quarz(&app, &["run"], &as_refs(&envs));
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(ok, "{err}");
+    assert_eq!(out, "2\n");
+    assert!(!err.contains("building"), "{err}");
+}
+
 /// A cog's repository without the native package its manifest declares,
 /// at the version locked: refused when it is fetched.
 #[test]
