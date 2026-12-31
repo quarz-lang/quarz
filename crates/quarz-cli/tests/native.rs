@@ -866,6 +866,45 @@ fn an_edit_of_a_configuration_is_seen_with_a_path_dependency() {
     an_env_value_is_seen("pathenv", path_dependency, "");
 }
 
+/// A relative `CARGO_HOME` is cargo's, from the directory it runs in, the
+/// package's (#2312): an edit of its configuration is another key. And a
+/// configuration file that is there but cannot be read (here a directory)
+/// is left to cargo to refuse: no kept build is used.
+#[test]
+fn a_configuration_file_is_read_where_cargo_reads_it() {
+    let dir = std::env::temp_dir().join(format!("quarz-native-relhome-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let raw = dir.join("raw");
+    raw_cog(&raw, "if cfg!(debug_assertions) { 1 } else { 2 }", "");
+    let app = app_on(&dir, "Raw", &raw, "p Raw::Calc.answer\n");
+    let mut envs = own_caches(&dir);
+    let (ok, _, err) = quarz(&app, &["cog", "vendor"], &as_refs(&envs));
+    assert!(ok, "{err}");
+    // (From `app/vendor/raw/native`.)
+    envs.push(("CARGO_HOME", "../../../../cargo-home".to_string()));
+    let config = dir.join("cargo-home/config.toml");
+    std::fs::create_dir_all(dir.join("cargo-home")).unwrap();
+    for (on, answer) in [(true, "1\n"), (false, "2\n")] {
+        std::fs::write(
+            &config,
+            format!("[profile.release]\ndebug-assertions = {on}\n"),
+        )
+        .unwrap();
+        let (ok, out, err) = quarz(&app, &["run"], &as_refs(&envs));
+        assert!(ok, "{err}");
+        assert_eq!(out, answer);
+    }
+    // A build kept without the file, and then the file unreadable.
+    std::fs::remove_file(&config).unwrap();
+    let (ok, _, err) = quarz(&app, &["run"], &as_refs(&envs));
+    assert!(ok, "{err}");
+    std::fs::create_dir(&config).unwrap();
+    let (ok, out, err) = quarz(&app, &["run"], &as_refs(&envs));
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(!ok, "{out}");
+    assert!(err.contains("config.toml"), "{err}");
+}
+
 /// Every file under `dir` given the time `t`.
 fn set_times(dir: &Path, t: std::time::SystemTime) {
     for e in std::fs::read_dir(dir).unwrap() {

@@ -323,7 +323,7 @@ fn build_one(
     };
     // The key of a tree the lock pins, and whether it covers the whole
     // build: not the files of a path dependency, nor those a configuration
-    // includes.
+    // includes, nor one that cannot be read.
     let keyed = cog.hash.as_ref().map(|hash| {
         let env = cog_native::environment(&package.dir);
         let abi = quarz_ext::sys::QZ_ABI_MAJOR.to_string();
@@ -335,7 +335,7 @@ fn build_one(
             package.library.as_bytes(),
             env.text.as_bytes(),
         ]);
-        (k, !package.path_dependencies && !env.includes)
+        (k, !package.path_dependencies && env.complete)
     });
     if let Some((k, true)) = &keyed {
         // Kept by the key. A hit (the file the command uses kept whole)
