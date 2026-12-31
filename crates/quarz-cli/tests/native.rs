@@ -960,6 +960,44 @@ fn a_native_cog_is_built_in_a_relative_cache() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A configuration's `build.target` naming the host (#2317): cargo puts the
+/// library in that target's directory; run and built, and the build kept.
+#[test]
+fn a_native_cog_is_built_under_a_configured_target() {
+    let dir = std::env::temp_dir().join(format!("quarz-native-target-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let raw = dir.join("raw");
+    raw_cog(&raw, "42", "");
+    let app = app_on(&dir, "Raw", &raw, "p Raw::Calc.answer\n");
+    let home = dir.join("cargo-home");
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::write(
+        home.join("config.toml"),
+        format!(
+            "[build]\ntarget = \"{}\"\n",
+            quarz_cog::native::QUARZ_RUSTC.host
+        ),
+    )
+    .unwrap();
+    let mut envs = own_caches(&dir);
+    envs.push(("CARGO_HOME", home.display().to_string()));
+    let (ok, out, err) = quarz(&app, &["run"], &as_refs(&envs));
+    assert!(ok, "{err}");
+    assert_eq!(out, "42\n");
+    let exe = dir.join("app-bin");
+    let (ok, _, err) = quarz(
+        &app,
+        &["build", "-o", exe.to_str().unwrap()],
+        &as_refs(&envs),
+    );
+    assert!(ok, "{err}");
+    assert!(!err.contains("building the native code"), "{err}");
+    let (ok, out, err) = run_exe(&exe);
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(ok, "{err}");
+    assert_eq!(out, "42\n");
+}
+
 /// A relative `CARGO_HOME` is cargo's, from the directory it runs in, the
 /// package's (#2312): an edit of its configuration is another key. And a
 /// configuration file that is there but cannot be read (here a directory)

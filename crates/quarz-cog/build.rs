@@ -23,7 +23,7 @@ fn git(args: &[&str]) -> Option<String> {
 }
 
 /// Record the rustc `quarz` is built by (`QUARZ_RUSTC_RELEASE`,
-/// `QUARZ_RUSTC_COMMIT`, `QUARZ_RUSTC_LINE`, read by
+/// `QUARZ_RUSTC_COMMIT`, `QUARZ_RUSTC_HOST`, `QUARZ_RUSTC_LINE`, read by
 /// `quarz_cog::native::QUARZ_RUSTC`): a cog's native package is built by
 /// the same one (#677). Cargo runs this script again when its rustc
 /// changes.
@@ -41,6 +41,9 @@ fn rustc() {
     if let (Some(release), Some(commit)) = (field("release:"), field("commit-hash:")) {
         println!("cargo:rustc-env=QUARZ_RUSTC_RELEASE={release}");
         println!("cargo:rustc-env=QUARZ_RUSTC_COMMIT={commit}");
+    }
+    if let Some(host) = field("host:") {
+        println!("cargo:rustc-env=QUARZ_RUSTC_HOST={host}");
     }
     if let Some(line) = text.lines().next() {
         println!("cargo:rustc-env=QUARZ_RUSTC_LINE={}", line.trim());

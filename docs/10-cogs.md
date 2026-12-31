@@ -280,6 +280,7 @@ crate = "native"            # a directory inside the cog
 - **The environment.**
   - Flags that would reach rustc are cleared, and a configuration file's `rustflags` are overridden.
   - A configuration's `target-dir` and `build-dir` are overridden: each cog is built in directories of its own. (Not the `build-dir` when the cache directory's path holds a `{` or `}`, which cargo would read as a template: such a setting is then shared by every cog's build, and an older version's can be used; `QUARZ_NO_CACHE=1` rebuilds, in the system's temporary directory.)
+  - A configuration's `build.target` may name the host: the library is taken from where cargo says it put it. One that names only other targets is an error, since quarz loads and links the host's.
   - The panic strategy is `unwind`, so that a panic becomes `NativePanic`.
   - A profile or a target setting of the user's (`CARGO_PROFILE_*`, `CARGO_BUILD_*`, `CARGO_TARGET_*`, cargo's configuration files) is kept, and is part of the key below (but for the files a configuration file includes).
 - **Where builds are kept:** `native/` in the cache directory of [05-execution.md](05-execution.md) §2 (`QUARZ_CACHE_DIR`), with the rules of `quarz build`'s object cache (checked by a sum, swept by age and size): the dynamic libraries in `lib/`, the static ones in `archive/`. A library is loaded or linked only from there, never from a target directory. A build kept by its key is a pair: a command finds the file it uses (the dynamic library to run, the static one to build), else builds both again.

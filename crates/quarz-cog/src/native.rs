@@ -11,11 +11,13 @@ use std::process::{Command, Stdio};
 use crate::Error;
 
 /// The rustc that built `quarz` (`build.rs`): its release (`1.100.0`),
-/// commit hash and version line (`rustc 1.100.0 (0ef1bc386 2026-11-05)`).
+/// commit hash, host (`x86_64-unknown-linux-gnu`) and version line
+/// (`rustc 1.100.0 (0ef1bc386 2026-11-05)`).
 /// Empty when it could not be asked.
 pub struct Rustc {
     pub release: &'static str,
     pub commit: &'static str,
+    pub host: &'static str,
     pub line: &'static str,
 }
 
@@ -29,6 +31,7 @@ const fn or_empty(s: Option<&'static str>) -> &'static str {
 pub const QUARZ_RUSTC: Rustc = Rustc {
     release: or_empty(option_env!("QUARZ_RUSTC_RELEASE")),
     commit: or_empty(option_env!("QUARZ_RUSTC_COMMIT")),
+    host: or_empty(option_env!("QUARZ_RUSTC_HOST")),
     line: or_empty(option_env!("QUARZ_RUSTC_LINE")),
 };
 
@@ -463,6 +466,7 @@ pub fn build(
         text
     });
     let mut told = false;
+    let mut libraries = Vec::new();
     if let Some(out) = child.stdout.take() {
         for line in std::io::BufReader::new(out).lines().map_while(Result::ok) {
             if !told
@@ -472,6 +476,7 @@ pub fn build(
                 told = true;
                 rebuilding();
             }
+            libraries.extend(built_library(&line, &package.library, target));
         }
     }
     let status = child
@@ -490,15 +495,55 @@ pub fn build(
             }
         )));
     }
-    let library = target.join("release").join(&package.library);
-    if !library.is_file() {
-        return Err(Error::new(format!(
+    // (A configuration's `build.target` may name several.)
+    let host = |l: &&BuiltLibrary| l.target.as_deref().is_none_or(|t| t == QUARZ_RUSTC.host);
+    if let Some(l) = libraries.iter().find(host) {
+        return Ok(l.file.clone());
+    }
+    Err(Error::new(match libraries.first().and_then(|l| l.target.as_deref()) {
+        Some(other) => format!(
+            "{who}: cargo built its native code for {other}, which a cargo configuration's `build.target` names, but quarz runs on {0}: remove that setting, or add \"{0}\" to it",
+            QUARZ_RUSTC.host
+        ),
+        None => format!(
             "{who}: cargo built no {} in {}",
             package.library,
-            target.join("release").display()
-        )));
+            target.display()
+        ),
+    }))
+}
+
+/// A package's library as cargo built it: the file, and the target whose
+/// directory it is in, when a configuration names one (`build.target`).
+#[derive(Debug, PartialEq)]
+struct BuiltLibrary {
+    file: PathBuf,
+    target: Option<String>,
+}
+
+/// The library named `library` that `line`, one of cargo's messages, says
+/// it built (or found fresh) in the target directory `dir`. Its place is cargo's to say: with a target
+/// named, even the host's, it is in `<target>/release` there, not in
+/// `release` (#2317).
+fn built_library(line: &str, library: &str, dir: &Path) -> Option<BuiltLibrary> {
+    // (Most lines are other crates'.)
+    if !line.contains(library) {
+        return None;
     }
-    Ok(library)
+    let message: serde_json::Value = serde_json::from_str(line).ok()?;
+    if message["reason"] != "compiler-artifact" {
+        return None;
+    }
+    let file = message["filenames"]
+        .as_array()?
+        .iter()
+        .filter_map(|f| f.as_str())
+        .map(PathBuf::from)
+        .find(|f| f.file_name().is_some_and(|n| n == library))?;
+    // (By its name: cargo may write the path to it otherwise.)
+    let above = file.parent()?.parent()?.file_name()?;
+    let target = (Some(above) != dir.file_name()).then(|| above.to_string_lossy().into_owned());
+    Some(BuiltLibrary { file, target })
 }
 
 #[cfg(test)]
@@ -547,6 +592,43 @@ mod tests {
             );
         }
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    /// A library is taken from cargo's messages, with the target whose
+    /// directory it is in.
+    #[test]
+    fn the_library_cargo_says_it_built() {
+        let dir = Path::new("/c/raw-0123");
+        let line = |reason: &str, at: &str| {
+            format!(
+                r#"{{"reason":"{reason}","target":{{"name":"raw"}},"filenames":["{at}/libraw.a","{at}/libraw.so"],"fresh":true}}"#
+            )
+        };
+        let built = |line: &str| built_library(line, "libraw.so", dir);
+        assert_eq!(
+            built(&line("compiler-artifact", "/c/raw-0123/release")),
+            Some(BuiltLibrary {
+                file: PathBuf::from("/c/raw-0123/release/libraw.so"),
+                target: None
+            })
+        );
+        assert_eq!(
+            built(&line("compiler-artifact", "/c/raw-0123/t-u-v/release")),
+            Some(BuiltLibrary {
+                file: PathBuf::from("/c/raw-0123/t-u-v/release/libraw.so"),
+                target: Some("t-u-v".to_string())
+            })
+        );
+        assert_eq!(built(&line("other", "/c/raw-0123/release")), None);
+        assert_eq!(
+            built_library(
+                &line("compiler-artifact", "/c/raw-0123/release"),
+                "libra.so",
+                dir
+            ),
+            None
+        );
+        assert_eq!(built("not JSON: libraw.so"), None);
     }
 
     /// The setting is TOML whatever the path, and none for one cargo would
