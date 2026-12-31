@@ -298,8 +298,8 @@ pub struct Environment {
 /// made without it.
 ///
 /// The files these include are not read, and `includes` says that there
-/// are some. An approximation besides, erring towards a stale build (`QUARZ_NO_CACHE=1`
-/// rebuilds): what a build script reads is not in the key, that is the
+/// are some. An approximation besides, erring towards a stale build
+/// (`QUARZ_NO_CACHE=1` rebuilds): what a build script reads is not in the key, that is the
 /// variables it likes (`CC`, `CFLAGS`, `PKG_CONFIG_PATH`, any other),
 /// files outside the package, the system's libraries. A kept library can
 /// be stale against those; making the key cover them would mean knowing
@@ -472,8 +472,7 @@ mod tests {
     use super::*;
 
     /// Only a top-level `include` counts, whatever its value (cargo refuses
-    /// some); a file that cannot
-    /// be read as TOML is taken to have one.
+    /// some); a file that cannot be read as TOML is taken to have one.
     #[test]
     fn a_configuration_that_may_include_others() {
         for text in [

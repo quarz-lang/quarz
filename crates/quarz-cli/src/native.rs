@@ -404,8 +404,8 @@ fn build_one(
     })
 }
 
-/// The target directory's name for the local native package at `dir`
-/// of cog `cog`: the cog's name and a hash of the package's canonical
+/// The target directory's name for the native package at `dir` of cog
+/// `cog`, built by cargo on every run: the cog's name and a hash of the package's canonical
 /// path. Two packages of one cog's name elsewhere (two applications, two
 /// checkouts) each get their own: cargo fingerprints a path package by
 /// its place in its own workspace, the same for both, and judges
@@ -429,8 +429,9 @@ fn local_target_name(cog: &str, dir: &Path, key: Option<&str>) -> String {
     format!("{cog}-{hex}")
 }
 
-/// Remove the target directories of local cogs not built for the object
-/// cache's `UNUSED` (their stamp `<cog>.used` says when they last were).
+/// Remove the target directories `local_target_name` names not built in
+/// for the object cache's `UNUSED` (their stamp, `<name>.used`, says when
+/// they last were).
 fn sweep_targets(targets: &Path) {
     let now = SystemTime::now();
     let Ok(entries) = std::fs::read_dir(targets) else {
