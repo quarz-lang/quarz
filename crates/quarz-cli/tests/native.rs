@@ -804,15 +804,15 @@ fn a_cargo_configurations_include_makes_a_fetched_cog_local() {
     assert!(!err.contains("building"), "{err}");
 }
 
-/// Under an `include`, what the key covers is still not left to cargo
-/// (#1204): an `[env]` value of the including file that the build script
-/// reads without declaring it.
-#[test]
-fn an_edit_of_a_configuration_that_includes_is_seen() {
-    let dir = std::env::temp_dir().join(format!("quarz-native-incenv-{}", std::process::id()));
+/// What the key covers is not left to cargo when a build is not kept by it:
+/// an `[env]` value that the build script reads without declaring it, in a
+/// cargo configuration starting with `config`, for a package with the
+/// dependencies `deps` (made for the test's directory).
+fn an_env_value_is_seen(name: &str, deps: impl Fn(&Path) -> String, config: &str) {
+    let dir = std::env::temp_dir().join(format!("quarz-native-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let raw = dir.join("raw");
-    raw_cog(&raw, "env!(\"GOT\").parse().unwrap()", "");
+    raw_cog(&raw, "env!(\"GOT\").parse().unwrap()", &deps(&dir));
     std::fs::write(
         raw.join("native/build.rs"),
         "fn main() {\n    println!(\"cargo:rustc-env=GOT={}\", std::env::var(\"ANSWER\").unwrap());\n}\n",
@@ -831,7 +831,7 @@ fn an_edit_of_a_configuration_that_includes_is_seen() {
     for answer in ["1", "2", "1"] {
         std::fs::write(
             home.join("config.toml"),
-            format!("include = [\"extra.toml\"]\n[env]\nANSWER = \"{answer}\"\n"),
+            format!("{config}[env]\nANSWER = \"{answer}\"\n"),
         )
         .unwrap();
         let (ok, out, err) = quarz(&app, &["run"], &as_refs(&envs));
@@ -839,6 +839,143 @@ fn an_edit_of_a_configuration_that_includes_is_seen() {
         assert_eq!(out, format!("{answer}\n"));
     }
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A package `helper` in `dir`, and the line that depends on it by path.
+fn path_dependency(dir: &Path) -> String {
+    let helper = dir.join("helper");
+    std::fs::create_dir_all(helper.join("src")).unwrap();
+    std::fs::write(
+        helper.join("Cargo.toml"),
+        "[package]\nname = \"helper\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    )
+    .unwrap();
+    std::fs::write(helper.join("src/lib.rs"), "").unwrap();
+    format!("helper = {{ path = {helper:?} }}\n")
+}
+
+/// Under an `include` (#1204), in the file that includes.
+#[test]
+fn an_edit_of_a_configuration_that_includes_is_seen() {
+    an_env_value_is_seen("incenv", |_| String::new(), "include = [\"extra.toml\"]\n");
+}
+
+/// With a path dependency (#2313).
+#[test]
+fn an_edit_of_a_configuration_is_seen_with_a_path_dependency() {
+    an_env_value_is_seen("pathenv", path_dependency, "");
+}
+
+/// A build script that runs cargo itself, in a target directory of its own:
+/// the inner cargo does not take the outer one's build directory, whose
+/// lock it would wait for without end (#2315). (The script gives it a
+/// minute.)
+#[test]
+fn a_build_script_can_run_cargo() {
+    let dir = std::env::temp_dir().join(format!("quarz-native-nested-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let raw = dir.join("raw");
+    raw_cog(&raw, "42", "");
+    std::fs::write(
+        raw.join("native/build.rs"),
+        r#"use std::{env, fs, path::Path, process::Command, time::{Duration, Instant}};
+
+fn main() {
+    let out = env::var("OUT_DIR").unwrap();
+    let inner = Path::new(&out).join("inner");
+    fs::create_dir_all(inner.join("src")).unwrap();
+    let manifest = "[package]\nname = \"inner\"\nversion = \"0.1.0\"\n\n[workspace]\n";
+    fs::write(inner.join("Cargo.toml"), manifest).unwrap();
+    fs::write(inner.join("src/lib.rs"), "").unwrap();
+    let mut cargo = Command::new(env::var("CARGO").unwrap())
+        .args(["build", "--release", "--offline", "--target-dir"])
+        .arg(inner.join("target"))
+        .current_dir(&inner)
+        .spawn()
+        .unwrap();
+    let start = Instant::now();
+    let status = loop {
+        if let Some(s) = cargo.try_wait().unwrap() {
+            break s;
+        }
+        if start.elapsed() > Duration::from_secs(60) {
+            cargo.kill().unwrap();
+            panic!("the inner cargo waits");
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    assert!(status.success());
+}
+"#,
+    )
+    .unwrap();
+    git(&raw, &["add", "-A"]);
+    git(&raw, &["commit", "-q", "-m", "a build script"]);
+    git(&raw, &["tag", "-f", "v0.1.0"]);
+    let app = app_on(&dir, "Raw", &raw, "p Raw::Calc.answer\n");
+    let (ok, out, err) = quarz(&app, &["run"], &as_refs(&own_caches(&dir)));
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(ok, "{err}");
+    assert_eq!(out, "42\n");
+}
+
+/// A cache directory whose path holds braces, which cargo reads as a
+/// template in a `build-dir` (#2315).
+#[test]
+fn a_native_cog_is_built_in_a_cache_whose_path_holds_braces() {
+    let dir = std::env::temp_dir().join(format!("quarz-native-braces-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let raw = dir.join("raw");
+    raw_cog(&raw, "42", "");
+    let app = app_on(&dir, "Raw", &raw, "p Raw::Calc.answer\n");
+    let mut envs = own_caches(&dir);
+    envs.push((
+        "QUARZ_CACHE_DIR",
+        dir.join("br{a}ce/cache").display().to_string(),
+    ));
+    let (ok, out, err) = quarz(&app, &["run"], &as_refs(&envs));
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(ok, "{err}");
+    assert_eq!(out, "42\n");
+}
+
+/// A relative `CARGO_HOME` is cargo's, from the directory it runs in, the
+/// package's (#2312): an edit of its configuration is another key. And a
+/// configuration file that is there but cannot be read (here a directory)
+/// is left to cargo to refuse: no kept build is used.
+#[test]
+fn a_configuration_file_is_read_where_cargo_reads_it() {
+    let dir = std::env::temp_dir().join(format!("quarz-native-relhome-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let raw = dir.join("raw");
+    raw_cog(&raw, "if cfg!(debug_assertions) { 1 } else { 2 }", "");
+    let app = app_on(&dir, "Raw", &raw, "p Raw::Calc.answer\n");
+    let mut envs = own_caches(&dir);
+    let (ok, _, err) = quarz(&app, &["cog", "vendor"], &as_refs(&envs));
+    assert!(ok, "{err}");
+    // (From `app/vendor/raw/native`.)
+    envs.push(("CARGO_HOME", "../../../../cargo-home".to_string()));
+    let config = dir.join("cargo-home/config.toml");
+    std::fs::create_dir_all(dir.join("cargo-home")).unwrap();
+    for (on, answer) in [(true, "1\n"), (false, "2\n")] {
+        std::fs::write(
+            &config,
+            format!("[profile.release]\ndebug-assertions = {on}\n"),
+        )
+        .unwrap();
+        let (ok, out, err) = quarz(&app, &["run"], &as_refs(&envs));
+        assert!(ok, "{err}");
+        assert_eq!(out, answer);
+    }
+    // A build kept without the file, and then the file unreadable.
+    std::fs::remove_file(&config).unwrap();
+    let (ok, _, err) = quarz(&app, &["run"], &as_refs(&envs));
+    assert!(ok, "{err}");
+    std::fs::create_dir(&config).unwrap();
+    let (ok, out, err) = quarz(&app, &["run"], &as_refs(&envs));
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(!ok, "{out}");
+    assert!(err.contains("config.toml"), "{err}");
 }
 
 /// Every file under `dir` given the time `t`.
@@ -854,14 +991,19 @@ fn set_times(dir: &Path, t: std::time::SystemTime) {
     }
 }
 
-/// Under an `include`, another version in `vendor/`, at the same path and
-/// with older times, is not taken for the one built before (#1204).
-#[test]
-fn a_vendored_cog_of_another_version_is_built_under_an_include() {
-    let dir = std::env::temp_dir().join(format!("quarz-native-incvendor-{}", std::process::id()));
+/// Two versions of a cog (its package's dependencies `deps`) in `vendor/`
+/// in turn, at the same path and the second with times older than the
+/// first one's build, under the cargo configuration `config` (made for the
+/// test's directory): each runs its own code.
+fn vendored_versions_run_their_own(
+    name: &str,
+    deps: impl Fn(&Path) -> String,
+    config: impl Fn(&Path) -> String,
+) {
+    let dir = std::env::temp_dir().join(format!("quarz-native-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let raw = dir.join("raw");
-    raw_cog(&raw, "20", "");
+    raw_cog(&raw, "20", &deps(&dir));
     let source = raw.join("native/src/lib.rs");
     let text = std::fs::read_to_string(&source).unwrap();
     assert!(text.contains("(cx, 20)"), "{text}");
@@ -872,8 +1014,7 @@ fn a_vendored_cog_of_another_version_is_built_under_an_include() {
     let app = app_on(&dir, "Raw", &raw, "p Raw::Calc.answer\n");
     let home = dir.join("cargo-home");
     std::fs::create_dir_all(&home).unwrap();
-    std::fs::write(home.join("extra.toml"), "").unwrap();
-    std::fs::write(home.join("config.toml"), "include = [\"extra.toml\"]\n").unwrap();
+    std::fs::write(home.join("config.toml"), config(&dir)).unwrap();
     let mut envs = own_caches(&dir);
     envs.push(("CARGO_HOME", home.display().to_string()));
     let old = std::time::SystemTime::now() - std::time::Duration::from_secs(24 * 60 * 60);
@@ -893,6 +1034,38 @@ fn a_vendored_cog_of_another_version_is_built_under_an_include() {
         assert_eq!(out, answer);
     }
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Under an `include` (#1204): cargo builds both, in directories of their
+/// own.
+#[test]
+fn a_vendored_cog_of_another_version_is_built_under_an_include() {
+    vendored_versions_run_their_own(
+        "incvendor",
+        |_| String::new(),
+        |dir| {
+            let extra = dir.join("cargo-home/extra.toml");
+            std::fs::write(extra, "").unwrap();
+            "include = [\"extra.toml\"]\n".to_string()
+        },
+    );
+}
+
+/// With a path dependency (#2313), built by cargo as under an `include`.
+#[test]
+fn a_vendored_cog_of_another_version_is_built_with_a_path_dependency() {
+    vendored_versions_run_their_own("pathvendor", path_dependency, |_| String::new());
+}
+
+/// Under a `build-dir` of the user's (#2314), which no build uses: cargo's
+/// intermediate files of one version are not the other's.
+#[test]
+fn a_vendored_cog_of_another_version_is_built_under_a_build_dir() {
+    vendored_versions_run_their_own(
+        "builddir",
+        |_| String::new(),
+        |dir| format!("[build]\nbuild-dir = {:?}\n", dir.join("shared")),
+    );
 }
 
 /// A cog's repository without the native package its manifest declares,

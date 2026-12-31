@@ -281,29 +281,29 @@ fn cleared(name: &str) -> bool {
 pub struct Environment {
     /// What it covers, as text, for a build's key.
     pub text: String,
-    /// Whether one of the configuration files includes others
-    /// (`may_include`), which `text` does not cover: a build is then not
-    /// kept by a key made of it (#1204).
-    pub includes: bool,
+    /// Whether that is every configuration file cargo reads: false when
+    /// one includes others (`may_include`, #1204), or is there and cannot
+    /// be read (#2312; cargo then says why). A build is then not kept by a
+    /// key made of `text`.
+    pub complete: bool,
 }
 
 /// What of the environment changes a native build besides the package's
 /// files, its toolchain and what `build` sets: every variable named
 /// `CARGO_PROFILE_*`, `CARGO_BUILD_*` or `CARGO_TARGET_*` that `build`
 /// neither clears nor sets (name and value), and the bytes of every
-/// configuration file cargo reads for `dir` (`.cargo/config.toml` and
-/// `.cargo/config` in `dir` and each directory above it, and
-/// `config.toml` and `config` in `$CARGO_HOME`). Part of a kept build's
+/// configuration file cargo reads for `dir` (`config_files`). Part of a kept build's
 /// key, so that a profile or a linker of the user's never serves a build
 /// made without it.
 ///
-/// The files these include are not read, and `includes` says that there
-/// are some. An approximation besides, erring towards a stale build
-/// (`QUARZ_NO_CACHE=1` rebuilds): what a build script reads is not in the key, that is the
-/// variables it likes (`CC`, `CFLAGS`, `PKG_CONFIG_PATH`, any other),
-/// files outside the package, the system's libraries. A kept library can
-/// be stale against those; making the key cover them would mean knowing
-/// what each build script reads, which nothing declares.
+/// The files these include are not read, and `complete` is then false. An
+/// approximation besides, erring towards a stale build
+/// (`QUARZ_NO_CACHE=1` rebuilds): what a build script reads is not in the
+/// key, that is the variables it likes (`CC`, `CFLAGS`,
+/// `PKG_CONFIG_PATH`, any other), files outside the package, the system's
+/// libraries. A kept library can be stale against those; making the key
+/// cover them would mean knowing what each build script reads, which
+/// nothing declares.
 pub fn environment(dir: &Path) -> Environment {
     let mut vars: Vec<(String, String)> = std::env::vars_os()
         .filter_map(|(k, v)| Some((k.into_string().ok()?, v.to_string_lossy().into_owned())))
@@ -321,33 +321,43 @@ pub fn environment(dir: &Path) -> Environment {
     for (k, v) in vars {
         out.push_str(&format!("{}:{k}={}:{v}\n", k.len(), v.len()));
     }
-    let mut files: Vec<PathBuf> = Vec::new();
-    for d in dir.ancestors() {
-        files.push(d.join(".cargo").join("config.toml"));
-        files.push(d.join(".cargo").join("config"));
-    }
-    let home = std::env::var_os("CARGO_HOME")
-        .filter(|h| !h.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cargo")));
-    if let Some(h) = home {
-        files.push(h.join("config.toml"));
-        files.push(h.join("config"));
-    }
-    let mut includes = false;
-    for p in files {
-        if let Ok(bytes) = std::fs::read(&p) {
-            includes |= may_include(&bytes);
-            let name = p.display().to_string();
-            out.push_str(&format!("{}:{name}\n{}:", name.len(), bytes.len()));
-            out.push_str(&String::from_utf8_lossy(&bytes));
-            out.push('\n');
+    let mut complete = true;
+    for p in config_files(dir, std::env::var_os("CARGO_HOME"), std::env::home_dir()) {
+        match std::fs::read(&p) {
+            Ok(bytes) => {
+                complete &= !may_include(&bytes);
+                let name = p.display().to_string();
+                out.push_str(&format!("{}:{name}\n{}:", name.len(), bytes.len()));
+                out.push_str(&String::from_utf8_lossy(&bytes));
+                out.push('\n');
+            }
+            // (cargo too skips one it does not find.)
+            Err(_) => complete &= !p.exists(),
         }
     }
     Environment {
         text: out,
-        includes,
+        complete,
     }
+}
+
+/// Where cargo, run in `dir`, looks for configuration files, there or not:
+/// `.cargo/config.toml` and `.cargo/config` in `dir` and each directory
+/// above it, and `config.toml` and `config` in its home (`cargo_home`,
+/// `$CARGO_HOME`, else `.cargo` in the user's, `home`). `dir` is taken
+/// with its symbolic links resolved, as a process finds its working
+/// directory, and a relative home from there (#2312).
+fn config_files(dir: &Path, cargo_home: Option<OsString>, home: Option<PathBuf>) -> Vec<PathBuf> {
+    let dir = dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
+    let home = cargo_home
+        .filter(|h| !h.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| home.map(|h| h.join(".cargo")));
+    dir.ancestors()
+        .map(|d| d.join(".cargo"))
+        .chain(home.map(|h| dir.join(h)))
+        .flat_map(|d| [d.join("config.toml"), d.join("config")])
+        .collect()
 }
 
 /// Whether the cargo configuration file `bytes` has an `include`, whatever
@@ -358,6 +368,23 @@ fn may_include(bytes: &[u8]) -> bool {
         .ok()
         .and_then(|text| toml::from_str::<toml::Table>(text).ok())
         .is_none_or(|config| config.contains_key("include"))
+}
+
+/// cargo's `--config` that puts a build's intermediate files in `target`
+/// too: a configuration file's `build.build-dir` would hold those of every
+/// cog's builds (#2314). Not `CARGO_BUILD_BUILD_DIR`, which a build script
+/// inherits: a cargo it runs would wait for the lock of the one that runs
+/// it, for ever.
+///
+/// `None` for a path with a brace, which cargo would take for a template's
+/// variable (and one not UTF-8): a configuration's `build-dir` then stays
+/// in force.
+fn build_dir_setting(target: &Path) -> Option<String> {
+    let path = target.to_str().filter(|p| !p.contains(['{', '}']))?;
+    Some(format!(
+        "build.build-dir={}",
+        toml::Value::String(path.to_string())
+    ))
 }
 
 /// Build `who`'s `package` with `cargo` into `target` (`cargo build
@@ -395,6 +422,9 @@ pub fn build(
     ]);
     if offline {
         cmd.arg("--offline");
+    }
+    if let Some(setting) = build_dir_setting(target) {
+        cmd.args(["--config", &setting]);
     }
     for (k, _) in std::env::vars_os() {
         if let Some(k) = k.to_str() {
@@ -470,6 +500,64 @@ pub fn build(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The files are those of the directory cargo runs in (#2312): the one
+    /// a symbolic link names, not those above the link; a relative
+    /// `CARGO_HOME` from there; the user's home without one.
+    #[cfg(unix)]
+    #[test]
+    fn configuration_files_are_looked_for_where_cargo_does() {
+        let tmp = std::env::temp_dir().join(format!("quarz-config-files-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(tmp.join("real/package")).unwrap();
+        std::fs::create_dir_all(tmp.join("other")).unwrap();
+        std::os::unix::fs::symlink(tmp.join("real"), tmp.join("other/link")).unwrap();
+        let files = |cargo_home: Option<&str>, home: Option<&str>| {
+            config_files(
+                &tmp.join("other/link/package"),
+                cargo_home.map(OsString::from),
+                home.map(PathBuf::from),
+            )
+        };
+        let real = tmp.canonicalize().unwrap().join("real");
+        let none = files(None, None);
+        assert_eq!(none[0], real.join("package/.cargo/config.toml"));
+        assert_eq!(none[1], real.join("package/.cargo/config"));
+        assert_eq!(none[2], real.join(".cargo/config.toml"));
+        assert!(
+            !none.iter().any(|f| f.starts_with(tmp.join("other"))),
+            "{none:?}"
+        );
+        // (The home's two come last.)
+        let last = |fs: Vec<PathBuf>| fs[none.len()..].to_vec();
+        let two = |d: PathBuf| vec![d.join("config.toml"), d.join("config")];
+        assert_eq!(
+            last(files(Some("ch"), Some("/home/u"))),
+            two(real.join("package/ch"))
+        );
+        assert_eq!(last(files(Some("/ch"), None)), two(PathBuf::from("/ch")));
+        for unset in [None, Some("")] {
+            assert_eq!(
+                last(files(unset, Some("/home/u"))),
+                two(PathBuf::from("/home/u/.cargo"))
+            );
+        }
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    /// The setting is TOML whatever the path, and none for one cargo would
+    /// read as a template.
+    #[test]
+    fn the_build_directorys_setting() {
+        for path in ["/a/b", "/a b/c", "/a\"b\\c'd", "/é"] {
+            let setting = build_dir_setting(Path::new(path)).unwrap();
+            let read: toml::Table = toml::from_str(&setting).unwrap();
+            assert_eq!(read["build"]["build-dir"].as_str(), Some(path));
+        }
+        for path in ["/a/{b}/c", "/a{", "/a}"] {
+            assert_eq!(build_dir_setting(Path::new(path)), None);
+        }
+    }
 
     /// Only a top-level `include` counts, whatever its value (cargo refuses
     /// some); a file that cannot be read as TOML is taken to have one.
