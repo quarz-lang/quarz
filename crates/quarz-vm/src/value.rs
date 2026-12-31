@@ -584,7 +584,7 @@ impl Frame {
 }
 
 /// The fields of an object, stored inline for up to four.
-pub type Fields = SmallVec<[Value; 4]>;
+pub type Fields = SmallVec<Value, 4>;
 
 /// The elements of an array: boxed values, or unboxed machine integers
 /// or floats when every element is one (`Array[Int]`/`Array[Float]`
@@ -4882,7 +4882,7 @@ mod tests {
         super::register_layouts(&[class("W", &["Int", "Float", "Bool", "Int?", "String"])]);
         let n = 5;
         let direct = Object::with_nil_fields(0, n);
-        let from_nils = Object::new(0, smallvec::smallvec![Value::Nil; n]);
+        let from_nils = Object::new(0, smallvec::from_elem(Value::Nil, n));
         let shown = |o: &Object| -> Vec<String> {
             (0..n)
                 .map(|i| format!("{:?}", o.field(i).unwrap()))

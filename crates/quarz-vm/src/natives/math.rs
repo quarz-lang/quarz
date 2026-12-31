@@ -7,7 +7,6 @@ use num_traits::{Signed, Zero};
 
 use crate::interp::{Args, EvalResult, Interp, NativeFn};
 use crate::value::*;
-use smallvec::smallvec;
 
 use super::numeric::{arith, float_to_int, Num};
 use super::{block, float, int};
@@ -39,7 +38,7 @@ pub fn register(m: &mut super::Registry<NativeFn>) {
             i,
             r,
             &Args {
-                pos: smallvec![Value::Int(-1)].into(),
+                pos: smallvec::SmallVec::from([Value::Int(-1)]).into(),
                 ..Args::default()
             },
             "*",
@@ -49,7 +48,7 @@ pub fn register(m: &mut super::Registry<NativeFn>) {
             i,
             &q,
             &Args {
-                pos: smallvec![Value::Int(-1)].into(),
+                pos: smallvec::SmallVec::from([Value::Int(-1)]).into(),
                 ..Args::default()
             },
             "*",
@@ -182,7 +181,7 @@ pub fn register(m: &mut super::Registry<NativeFn>) {
         let mut k = 0.0;
         let rb = i.repeated_block(&b);
         while k <= n {
-            rb.call(i, smallvec![Value::Float(from + k * step)])?;
+            rb.call(i, smallvec::SmallVec::from([Value::Float(from + k * step)]))?;
             k += 1.0;
         }
         Ok(Value::Nil)

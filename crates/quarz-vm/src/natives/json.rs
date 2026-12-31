@@ -4,7 +4,6 @@
 use crate::rc::Rc;
 
 use quarz_ir::{ClassId, MethodId, RtClassKind};
-use smallvec::smallvec;
 
 use crate::interp::{EvalResult, Flow, Interp, NativeFn};
 use crate::value::*;
@@ -102,7 +101,7 @@ fn classes(interp: &Interp) -> Result<Classes, Flow> {
 }
 
 fn variant(class: ClassId, field: Value) -> Value {
-    Value::Object(Object::new(class, smallvec![field]))
+    Value::Object(Object::new(class, smallvec::SmallVec::from([field])))
 }
 
 // ----- decoding (`JSON.decode[T]`) ------------------------------------------------
@@ -444,7 +443,7 @@ impl Decoder<'_> {
                 match self.interp.invoke(
                     parse,
                     Value::Class(decimal),
-                    smallvec![Value::string(text)],
+                    smallvec::SmallVec::from([Value::string(text)]),
                     Vec::new(),
                     None,
                 ) {
@@ -526,9 +525,13 @@ impl Decoder<'_> {
                     .map(|(k, v)| (Value::string(k), v))
                     .collect();
                 // Built from its fields, no `initialize` of its own run.
-                let obj = self
-                    .interp
-                    .construct(cid, None, smallvec![], Vec::new(), None)?;
+                let obj = self.interp.construct(
+                    cid,
+                    None,
+                    smallvec::SmallVec::from([]),
+                    Vec::new(),
+                    None,
+                )?;
                 let Value::Object(o) = &obj else {
                     return Err(DecodeFail::Raised(
                         self.interp.err_type("JSON.decode: not a data type"),
@@ -1202,7 +1205,7 @@ fn generate(
             // whose bound this value may not meet.
             if world.json_serializable.binary_search(&o.class).is_ok() {
                 let req = interp.std_method("JSON::Serializable#to_json");
-                let r = interp.send_by_id(v, req, smallvec![], None)?;
+                let r = interp.send_by_id(v, req, smallvec::SmallVec::from([]), None)?;
                 out.push_str(&interp.to_s(&r)?);
                 return Ok(());
             }
@@ -1234,7 +1237,8 @@ fn generate(
             }
             if native("Decimal").is_some_and(|d| world.class_is_a(o.class, d)) {
                 let mid = interp.std_method("Decimal#to_s");
-                let r = interp.invoke(mid, v.clone(), smallvec![], vec![], None)?;
+                let r =
+                    interp.invoke(mid, v.clone(), smallvec::SmallVec::from([]), vec![], None)?;
                 out.push_str(&interp.to_s(&r)?);
                 return Ok(());
             }

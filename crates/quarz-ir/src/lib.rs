@@ -1575,7 +1575,7 @@ pub enum Term {
 }
 
 /// The registers an instruction reads or writes: a few, kept inline.
-pub type Regs = smallvec::SmallVec<[Reg; 4]>;
+pub type Regs = smallvec::SmallVec<Reg, 4>;
 
 impl Inst {
     /// The registers an instruction may write.
@@ -1630,15 +1630,15 @@ impl Inst {
             | Inst::ObjectFields { dst, .. }
             | Inst::HashRest { dst, .. }
             | Inst::CatchException { dst }
-            | Inst::CatchAny { dst } => smallvec::smallvec![*dst],
+            | Inst::CatchAny { dst } => smallvec::SmallVec::from([*dst]),
             Inst::ClearRegs { from, to } => (*from..*to).collect(),
-            Inst::Release { src } => smallvec::smallvec![*src],
+            Inst::Release { src } => smallvec::SmallVec::from([*src]),
             Inst::FieldGetByName { dst, found, .. } | Inst::HashGetSym { dst, found, .. } => {
-                smallvec::smallvec![*dst, *found]
+                smallvec::SmallVec::from([*dst, *found])
             }
             Inst::OwnedCall { dst, recv, .. } => match recv {
-                VarLoc::Reg(r) => smallvec::smallvec![*dst, *r],
-                _ => smallvec::smallvec![*dst],
+                VarLoc::Reg(r) => smallvec::SmallVec::from([*dst, *r]),
+                _ => smallvec::SmallVec::from([*dst]),
             },
             Inst::FrameSet { .. }
             | Inst::FieldSet { .. }
@@ -1646,7 +1646,7 @@ impl Inst {
             | Inst::ArrayPushWord { .. }
             | Inst::Rescuing { .. }
             | Inst::MarkUsable { .. }
-            | Inst::NoMatch { .. } => smallvec::smallvec![],
+            | Inst::NoMatch { .. } => smallvec::SmallVec::from([]),
         }
     }
 
@@ -1828,7 +1828,7 @@ impl Inst {
             | Inst::SymbolProc { .. }
             | Inst::CatchException { .. }
             | Inst::CatchAny { .. }
-            | Inst::ClearRegs { .. } => smallvec::smallvec![],
+            | Inst::ClearRegs { .. } => smallvec::SmallVec::from([]),
             Inst::Move { src, .. }
             | Inst::Take { src, .. }
             | Inst::Release { src }
@@ -1848,13 +1848,11 @@ impl Inst {
             | Inst::As { src, .. }
             | Inst::Rescuing { src, .. }
             | Inst::MarkUsable { obj: src }
-            | Inst::NoMatch { src, .. } => smallvec::smallvec![*src],
+            | Inst::NoMatch { src, .. } => smallvec::SmallVec::from([*src]),
             Inst::FieldGet { obj, .. }
             | Inst::FieldTake { obj, .. }
-            | Inst::FieldGetByName { obj, .. } => {
-                smallvec::smallvec![*obj]
-            }
-            Inst::FieldSet { obj, src, .. } => smallvec::smallvec![*obj, *src],
+            | Inst::FieldGetByName { obj, .. } => smallvec::SmallVec::from([*obj]),
+            Inst::FieldSet { obj, src, .. } => smallvec::SmallVec::from([*obj, *src]),
             Inst::Call {
                 recv,
                 args,
@@ -1872,30 +1870,30 @@ impl Inst {
             }
             Inst::OwnedCall { recv, args, kw, .. } => {
                 let mut v: Regs = match recv {
-                    VarLoc::Reg(r) => smallvec::smallvec![*r],
-                    VarLoc::Field { obj, .. } => smallvec::smallvec![*obj],
-                    VarLoc::Frame { .. } => smallvec::smallvec![],
+                    VarLoc::Reg(r) => smallvec::SmallVec::from([*r]),
+                    VarLoc::Field { obj, .. } => smallvec::SmallVec::from([*obj]),
+                    VarLoc::Frame { .. } => smallvec::SmallVec::from([]),
                 };
                 v.extend(args.iter().copied());
                 v.extend(kw.iter().map(|(_, r)| *r));
                 v
             }
-            Inst::BinOp { lhs, rhs, .. } => smallvec::smallvec![*lhs, *rhs],
-            Inst::CaseEq { pattern, value, .. } => smallvec::smallvec![*pattern, *value],
-            Inst::Equal { a, b, .. } => smallvec::smallvec![*a, *b],
-            Inst::MethodRef { recv, .. } => smallvec::smallvec![*recv],
+            Inst::BinOp { lhs, rhs, .. } => smallvec::SmallVec::from([*lhs, *rhs]),
+            Inst::CaseEq { pattern, value, .. } => smallvec::SmallVec::from([*pattern, *value]),
+            Inst::Equal { a, b, .. } => smallvec::SmallVec::from([*a, *b]),
+            Inst::MethodRef { recv, .. } => smallvec::SmallVec::from([*recv]),
             Inst::MakeArray { items, .. } => items.iter().map(|i| i.reg).collect(),
             Inst::MakeHash { items, .. } => items
                 .iter()
                 .flat_map(|i| -> Regs {
                     match i {
-                        HashItem::Pair(k, v) => smallvec::smallvec![*k, *v],
-                        HashItem::Splat(r) => smallvec::smallvec![*r],
+                        HashItem::Pair(k, v) => smallvec::SmallVec::from([*k, *v]),
+                        HashItem::Splat(r) => smallvec::SmallVec::from([*r]),
                     }
                 })
                 .collect(),
             Inst::MakeRange { lo, hi, .. } => lo.iter().chain(hi.iter()).copied().collect(),
-            Inst::MakeRegexp { source, .. } => smallvec::smallvec![*source],
+            Inst::MakeRegexp { source, .. } => smallvec::SmallVec::from([*source]),
             Inst::Interpolate { parts, into, .. } => parts
                 .iter()
                 .filter_map(|p| match p {
@@ -1904,18 +1902,22 @@ impl Inst {
                 })
                 .chain(*into)
                 .collect(),
-            Inst::ArrayGet { arr, .. } | Inst::ArraySlice { arr, .. } => smallvec::smallvec![*arr],
+            Inst::ArrayGet { arr, .. } | Inst::ArraySlice { arr, .. } => {
+                smallvec::SmallVec::from([*arr])
+            }
             Inst::ArrayGetReg { arr, index, .. }
             | Inst::ArrayGetWord { arr, index, .. }
-            | Inst::ArrayIndex { arr, index, .. } => smallvec::smallvec![*arr, *index],
-            Inst::BytesIndex { bytes, index, .. } => smallvec::smallvec![*bytes, *index],
-            Inst::ArrayWords { arr, .. } => smallvec::smallvec![*arr],
-            Inst::ArrayNewWords { capacity, .. } => smallvec::smallvec![*capacity],
-            Inst::ArrayPushWord { arr, src, .. } => smallvec::smallvec![*arr, *src],
-            Inst::ArraySliceReg { arr, from, to, .. } => smallvec::smallvec![*arr, *from, *to],
-            Inst::ArrayPush { arr, src } => smallvec::smallvec![*arr, *src],
+            | Inst::ArrayIndex { arr, index, .. } => smallvec::SmallVec::from([*arr, *index]),
+            Inst::BytesIndex { bytes, index, .. } => smallvec::SmallVec::from([*bytes, *index]),
+            Inst::ArrayWords { arr, .. } => smallvec::SmallVec::from([*arr]),
+            Inst::ArrayNewWords { capacity, .. } => smallvec::SmallVec::from([*capacity]),
+            Inst::ArrayPushWord { arr, src, .. } => smallvec::SmallVec::from([*arr, *src]),
+            Inst::ArraySliceReg { arr, from, to, .. } => {
+                smallvec::SmallVec::from([*arr, *from, *to])
+            }
+            Inst::ArrayPush { arr, src } => smallvec::SmallVec::from([*arr, *src]),
             Inst::HashGetSym { hash, .. } | Inst::HashRest { hash, .. } => {
-                smallvec::smallvec![*hash]
+                smallvec::SmallVec::from([*hash])
             }
         }
     }

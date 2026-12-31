@@ -7,7 +7,6 @@ use unicode_segmentation::UnicodeSegmentation;
 
 use crate::interp::{Args, EvalResult, Flow, Interp, NativeFn};
 use crate::value::*;
-use smallvec::smallvec;
 
 use super::matching::{each_match, group_names, regex_split, substitute, utf8, Hay};
 use super::numeric::enumerator;
@@ -37,7 +36,7 @@ pub fn register(m: &mut super::Registry<NativeFn>) {
         let b = block(i, &a)?;
         let rb = i.repeated_block(&b);
         for byte in s(i, r)?.bytes() {
-            rb.call(i, smallvec![Value::Int(byte as i64)])?;
+            rb.call(i, smallvec::SmallVec::from([Value::Int(byte as i64)]))?;
         }
         Ok(Value::Nil)
     });
@@ -51,7 +50,7 @@ pub fn register(m: &mut super::Registry<NativeFn>) {
         let text = s(i, r)?;
         let rb = i.repeated_block(&b);
         for g in text.graphemes(true) {
-            rb.call(i, smallvec![Value::str(g)])?;
+            rb.call(i, smallvec::SmallVec::from([Value::str(g)]))?;
         }
         Ok(Value::Nil)
     });
@@ -119,7 +118,7 @@ pub fn register(m: &mut super::Registry<NativeFn>) {
         let mut steps = StringSteps::new(s(i, r)?, last, false);
         let rb = i.repeated_block(&b);
         while let Some(v) = steps.next() {
-            rb.call(i, smallvec![Value::string(v)])?;
+            rb.call(i, smallvec::SmallVec::from([Value::string(v)]))?;
         }
         Ok(Value::Nil)
     });
@@ -200,9 +199,9 @@ pub fn register(m: &mut super::Registry<NativeFn>) {
             if wants {
                 let shared = shared.get_or_insert_with(|| Rc::from(text));
                 let md = match_value(shared, groups, &names);
-                rb.call(i, smallvec![matched, md])?;
+                rb.call(i, smallvec::SmallVec::from([matched, md]))?;
             } else {
-                rb.call(i, smallvec![matched])?;
+                rb.call(i, smallvec::SmallVec::from([matched]))?;
             }
             Ok(())
         })?;
@@ -655,9 +654,9 @@ fn string_sub_block(interp: &Interp, recv: &Value, args: Args, global: bool) -> 
                 let v = if wants {
                     let shared = shared.get_or_insert_with(|| Rc::from(text));
                     let md = match_value(shared, groups, &names);
-                    rb.call(interp, smallvec![matched, md])?
+                    rb.call(interp, smallvec::SmallVec::from([matched, md]))?
                 } else {
-                    rb.call(interp, smallvec![matched])?
+                    rb.call(interp, smallvec::SmallVec::from([matched]))?
                 };
                 out.extend_from_slice(interp.to_s(&v)?.as_bytes());
             } else if let Value::Hash(h) = args.arg(1) {

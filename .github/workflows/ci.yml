@@ -50,9 +50,9 @@ jobs:
         run: tools/ci-docs-only.sh
       # rust-toolchain.toml pins the version every other step runs with
       # (the same as the step below installs, #2130) and takes precedence
-      # over the default toolchain an action sets: 1.96 is used only
+      # over the default toolchain an action sets: 1.100 is used only
       # where RUSTUP_TOOLCHAIN names it.
-      - uses: dtolnay/rust-toolchain@1.96
+      - uses: dtolnay/rust-toolchain@1.100
       - uses: dtolnay/rust-toolchain@1.101.0
         with:
           components: rustfmt, clippy
@@ -92,13 +92,13 @@ jobs:
         run: tools/ci-trial-oracle.sh
 
       # Stage two: the minimum supported Rust.
-      - name: Check (Rust 1.96)
+      - name: Check (Rust 1.100)
         if: ${{ !cancelled() }}
         run: |
           rustc --version
           cargo check --workspace --all-targets
         env:
-          RUSTUP_TOOLCHAIN: "1.96"
+          RUSTUP_TOOLCHAIN: "1.100"
           CARGO_TARGET_DIR: ${{ runner.temp }}/target-msrv
 
       # Stage three: the Lean model of the checker's core

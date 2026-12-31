@@ -214,7 +214,7 @@ pub(super) fn step(interp: &Interp, st: &mut Stepper, recv: &Value) -> Result<Op
         Stepper::ByNext => match interp.send_by_id(
             recv,
             interp.std_method("Enumerator#next"),
-            smallvec::smallvec![],
+            smallvec::SmallVec::from([]),
             None,
         ) {
             Ok(x) => Some(x),
@@ -365,7 +365,7 @@ pub(super) fn rewind(interp: &Interp, recv: &Value) -> EvalResult {
         let rewind = interp.std_method("Enumerator#rewind");
         let mid = interp.resolve_dynamic(source, rewind)?;
         if interp.program.method(mid).owner != enumerator {
-            interp.send_by_id(source, rewind, smallvec::smallvec![], None)?;
+            interp.send_by_id(source, rewind, smallvec::SmallVec::from([]), None)?;
         }
     }
     Ok(recv.clone())
@@ -377,7 +377,7 @@ pub(super) fn each_by_next(interp: &Interp, recv: &Value, block: &Value) -> Eval
         let x = match interp.send_by_id(
             recv,
             interp.std_method("Enumerator#next"),
-            smallvec::smallvec![],
+            smallvec::SmallVec::from([]),
             None,
         ) {
             Ok(x) => x,
@@ -386,7 +386,7 @@ pub(super) fn each_by_next(interp: &Interp, recv: &Value, block: &Value) -> Eval
             }
             Err(e) => return Err(e),
         };
-        interp.call_block(block, smallvec::smallvec![x])?;
+        interp.call_block(block, smallvec::SmallVec::from([x]))?;
     }
 }
 

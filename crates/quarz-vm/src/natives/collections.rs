@@ -7,7 +7,6 @@ use std::cell::RefCell;
 
 use crate::interp::{Args, EvalResult, Flow, Interp, NativeFn, OwnedNativeFn};
 use crate::value::*;
-use smallvec::smallvec;
 
 use super::{block, collect, int, string};
 
@@ -192,7 +191,7 @@ pub fn register(m: &mut super::Registry<NativeFn>) {
         let b = block(i, &a)?;
         let rb = i.repeated_block(&b);
         for k in 0..arr_data(i, r)?.len() {
-            rb.call(i, smallvec![Value::Int(k as i64)])?;
+            rb.call(i, smallvec::SmallVec::from([Value::Int(k as i64)]))?;
         }
         Ok(Value::Nil)
     });
@@ -200,7 +199,7 @@ pub fn register(m: &mut super::Registry<NativeFn>) {
         let b = block(i, &a)?;
         let rb = i.repeated_block(&b);
         for x in arr_data(i, r)?.iter().rev() {
-            rb.call(i, smallvec![x])?;
+            rb.call(i, smallvec::SmallVec::from([x]))?;
         }
         Ok(Value::Nil)
     });
@@ -216,7 +215,7 @@ pub fn register(m: &mut super::Registry<NativeFn>) {
             return Ok(items.get(at as usize).unwrap_or(Value::Nil));
         }
         match &a.block {
-            Some(b) => i.call_block(b, smallvec![Value::Int(idx)]),
+            Some(b) => i.call_block(b, smallvec::SmallVec::from([Value::Int(idx)])),
             None => Ok(a.arg(1).clone()),
         }
     });
@@ -314,7 +313,10 @@ pub fn register(m: &mut super::Registry<NativeFn>) {
         if let Some(b) = &a.block {
             let rb = i.repeated_block(b);
             for (k, x) in items.iter().enumerate() {
-                if rb.call(i, smallvec![x.clone()])?.is_truthy() {
+                if rb
+                    .call(i, smallvec::SmallVec::from([x.clone()]))?
+                    .is_truthy()
+                {
                     return Ok(Value::Int(k as i64));
                 }
             }
@@ -329,7 +331,10 @@ pub fn register(m: &mut super::Registry<NativeFn>) {
         if let Some(b) = &a.block {
             let rb = i.repeated_block(b);
             for (k, x) in items.iter().enumerate().rev() {
-                if rb.call(i, smallvec![x.clone()])?.is_truthy() {
+                if rb
+                    .call(i, smallvec::SmallVec::from([x.clone()]))?
+                    .is_truthy()
+                {
                     return Ok(Value::Int(k as i64));
                 }
             }
@@ -496,7 +501,7 @@ pub fn register(m: &mut super::Registry<NativeFn>) {
         let mut out = Vec::with_capacity(items.len());
         let rb = i.repeated_block(&bl);
         for x in items {
-            out.push(rb.call(i, smallvec![x])?);
+            out.push(rb.call(i, smallvec::SmallVec::from([x]))?);
         }
         *b.borrow_mut() = out;
         Ok(r.clone())
@@ -508,7 +513,10 @@ pub fn register(m: &mut super::Registry<NativeFn>) {
         let mut out = Vec::new();
         let rb = i.repeated_block(&bl);
         for x in items {
-            if rb.call(i, smallvec![x.clone()])?.is_truthy() {
+            if rb
+                .call(i, smallvec::SmallVec::from([x.clone()]))?
+                .is_truthy()
+            {
                 out.push(x);
             }
         }
@@ -522,7 +530,10 @@ pub fn register(m: &mut super::Registry<NativeFn>) {
         let mut out = Vec::new();
         let rb = i.repeated_block(&bl);
         for x in items {
-            if !rb.call(i, smallvec![x.clone()])?.is_truthy() {
+            if !rb
+                .call(i, smallvec::SmallVec::from([x.clone()]))?
+                .is_truthy()
+            {
                 out.push(x);
             }
         }
@@ -534,7 +545,7 @@ pub fn register(m: &mut super::Registry<NativeFn>) {
         let items = ab(i, r)?.borrow().clone();
         let rb = i.repeated_block(&b);
         for x in items {
-            rb.call(i, smallvec![x])?;
+            rb.call(i, smallvec::SmallVec::from([x]))?;
         }
         Ok(Value::Nil)
     });
@@ -543,7 +554,7 @@ pub fn register(m: &mut super::Registry<NativeFn>) {
         let items = ab(i, r)?.borrow().clone();
         let rb = i.repeated_block(&b);
         for (k, x) in items.into_iter().enumerate() {
-            rb.call(i, smallvec![x, Value::Int(k as i64)])?;
+            rb.call(i, smallvec::SmallVec::from([x, Value::Int(k as i64)]))?;
         }
         Ok(Value::Nil)
     });
@@ -578,7 +589,7 @@ pub fn register(m: &mut super::Registry<NativeFn>) {
         if i.spreads_pair(&b) {
             let rb = i.repeated_block(&b);
             for (k, v) in h.iter() {
-                rb.call(i, smallvec![k.clone(), v.clone()])?;
+                rb.call(i, smallvec::SmallVec::from([k.clone(), v.clone()]))?;
             }
             return Ok(Value::Nil);
         }
@@ -602,7 +613,7 @@ pub fn register(m: &mut super::Registry<NativeFn>) {
             }
             None => {
                 for (k, v) in h.iter() {
-                    i.call_block(&b, smallvec![k.clone(), v.clone()])?;
+                    i.call_block(&b, smallvec::SmallVec::from([k.clone(), v.clone()]))?;
                 }
             }
         }
@@ -612,7 +623,7 @@ pub fn register(m: &mut super::Registry<NativeFn>) {
         let b = block(i, &a)?;
         let rb = i.repeated_block(&b);
         for k in hash(i, r)?.as_map().keys() {
-            rb.call(i, smallvec![k.clone()])?;
+            rb.call(i, smallvec::SmallVec::from([k.clone()]))?;
         }
         Ok(Value::Nil)
     });
@@ -620,7 +631,7 @@ pub fn register(m: &mut super::Registry<NativeFn>) {
         let b = block(i, &a)?;
         let rb = i.repeated_block(&b);
         for v in hash(i, r)?.as_map().values() {
-            rb.call(i, smallvec![v.clone()])?;
+            rb.call(i, smallvec::SmallVec::from([v.clone()]))?;
         }
         Ok(Value::Nil)
     });
@@ -668,7 +679,10 @@ pub fn register(m: &mut super::Registry<NativeFn>) {
         let mut out = ValueMap::default();
         let rb = i.repeated_block(&b);
         for (k, v) in hash(i, r)?.as_map().iter() {
-            out.insert(k.clone(), rb.call(i, smallvec![v.clone()])?);
+            out.insert(
+                k.clone(),
+                rb.call(i, smallvec::SmallVec::from([v.clone()]))?,
+            );
         }
         Ok(Value::Hash(Rc::new(crate::value::HashData::from(out))))
     });
@@ -677,7 +691,10 @@ pub fn register(m: &mut super::Registry<NativeFn>) {
         let mut out = ValueMap::default();
         let rb = i.repeated_block(&b);
         for (k, v) in hash(i, r)?.as_map().iter() {
-            out.insert(rb.call(i, smallvec![k.clone()])?, v.clone());
+            out.insert(
+                rb.call(i, smallvec::SmallVec::from([k.clone()]))?,
+                v.clone(),
+            );
         }
         Ok(Value::Hash(Rc::new(crate::value::HashData::from(out))))
     });
@@ -784,12 +801,12 @@ pub fn register(m: &mut super::Registry<NativeFn>) {
         if i.spreads_pair(&b) {
             let rb = i.repeated_block(&b);
             for (k, v) in items {
-                rb.call(i, smallvec![k, v])?;
+                rb.call(i, smallvec::SmallVec::from([k, v]))?;
             }
             return Ok(Value::Nil);
         }
         for (k, v) in items {
-            i.call_block(&b, smallvec![Value::array(vec![k, v])])?;
+            i.call_block(&b, smallvec::SmallVec::from([Value::array(vec![k, v])]))?;
         }
         Ok(Value::Nil)
     });
@@ -930,7 +947,7 @@ pub fn register(m: &mut super::Registry<NativeFn>) {
         let items: Vec<Value> = read(i, sb(i, r)?)?.iter().cloned().collect();
         let rb = i.repeated_block(&b);
         for x in items {
-            rb.call(i, smallvec![x])?;
+            rb.call(i, smallvec::SmallVec::from([x]))?;
         }
         Ok(Value::Nil)
     });
@@ -1039,7 +1056,10 @@ pub fn register(m: &mut super::Registry<NativeFn>) {
         let mut out = Vec::with_capacity(items.len());
         let rb = i.repeated_block(&b);
         for (k, x) in items.into_iter().enumerate() {
-            out.push(rb.call(i, smallvec![x, Value::Int(k as i64 + offset)])?);
+            out.push(rb.call(
+                i,
+                smallvec::SmallVec::from([x, Value::Int(k as i64 + offset)]),
+            )?);
         }
         Ok(Value::array(out))
     });
@@ -1407,7 +1427,7 @@ fn array_new(interp: &Interp, _: &Value, args: Args) -> EvalResult {
             let mut out = Vec::with_capacity((n as usize).min(RESERVE_AT_MOST));
             let rb = interp.repeated_block(b);
             for i in 0..n {
-                out.push(rb.call(interp, smallvec![Value::Int(i)])?);
+                out.push(rb.call(interp, smallvec::SmallVec::from([Value::Int(i)]))?);
             }
             Ok(Value::array(out))
         }
@@ -1418,7 +1438,10 @@ fn array_new(interp: &Interp, _: &Value, args: Args) -> EvalResult {
 fn array_build(interp: &Interp, _: &Value, args: Args) -> EvalResult {
     let b = block(interp, &args)?;
     let builder = Value::array_builder(Vec::new());
-    interp.call_block(&b, smallvec![Value::ArrayBuilder(builder.clone())])?;
+    interp.call_block(
+        &b,
+        smallvec::SmallVec::from([Value::ArrayBuilder(builder.clone())]),
+    )?;
     let items = std::mem::take(&mut *builder.borrow_mut());
     Ok(Value::array(items))
 }
@@ -1581,7 +1604,10 @@ fn array_select(interp: &Interp, recv: &Value, args: Args) -> EvalResult {
         None => {
             let rb = interp.repeated_block(&b);
             for x in items.iter() {
-                if rb.call(interp, smallvec![x.clone()])?.is_truthy() {
+                if rb
+                    .call(interp, smallvec::SmallVec::from([x.clone()]))?
+                    .is_truthy()
+                {
                     out.push(x.clone());
                 }
             }
@@ -1640,7 +1666,7 @@ pub(super) fn block_ordering(
     a: &Value,
     b: &Value,
 ) -> Result<std::cmp::Ordering, Flow> {
-    let v = block.call(interp, smallvec![a.clone(), b.clone()])?;
+    let v = block.call(interp, smallvec::SmallVec::from([a.clone(), b.clone()]))?;
     Ok(int(interp, &v, "comparison result")?.cmp(&0))
 }
 
@@ -1744,7 +1770,10 @@ fn ab_set(interp: &Interp, recv: &Value, args: Args) -> EvalResult {
 fn hash_build(interp: &Interp, _: &Value, args: Args) -> EvalResult {
     let b = block(interp, &args)?;
     let builder = Value::hash_builder(ValueMap::default());
-    interp.call_block(&b, smallvec![Value::HashBuilder(builder.clone())])?;
+    interp.call_block(
+        &b,
+        smallvec::SmallVec::from([Value::HashBuilder(builder.clone())]),
+    )?;
     let map = std::mem::take(&mut *write(interp, &builder)?);
     Ok(Value::Hash(Rc::new(crate::value::HashData::from(map))))
 }
@@ -1755,7 +1784,7 @@ fn hash_fetch(interp: &Interp, recv: &Value, args: Args) -> EvalResult {
         return Ok(v.clone());
     }
     match (&args.block, args.pos.get(1)) {
-        (Some(b), _) => interp.call_block(b, smallvec![args.arg(0).clone()]),
+        (Some(b), _) => interp.call_block(b, smallvec::SmallVec::from([args.arg(0).clone()])),
         (None, Some(d)) => Ok(d.clone()),
         (None, None) => Err(interp.raise(
             interp.program.exc.key_error,
@@ -1773,9 +1802,10 @@ fn hash_merge(interp: &Interp, recv: &Value, args: Args) -> EvalResult {
     let rb = block.as_ref().map(|b| interp.repeated_block(b));
     for (k, v) in other.iter() {
         let merged = match (map.get(k), &rb) {
-            (Some(existing), Some(rb)) => {
-                rb.call(interp, smallvec![k.clone(), existing.clone(), v.clone()])?
-            }
+            (Some(existing), Some(rb)) => rb.call(
+                interp,
+                smallvec::SmallVec::from([k.clone(), existing.clone(), v.clone()]),
+            )?,
             _ => v.clone(),
         };
         map.insert(k.clone(), merged);
@@ -1787,7 +1817,7 @@ fn hash_update_key(interp: &Interp, recv: &Value, args: Args) -> EvalResult {
     let b = block(interp, &args)?;
     let key = args.arg(0).clone();
     let current = hash(interp, recv)?.get(&key).unwrap_or(Value::Nil);
-    let new = interp.call_block(&b, smallvec![current])?;
+    let new = interp.call_block(&b, smallvec::SmallVec::from([current]))?;
     hash_update(interp, recv, |h| {
         h.insert(key, new);
     })
@@ -1799,7 +1829,7 @@ fn hash_filter(interp: &Interp, recv: &Value, args: Args, keep: bool) -> EvalRes
     let rb = interp.repeated_block(&b);
     for (k, v) in hash(interp, recv)?.as_map().iter() {
         if rb
-            .call(interp, smallvec![k.clone(), v.clone()])?
+            .call(interp, smallvec::SmallVec::from([k.clone(), v.clone()]))?
             .is_truthy()
             == keep
         {
@@ -1812,7 +1842,10 @@ fn hash_filter(interp: &Interp, recv: &Value, args: Args, keep: bool) -> EvalRes
 fn set_build(interp: &Interp, _: &Value, args: Args) -> EvalResult {
     let b = block(interp, &args)?;
     let builder = Value::set_builder(ValueSet::default());
-    interp.call_block(&b, smallvec![Value::SetBuilder(builder.clone())])?;
+    interp.call_block(
+        &b,
+        smallvec::SmallVec::from([Value::SetBuilder(builder.clone())]),
+    )?;
     let s = std::mem::take(&mut *write(interp, &builder)?);
     Ok(Value::Set(Rc::new(s)))
 }
@@ -1874,7 +1907,7 @@ fn date_within(interp: &Interp, d: &Value, last: &Value, exclusive: bool) -> Res
     let c = match interp.send_by_id(
         d,
         interp.std_method("Date#<=>"),
-        smallvec![last.clone()],
+        smallvec::SmallVec::from([last.clone()]),
         None,
     )? {
         Value::Int(c) => c,
@@ -1896,7 +1929,7 @@ pub(super) fn date_next(
             interp.send_by_id(
                 d,
                 interp.std_method("Date#<=>"),
-                smallvec![last.clone()],
+                smallvec::SmallVec::from([last.clone()]),
                 None
             )?,
             Value::Int(0)
@@ -1904,7 +1937,12 @@ pub(super) fn date_next(
     {
         return Ok(None);
     }
-    let next = interp.send_by_id(d, interp.std_method("Date#succ"), smallvec![], None)?;
+    let next = interp.send_by_id(
+        d,
+        interp.std_method("Date#succ"),
+        smallvec::SmallVec::from([]),
+        None,
+    )?;
     Ok(date_within(interp, &next, last, exclusive)?.then_some(next))
 }
 
@@ -1947,7 +1985,7 @@ pub(super) fn range_each(interp: &Interp, recv: &Value, args: Args) -> EvalResul
             if let Some(mut steps) = string_steps(r) {
                 let rb = interp.repeated_block(&b);
                 while let Some(v) = steps.next() {
-                    rb.call(interp, smallvec![Value::string(v)])?;
+                    rb.call(interp, smallvec::SmallVec::from([Value::string(v)]))?;
                 }
                 return Ok(Value::Nil);
             }
@@ -1955,14 +1993,14 @@ pub(super) fn range_each(interp: &Interp, recv: &Value, args: Args) -> EvalResul
                 let (mut v, last) = dates?;
                 let rb = interp.repeated_block(&b);
                 while let Some(d) = v {
-                    rb.call(interp, smallvec![d.clone()])?;
+                    rb.call(interp, smallvec::SmallVec::from([d.clone()]))?;
                     v = date_next(interp, &d, &last, r.exclusive)?;
                 }
                 return Ok(Value::Nil);
             }
             let rb = interp.repeated_block(&b);
             for v in range_to_vec(interp, r)? {
-                rb.call(interp, smallvec![v])?;
+                rb.call(interp, smallvec::SmallVec::from([v]))?;
             }
         }
     }
@@ -1989,7 +2027,7 @@ pub(super) fn range_step(interp: &Interp, recv: &Value, args: Args) -> EvalResul
     let mut i = lo;
     let rb = interp.repeated_block(&b);
     while last.is_none_or(|l| i <= l) {
-        rb.call(interp, smallvec![Value::Int(i)])?;
+        rb.call(interp, smallvec::SmallVec::from([Value::Int(i)]))?;
         match i.checked_add(step) {
             Some(n) => i = n,
             None => break,

@@ -6,7 +6,6 @@ use std::cell::RefCell;
 
 use crate::interp::{Args, EvalResult, Flow, Interp, NativeFn, OwnedNativeFn};
 use crate::value::Value;
-use smallvec::smallvec;
 
 /// Register a native under its keys (one, or a list), as a function of
 /// its own per key, named `qzn.` and the key: a compiled program refers
@@ -345,7 +344,7 @@ macro_rules! fast {
             a: crate::interp::Args,
         ) -> crate::interp::EvalResult {
             {
-                let refs: smallvec::SmallVec<[&crate::value::Value; 3]> = a.pos.iter().collect();
+                let refs: smallvec::SmallVec<&crate::value::Value, 3> = a.pos.iter().collect();
                 if let Some(v) = body(i, r, &refs) {
                     return Ok(v);
                 }
@@ -985,7 +984,13 @@ pub fn collect(interp: &Interp, recv: &Value) -> Result<Vec<Value>, Flow> {
                     .push(args.into_iter().next().unwrap_or(Value::Nil));
                 Ok(Value::Nil)
             });
-            interp.send_requirement(recv, interp.req_each(), "each", smallvec![], Some(block))?;
+            interp.send_requirement(
+                recv,
+                interp.req_each(),
+                "each",
+                smallvec::SmallVec::from([]),
+                Some(block),
+            )?;
             let v = out.borrow().clone();
             Ok(v)
         }
@@ -1006,7 +1011,7 @@ pub fn each_value(
         }
         None => {
             for v in items {
-                interp.call_block(block, smallvec![v])?;
+                interp.call_block(block, smallvec::SmallVec::from([v]))?;
             }
         }
     }
@@ -1028,7 +1033,7 @@ pub fn map_values(
         }
         None => {
             for v in items {
-                out.push(interp.call_block(block, smallvec![v])?);
+                out.push(interp.call_block(block, smallvec::SmallVec::from([v]))?);
             }
         }
     }

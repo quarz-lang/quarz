@@ -251,7 +251,7 @@ op_entry!(
         let head = unsafe { words(desc, 11) };
         let (nargs, nkw) = (head[9], head[10]);
         let rest = unsafe { words(desc.add(11), nargs + 2 * nkw) };
-        let kw: SmallVec<[(u32, Reg); 4]> = rest[nargs as usize..]
+        let kw: SmallVec<(u32, Reg), 4> = rest[nargs as usize..]
             .chunks(2)
             .map(|p| (p[0], p[1]))
             .collect();
@@ -308,7 +308,7 @@ op_entry!(
         let head = unsafe { words(desc, 9) };
         let (nargs, nkw) = (head[6], head[7]);
         let rest = unsafe { words(desc.add(9), nargs + 2 * nkw) };
-        let kw: SmallVec<[(u32, Reg); 4]> = rest[nargs as usize..]
+        let kw: SmallVec<(u32, Reg), 4> = rest[nargs as usize..]
             .chunks(2)
             .map(|p| (p[0], p[1]))
             .collect();

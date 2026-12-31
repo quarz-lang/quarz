@@ -5,7 +5,6 @@ use std::cell::RefCell;
 
 use crate::interp::{Args, EvalResult, Flow, Interp, NativeFn};
 use crate::value::*;
-use smallvec::smallvec;
 
 use super::matching::{
     each_match, expand_replacement, group_names, names_of, regex_split, substitute, utf8, Hay,
@@ -226,7 +225,10 @@ pub(super) fn md<'a>(interp: &Interp, v: &'a Value) -> Result<&'a Rc<MatchDataVa
 fn string_build(interp: &Interp, _: &Value, args: Args) -> EvalResult {
     let b = block(interp, &args)?;
     let builder = Rc::new(RefCell::new(StrBuf::default()));
-    interp.call_block(&b, smallvec![Value::StringBuilder(builder.clone())])?;
+    interp.call_block(
+        &b,
+        smallvec::SmallVec::from([Value::StringBuilder(builder.clone())]),
+    )?;
     let v = Value::drain_text(&mut builder.borrow_mut());
     Ok(v)
 }
@@ -645,7 +647,7 @@ fn string_each_line(interp: &Interp, recv: &Value, args: Args) -> EvalResult {
     let b = block(interp, &args)?;
     let rb = interp.repeated_block(&b);
     for line in text.split_inclusive('\n') {
-        rb.call(interp, smallvec![Value::str(line)])?;
+        rb.call(interp, smallvec::SmallVec::from([Value::str(line)]))?;
     }
     Ok(Value::Nil)
 }

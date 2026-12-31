@@ -7,7 +7,7 @@ use crate::rc::{Rc, TextSink};
 use std::cell::{Cell, RefCell};
 
 use quarz_ir::*;
-use smallvec::{smallvec, SmallVec};
+use smallvec::SmallVec;
 
 use crate::interp::{
     float_binop_into, float_operands, int_binop_into, ArgVec, EvalResult, Flow, Interp,
@@ -418,7 +418,7 @@ impl Interp {
         }
         if argc <= 3 {
             if let Some(fast) = self.program.fast_natives[mid as usize] {
-                let refs: SmallVec<[&Value; 3]> = args.iter().collect();
+                let refs: SmallVec<&Value, 3> = args.iter().collect();
                 if let Some(v) = fast(self, recv, &refs) {
                     self.check_native_result(mid, &v, recv);
                     return Ok(v);
@@ -766,7 +766,7 @@ impl Interp {
         let f = unsafe { entry(&*self.funcs, fid as usize) };
         let pool = unsafe { entry(&*self.pools, fid as usize) };
         let n = f.nregs as usize;
-        let mut regs: SmallVec<[Value; 16]> = if n <= 16 {
+        let mut regs: SmallVec<Value, 16> = if n <= 16 {
             SmallVec::new()
         } else {
             // Exactly the size needed (growing it by doubling, the files
@@ -1264,7 +1264,7 @@ impl Interp {
         if splat {
             return match &regs[args[0] as usize] {
                 Value::Array(a) => a.iter().collect(),
-                other => smallvec![other.clone()],
+                other => SmallVec::from([other.clone()]),
             };
         }
         args.iter().map(|r| regs[*r as usize].clone()).collect()
@@ -2012,11 +2012,11 @@ impl Interp {
 }
 
 /// Positional arguments stored inline (re-exported for natives).
-pub type Args4 = SmallVec<[Value; 4]>;
+pub type Args4 = SmallVec<Value, 4>;
 
 /// Empty a register file: only the values holding a reference are
 /// released one by one (most registers hold nil or a number).
-fn release_regs(regs: &mut SmallVec<[Value; 16]>) {
+fn release_regs(regs: &mut SmallVec<Value, 16>) {
     for r in regs.iter_mut() {
         if !matches!(
             r,

@@ -7,7 +7,7 @@ use crate::rc::Rc;
 use std::cell::RefCell;
 
 use quarz_ir::*;
-use smallvec::{smallvec, SmallVec};
+use smallvec::SmallVec;
 
 use crate::interp::{fast_binop, ArgVec, Flow, Interp};
 use crate::value::*;
@@ -217,7 +217,7 @@ impl Interp {
                 if c.args.len() <= 3 {
                     if let Some(fast) = self.program.fast_natives[mid as usize] {
                         let result = {
-                            let refs: SmallVec<[&Value; 3]> =
+                            let refs: SmallVec<&Value, 3> =
                                 c.args.iter().map(|r| &regs[*r as usize]).collect();
                             fast(self, recv_ref, &refs)
                         };
@@ -488,7 +488,7 @@ impl Interp {
         if c.kw.is_empty() && c.args.len() <= 2 {
             // The arguments by reference: the fast paths clone only what
             // they keep.
-            let refs: SmallVec<[&Value; 2]> = pos.iter().collect();
+            let refs: SmallVec<&Value, 2> = pos.iter().collect();
             match c.recv {
                 VarLoc::Reg(r) => {
                     if self.owned_fast(c.method, &mut regs[r as usize], &refs) {
@@ -582,7 +582,7 @@ impl Interp {
                 let l = regs[lhs as usize].clone();
                 let r = regs[rhs as usize].clone();
                 let mid = self.resolve_dynamic(&l, method)?;
-                self.invoke(mid, l, smallvec![r], Vec::new(), None)?
+                self.invoke(mid, l, smallvec::SmallVec::from([r]), Vec::new(), None)?
             }
         };
         regs[dst as usize] = v;
@@ -966,7 +966,13 @@ impl Interp {
         }
         let recv = regs[bytes as usize].clone();
         let at = regs[index as usize].clone();
-        let v = self.invoke(method, recv, smallvec::smallvec![at], Vec::new(), None)?;
+        let v = self.invoke(
+            method,
+            recv,
+            smallvec::SmallVec::from([at]),
+            Vec::new(),
+            None,
+        )?;
         regs[dst as usize] = v;
         Ok(())
     }

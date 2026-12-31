@@ -8,7 +8,6 @@ use num_traits::{Signed, ToPrimitive, Zero};
 
 use crate::interp::{Args, EvalResult, Flow, Interp, NativeFn};
 use crate::value::*;
-use smallvec::smallvec;
 
 use super::{block, float, int};
 
@@ -370,7 +369,8 @@ pub fn register(m: &mut super::Registry<NativeFn>) {
             // A negative count shifts left, as in Ruby (by 64 or more,
             // `int_shl` overflows without building the number).
             let left = Args {
-                pos: smallvec![Value::Int(n.checked_neg().unwrap_or(i64::MAX))].into(),
+                pos: smallvec::SmallVec::from([Value::Int(n.checked_neg().unwrap_or(i64::MAX))])
+                    .into(),
                 ..Args::default()
             };
             return int_shl(i, r, left);
@@ -389,7 +389,7 @@ pub fn register(m: &mut super::Registry<NativeFn>) {
             i,
             r,
             &Args {
-                pos: smallvec![Value::Int(1)].into(),
+                pos: smallvec::SmallVec::from([Value::Int(1)]).into(),
                 kw: a.kw,
                 block: None,
             },
@@ -401,7 +401,7 @@ pub fn register(m: &mut super::Registry<NativeFn>) {
             i,
             r,
             &Args {
-                pos: smallvec![Value::Int(1)].into(),
+                pos: smallvec::SmallVec::from([Value::Int(1)]).into(),
                 kw: a.kw,
                 block: None,
             },
@@ -821,7 +821,7 @@ fn int_step(interp: &Interp, recv: &Value, args: Args) -> EvalResult {
     let mut i = from;
     let rb = interp.repeated_block(&b);
     while (step > 0 && i <= limit) || (step < 0 && i >= limit) {
-        rb.call(interp, smallvec![Value::Int(i)])?;
+        rb.call(interp, smallvec::SmallVec::from([Value::Int(i)]))?;
         // The last that fits: nothing after it.
         match i.checked_add(step) {
             Some(n) => i = n,

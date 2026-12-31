@@ -18,7 +18,6 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use crate::interp::{Args, EvalResult, Flow, Interp, NativeFn};
 use crate::value::*;
-use smallvec::smallvec;
 
 use super::net;
 use super::{block, string};
@@ -191,7 +190,7 @@ pub fn register(m: &mut super::Registry<NativeFn>) {
             match io_gets(i, r, false, limit)? {
                 Value::Nil => return Ok(Value::Nil),
                 line => {
-                    rb.call(i, smallvec![line])?;
+                    rb.call(i, smallvec::SmallVec::from([line]))?;
                 }
             }
         }
@@ -630,7 +629,7 @@ pub fn register(m: &mut super::Registry<NativeFn>) {
         };
         let previous = std::env::current_dir().map_err(|e| os_error(i, e, "."))?;
         std::env::set_current_dir(&target).map_err(|e| os_error(i, e, &target))?;
-        let result = i.call_block(b, smallvec![Value::string(target)]);
+        let result = i.call_block(b, smallvec::SmallVec::from([Value::string(target)]));
         let _ = std::env::set_current_dir(previous);
         result
     });
@@ -687,7 +686,7 @@ pub fn register(m: &mut super::Registry<NativeFn>) {
         let p = string(i, a.arg(0), "path")?;
         let rb = i.repeated_block(&b);
         for name in dir_children(i, p)? {
-            rb.call(i, smallvec![Value::string(name)])?;
+            rb.call(i, smallvec::SmallVec::from([Value::string(name)]))?;
         }
         Ok(Value::Nil)
     });
@@ -1438,7 +1437,7 @@ fn run_command(interp: &Interp, mut command: std::process::Command, name: &str) 
         .copied()
         .ok_or_else(|| interp.err_type("Process::Output is not defined"))?;
     // A `data` with no initializer of its own: fill the fields directly.
-    let value = interp.construct(class, None, smallvec![], Vec::new(), None)?;
+    let value = interp.construct(class, None, smallvec::SmallVec::from([]), Vec::new(), None)?;
     if let Value::Object(obj) = &value {
         obj.set_field(0, Value::Int(status as i64));
         obj.set_field(
@@ -1557,7 +1556,7 @@ fn file_open(interp: &Interp, _: &Value, args: Args) -> EvalResult {
     let Some(b) = &args.block else {
         return Ok(value);
     };
-    let result = interp.call_block(b, smallvec![value.clone()]);
+    let result = interp.call_block(b, smallvec::SmallVec::from([value.clone()]));
     if let IoKind::File(f) = &io_of(interp, &value)?.kind {
         let closed = file_close(interp, f);
         if result.is_ok() {
@@ -1757,7 +1756,7 @@ fn file_each_line(interp: &Interp, _: &Value, args: Args) -> EvalResult {
         .map_err(|e| os_error(interp, e, path))?;
     let rb = interp.repeated_block(&b);
     for line in text.split_inclusive('\n') {
-        rb.call(interp, smallvec![Value::str(line)])?;
+        rb.call(interp, smallvec::SmallVec::from([Value::str(line)]))?;
     }
     Ok(Value::Nil)
 }

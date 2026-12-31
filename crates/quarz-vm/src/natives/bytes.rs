@@ -6,7 +6,6 @@ use std::cell::RefCell;
 
 use crate::interp::{Args, EvalResult, Flow, Interp, NativeFn};
 use crate::value::*;
-use smallvec::smallvec;
 
 use super::{block, int, string};
 
@@ -52,7 +51,10 @@ pub fn register(m: &mut super::Registry<NativeFn>) {
     native!(m, "Bytes.build", |i, _, a| {
         let b = block(i, &a)?;
         let builder = Rc::new(RefCell::new(BytesBuf::new()));
-        i.call_block(&b, smallvec![Value::BytesBuilder(builder.clone())])?;
+        i.call_block(
+            &b,
+            smallvec::SmallVec::from([Value::BytesBuilder(builder.clone())]),
+        )?;
         let out = builder.borrow_mut().finish();
         Ok(Value::Bytes(out))
     });
@@ -265,7 +267,7 @@ fn bytes_each(interp: &Interp, recv: &Value, args: Args) -> EvalResult {
     let b = block(interp, &args)?;
     let rb = interp.repeated_block(&b);
     for byte in data.iter() {
-        rb.call(interp, smallvec![Value::Int(*byte as i64)])?;
+        rb.call(interp, smallvec::SmallVec::from([Value::Int(*byte as i64)]))?;
     }
     Ok(Value::Nil)
 }

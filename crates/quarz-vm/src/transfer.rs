@@ -1201,7 +1201,7 @@ impl Interp {
         let me = self.clone();
         let body: Box<dyn FnOnce() -> TaskExit> = Box::new(move || {
             let closure = import(&me, closure);
-            match me.call_block(&closure, smallvec::smallvec![]) {
+            match me.call_block(&closure, smallvec::SmallVec::from([])) {
                 // A `SystemExit` goes back to the caller of `Task.blocking`,
                 // to be raised there (its `ensure`s, its `rescue`).
                 Err(Flow::Raise(e)) => TaskExit::Result(TaskResult::Error(e)),
