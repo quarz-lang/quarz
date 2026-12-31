@@ -179,13 +179,16 @@ fn rustup_rustc(toolchain: &str, dir: &Path) -> Option<PathBuf> {
     (out.status.success() && path.is_absolute()).then_some(path)
 }
 
-/// `program`, to be asked something: a rustup, or a proxy of it, which then
-/// installs nothing. (It would first install a missing toolchain that a
-/// `rust-toolchain` file names, in the directory it runs in or above,
-/// #2323.)
+/// The variable, and its value, by which rustup and its proxies install
+/// nothing. They would first install what is missing of a toolchain that a
+/// `rust-toolchain` file names, in the directory they run in or above
+/// (#2323).
+const INSTALL_NOTHING: (&str, &str) = ("RUSTUP_AUTO_INSTALL", "0");
+
+/// `program` (a rustc, a cargo or rustup), to be asked something.
 fn question(program: impl AsRef<std::ffi::OsStr>) -> Command {
     let mut cmd = Command::new(program);
-    cmd.env("RUSTUP_AUTO_INSTALL", "0");
+    cmd.env(INSTALL_NOTHING.0, INSTALL_NOTHING.1);
     cmd
 }
 
@@ -216,14 +219,25 @@ fn runs(program: &OsString) -> bool {
         .is_ok()
 }
 
+/// Whether the cargo found answers in `dir`: rustup's proxy does not when a
+/// `rust-toolchain` file there or above names a toolchain that is missing.
+fn cargo_answers(dir: &Path) -> bool {
+    question(cargo_program())
+        .arg("--version")
+        .current_dir(dir)
+        .output()
+        .is_ok_and(|o| o.status.success())
+}
+
 fn cargo_program() -> OsString {
     std::env::var_os("CARGO").unwrap_or_else(|| OsString::from("cargo"))
 }
 
 /// The cargo that builds `who`'s package in `dir` with the rustc that
 /// built `quarz` (decided on #677, for every command): the `cargo` found
-/// when its rustc (`$RUSTC`, else `rustc`) has that commit, else rustup's
-/// toolchain of that release; else an error saying what to install.
+/// when its rustc (`$RUSTC`, else `rustc`) has that commit and it answers
+/// itself, else rustup's toolchain of that release; else an error saying
+/// what to install.
 pub fn toolchain(who: &str, dir: &Path) -> Result<Cargo, Error> {
     let want = &QUARZ_RUSTC;
     let release = want.release;
@@ -231,10 +245,11 @@ pub fn toolchain(who: &str, dir: &Path) -> Result<Cargo, Error> {
     let mut cmd = question(&rustc);
     cmd.arg("-vV");
     let here = version_of(cmd, dir);
-    if let Some((_, commit)) = &here {
-        if !want.commit.is_empty() && *commit == want.commit {
-            return Ok(Cargo::Found(rustc));
-        }
+    let ours = here
+        .as_ref()
+        .is_some_and(|(_, commit)| !want.commit.is_empty() && commit == want.commit);
+    if ours && cargo_answers(dir) {
+        return Ok(Cargo::Found(rustc));
     }
     let rustup = runs(&OsString::from("rustup"));
     if rustup && !release.is_empty() && !release.contains('-') {
@@ -257,6 +272,10 @@ pub fn toolchain(who: &str, dir: &Path) -> Result<Cargo, Error> {
                 });
             }
         }
+    }
+    if ours {
+        // (Without rustup, `build` says what is wrong with the cargo.)
+        return Ok(Cargo::Found(rustc));
     }
     match here {
         None if !rustup && !runs(&cargo_program()) => Err(Error::new(format!(
@@ -284,10 +303,10 @@ pub fn toolchain(who: &str, dir: &Path) -> Result<Cargo, Error> {
 
 /// The variables cleared for cargo: the flags that would reach rustc
 /// (`CARGO_ENCODED_RUSTFLAGS` is then set empty, which also overrides
-/// every configuration file's `rustflags`), wrappers, a target or a
-/// target directory of the user's (a configuration's wrapper is kept,
-/// docs/10), and what cargo sets for a package it builds or tests (a
-/// `quarz` run from a build script or a test).
+/// every configuration file's `rustflags`), wrappers (a configuration's is
+/// kept, docs/10), a target or a target directory of the user's, and what
+/// cargo sets for a package it builds or tests (a `quarz` run from a build
+/// script or a test).
 const CLEARED: &[&str] = &[
     "RUSTFLAGS",
     "RUSTDOCFLAGS",
@@ -482,6 +501,7 @@ pub fn build(
     cmd.env("CARGO_ENCODED_RUSTFLAGS", "")
         .env("CARGO_PROFILE_RELEASE_PANIC", "unwind")
         .env("CARGO_TARGET_DIR", target)
+        .env(INSTALL_NOTHING.0, INSTALL_NOTHING.1)
         .current_dir(&package.dir)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())

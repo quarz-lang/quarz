@@ -479,7 +479,8 @@ fn a_wrong_native_package_is_refused() {
 
 /// The toolchain: the rustc that built `quarz`, else an error saying what
 /// to install. Stubs stand for the programs: no cargo at all; another
-/// rustc without rustup; rustup without that toolchain.
+/// rustc without rustup; a rustc that does not run; rustup without that
+/// toolchain. None is asked in a way that lets rustup install one (#2323).
 #[test]
 fn a_native_build_needs_quarzs_rustc() {
     let dir = fixture("toolchain", &[]);
@@ -1037,7 +1038,8 @@ fn a_native_cog_is_built_under_a_configured_target() {
 
 /// A configuration's `build.target` naming another target only (#2317): an
 /// error that says so. (cargo is a script giving the message it gives then:
-/// the test's machine need have no other target.)
+/// the test's machine need have no other target. It fails when
+/// rustup could install something, #2323.)
 #[test]
 fn a_native_cog_built_for_another_target_is_refused() {
     use std::env::consts::{DLL_PREFIX, DLL_SUFFIX};
@@ -1050,7 +1052,7 @@ fn a_native_cog_built_for_another_target_is_refused() {
     let cargo = dir.join("stub-cargo");
     std::fs::write(
         &cargo,
-        format!("#!/bin/sh\nprintf '{{\"reason\":\"compiler-artifact\",\"filenames\":[\"%s/some-other-target/release/{DLL_PREFIX}raw_native{DLL_SUFFIX}\"],\"fresh\":false}}\\n' \"$CARGO_TARGET_DIR\"\n"),
+        format!("#!/bin/sh\n[ \"$RUSTUP_AUTO_INSTALL\" = 0 ] || exit 1\nprintf '{{\"reason\":\"compiler-artifact\",\"filenames\":[\"%s/some-other-target/release/{DLL_PREFIX}raw_native{DLL_SUFFIX}\"],\"fresh\":false}}\\n' \"$CARGO_TARGET_DIR\"\n"),
     )
     .unwrap();
     std::fs::set_permissions(&cargo, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -1131,7 +1133,10 @@ fn an_edit_under_a_configurations_paths_is_seen() {
 
 /// Built through rustup, a cog is built by the toolchain's rustc, which was
 /// compared, not by the one refused (#2319): `$RUSTC`, or the first `rustc`
-/// on `PATH`, where cargo would look; nor by a configuration's. (rustup is
+/// on `PATH`, where cargo would look; nor by a configuration's. So is it
+/// when the rustc is right and the cargo found does not run, as rustup's
+/// proxy where a toolchain is missing (#2323); and nothing, the build
+/// included, is run in a way that lets rustup install one. (rustup is
 /// a script that finds the test's own toolchain, and leaves `PATH` as it
 /// is, as rustup does.)
 #[test]
@@ -1144,9 +1149,11 @@ fn a_refused_rustc_builds_nothing_through_rustup() {
     let app = app_on(&dir, "Raw", &raw, "p Raw::Calc.answer\n");
     let bin = dir.join("stub-bin");
     std::fs::create_dir_all(&bin).unwrap();
+    let ask = "[ \"$RUSTUP_AUTO_INSTALL\" = 0 ] || echo \"$0 $*\" >> \"$ASKED\"";
+    let asked = dir.join("asked");
     let script = |name: &str, body: &str| {
         let p = bin.join(name);
-        std::fs::write(&p, format!("#!/bin/sh\n{body}\n")).unwrap();
+        std::fs::write(&p, format!("#!/bin/sh\n{ask}\n{body}\n")).unwrap();
         std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
         p.display().to_string()
     };
@@ -1156,7 +1163,11 @@ fn a_refused_rustc_builds_nothing_through_rustup() {
         .unwrap();
     let rustc = Path::new(String::from_utf8(sysroot.stdout).unwrap().trim()).join("bin/rustc");
     assert!(rustc.is_file(), "{}", rustc.display());
-    let rustc = rustc.display();
+    // (Through a script, to see how it is asked.)
+    let rustc = script(
+        "toolchain-rustc",
+        &format!("exec '{}' \"$@\"", rustc.display()),
+    );
     let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_string());
     script(
         "rustup",
@@ -1169,13 +1180,16 @@ fn a_refused_rustc_builds_nothing_through_rustup() {
         "rustc",
         "[ \"$1\" = -vV ] || exit 1\nprintf 'rustc 1.0.0 (deadbeef0 2015-05-15)\\nbinary: rustc\\ncommit-hash: deadbeef00\\nrelease: 1.0.0\\n'",
     );
+    let no_answer = script("cargo", "exit 1");
     let home = dir.join("cargo-home");
     std::fs::create_dir_all(&home).unwrap();
     let path = std::env::var("PATH").unwrap();
-    for (rustc, config) in [
-        (refused.as_str(), String::new()),
-        ("rustc", String::new()),
-        ("rustc", format!("[build]\nrustc = {refused:?}\n")),
+    let wrong = format!("[build]\nrustc = {refused:?}\n");
+    for (rustc, cargo, config) in [
+        (&*refused, &*cargo, ""),
+        ("rustc", &cargo, ""),
+        ("rustc", &cargo, &wrong),
+        (&rustc, &no_answer, ""),
     ] {
         std::fs::write(home.join("config.toml"), config).unwrap();
         let mut envs = own_caches(&dir);
@@ -1183,11 +1197,15 @@ fn a_refused_rustc_builds_nothing_through_rustup() {
         envs.push(("CARGO_HOME", home.display().to_string()));
         envs.push(("PATH", format!("{}:{path}", bin.display())));
         envs.push(("RUSTC", rustc.to_string()));
+        envs.push(("CARGO", cargo.to_string()));
+        envs.push(("ASKED", asked.display().to_string()));
         let (ok, out, err) = quarz(&app, &["run"], &as_refs(&envs));
         assert!(ok, "{err}");
         assert_eq!(out, "42\n");
     }
+    let asked = std::fs::read_to_string(&asked).unwrap_or_default();
     let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(asked, "");
 }
 
 /// Without the cache, a command that fails leaves nothing in the temporary
