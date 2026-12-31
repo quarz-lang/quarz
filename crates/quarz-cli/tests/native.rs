@@ -998,6 +998,67 @@ fn a_native_cog_is_built_under_a_configured_target() {
     assert_eq!(out, "42\n");
 }
 
+/// A package used in place of a dependency by a configuration's `paths`
+/// (#2318): cargo builds on every run, so that an edit of it is seen.
+#[test]
+fn an_edit_under_a_configurations_paths_is_seen() {
+    let dir = std::env::temp_dir().join(format!("quarz-native-paths-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let helper = |at: &Path, value: i64| {
+        std::fs::create_dir_all(at.join("src")).unwrap();
+        std::fs::write(
+            at.join("Cargo.toml"),
+            "[package]\nname = \"helper\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+        )
+        .unwrap();
+        std::fs::write(
+            at.join("src/lib.rs"),
+            format!("pub fn value() -> i64 {{ {value} }}\n"),
+        )
+        .unwrap();
+    };
+    helper(&dir.join("helper"), 4);
+    commit_tagged(&dir.join("helper"));
+    let raw = dir.join("raw");
+    raw_cog(&raw, "helper::value()", "");
+    // (Its lock again, by git now: a local fetch, so no `--offline`.)
+    let manifest = raw.join("native/Cargo.toml");
+    let text = std::fs::read_to_string(&manifest).unwrap();
+    let dependency = format!(
+        "[dependencies]\nhelper = {{ git = \"file://{}\", tag = \"v0.1.0\" }}\n",
+        dir.join("helper").display()
+    );
+    std::fs::write(&manifest, text.replace("[dependencies]\n", &dependency)).unwrap();
+    let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_string());
+    let ok = Command::new(cargo)
+        .args(["generate-lockfile", "--quiet"])
+        .current_dir(raw.join("native"))
+        .status()
+        .unwrap()
+        .success();
+    assert!(ok, "cargo generate-lockfile");
+    git(&raw, &["add", "-A"]);
+    git(&raw, &["commit", "-q", "-m", "a git dependency"]);
+    git(&raw, &["tag", "-f", "v0.1.0"]);
+    let app = app_on(&dir, "Raw", &raw, "p Raw::Calc.answer\n");
+    let home = dir.join("cargo-home");
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::write(
+        home.join("config.toml"),
+        format!("paths = [{:?}]\n", dir.join("local")),
+    )
+    .unwrap();
+    let mut envs = own_caches(&dir);
+    envs.push(("CARGO_HOME", home.display().to_string()));
+    for value in [5, 6] {
+        helper(&dir.join("local"), value);
+        let (ok, out, err) = quarz(&app, &["run"], &as_refs(&envs));
+        assert!(ok, "{err}");
+        assert_eq!(out, format!("{value}\n"));
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A relative `CARGO_HOME` is cargo's, from the directory it runs in, the
 /// package's (#2312): an edit of its configuration is another key. And a
 /// configuration file that is there but cannot be read (here a directory)

@@ -16,7 +16,8 @@
 //!   whole build, it is kept by it: a hit runs no cargo. A miss builds in
 //!   a temporary target directory, removed once the library is kept.
 //! - Such a cog whose build depends on files the key does not cover (a
-//!   path dependency's, or those a cargo configuration includes, #1204) is
+//!   path dependency's, or those a cargo configuration names by `include`,
+//!   #1204, or `paths`, #2318) is
 //!   built by cargo on every run, in a target directory of that key's own:
 //!   cargo is left to judge only what the key does not cover. It does not
 //!   see everything (an `[env]` value of an included file that a build
@@ -323,7 +324,7 @@ fn build_one(
     };
     // The key of a tree the lock pins, and whether it covers the whole
     // build: not the files of a path dependency, nor those a configuration
-    // includes, nor one that cannot be read.
+    // names, nor one that cannot be read.
     let keyed = cog.hash.as_ref().map(|hash| {
         let env = cog_native::environment(&package.dir);
         let abi = quarz_ext::sys::QZ_ABI_MAJOR.to_string();

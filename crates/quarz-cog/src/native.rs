@@ -285,7 +285,7 @@ pub struct Environment {
     /// What it covers, as text, for a build's key.
     pub text: String,
     /// Whether that is every configuration file cargo reads: false when
-    /// one includes others (`may_include`, #1204), or is there and cannot
+    /// one names others (`may_reach_others`), or is there and cannot
     /// be read (#2312; cargo then says why). A build is then not kept by a
     /// key made of `text`.
     pub complete: bool,
@@ -299,7 +299,7 @@ pub struct Environment {
 /// key, so that a profile or a linker of the user's never serves a build
 /// made without it.
 ///
-/// The files these include are not read, and `complete` is then false. An
+/// The files these name (`may_reach_others`) are not read, and `complete` is then false. An
 /// approximation besides, erring towards a stale build
 /// (`QUARZ_NO_CACHE=1` rebuilds): what a build script reads is not in the
 /// key, that is the variables it likes (`CC`, `CFLAGS`,
@@ -328,7 +328,7 @@ pub fn environment(dir: &Path) -> Environment {
     for p in config_files(dir, std::env::var_os("CARGO_HOME"), std::env::home_dir()) {
         match std::fs::read(&p) {
             Ok(bytes) => {
-                complete &= !may_include(&bytes);
+                complete &= !may_reach_others(&bytes);
                 let name = p.display().to_string();
                 out.push_str(&format!("{}:{name}\n{}:", name.len(), bytes.len()));
                 out.push_str(&String::from_utf8_lossy(&bytes));
@@ -363,14 +363,19 @@ fn config_files(dir: &Path, cargo_home: Option<OsString>, home: Option<PathBuf>)
         .collect()
 }
 
-/// Whether the cargo configuration file `bytes` has an `include`, whatever
-/// its value (an empty list too), or is no TOML that could tell. Errs
-/// towards true: towards running cargo.
-fn may_include(bytes: &[u8]) -> bool {
+/// Whether the cargo configuration file `bytes` names other files the build
+/// depends on and its key does not cover: it has an `include` (#1204) or
+/// `paths`, the local packages to use in place of dependencies (#2318),
+/// whatever the value (an empty list too); or is no TOML that could tell.
+/// Errs towards true: towards running cargo.
+///
+/// (Not a `[patch]` of the configuration: what it replaces is written in
+/// `Cargo.lock`, and is a path dependency there.)
+fn may_reach_others(bytes: &[u8]) -> bool {
     std::str::from_utf8(bytes)
         .ok()
         .and_then(|text| toml::from_str::<toml::Table>(text).ok())
-        .is_none_or(|config| config.contains_key("include"))
+        .is_none_or(|config| config.contains_key("include") || config.contains_key("paths"))
 }
 
 /// cargo's `--config` that puts a build's intermediate files in `target`
@@ -645,28 +650,29 @@ mod tests {
         }
     }
 
-    /// Only a top-level `include` counts, whatever its value (cargo refuses
+    /// Only a top-level `include` or `paths` counts, whatever its value (cargo refuses
     /// some); a file that cannot be read as TOML is taken to have one.
     #[test]
-    fn a_configuration_that_may_include_others() {
+    fn a_configuration_that_may_reach_others_others() {
         for text in [
             "include = [\"extra.toml\"]\n",
             "include = \"extra.toml\"\n",
             "include = [{ path = \"extra.toml\", optional = true }]\n",
             "[[include]]\npath = \"extra.toml\"\n",
             "\"include\" = []\n",
+            "paths = [\"/a\"]\n",
             "include = [\n",
         ] {
-            assert!(may_include(text.as_bytes()), "{text}");
+            assert!(may_reach_others(text.as_bytes()), "{text}");
         }
-        assert!(may_include(b"\xff"));
+        assert!(may_reach_others(b"\xff"));
         for text in [
             "",
             "# include = [\"extra.toml\"]\n",
-            "[env]\ninclude = \"x\"\n",
+            "[env]\ninclude = \"x\"\npaths = \"y\"\n",
             "[profile.release]\nopt-level = 1\n",
         ] {
-            assert!(!may_include(text.as_bytes()), "{text}");
+            assert!(!may_reach_others(text.as_bytes()), "{text}");
         }
     }
 }
