@@ -9084,6 +9084,21 @@ impl Checker {
         }
     }
 
+    /// The error for an assignment to local `name`, `depth` frames up, in
+    /// whatever form it is written, from a task's block or a shareable
+    /// procedure it lives outside: these have a copy of it (docs/04 §1).
+    fn refuse_task_assign(&mut self, name: &str, depth: usize, span: Span) {
+        if self.captured_across_task(depth) {
+            self.error(
+                format!(
+                    "cannot assign to `{name}` from {}; it is captured by value",
+                    self.task_block_name()
+                ),
+                span,
+            );
+        }
+    }
+
     fn check_task_capture(&mut self, name: &str, depth: usize, t: &Type, span: Span) {
         if !self.captured_across_task(depth) {
             return;
@@ -14966,15 +14981,7 @@ impl Checker {
         match target {
             LValue::Local { name, span } => {
                 if let Some((depth, slot)) = self.lookup_var(name) {
-                    if self.captured_across_task(depth) {
-                        self.error(
-                            format!(
-                                "cannot assign to `{name}` from {}; it is captured by value",
-                                self.task_block_name()
-                            ),
-                            *span,
-                        );
-                    }
+                    self.refuse_task_assign(name, depth, *span);
                     let declared = {
                         let n = self.env.frames.len();
                         self.env.frames[n - 1 - depth].vars[slot].declared.clone()
@@ -15179,15 +15186,7 @@ impl Checker {
         let current = match target {
             LValue::Local { name, span } => match self.lookup_var(name) {
                 Some((depth, slot)) => {
-                    if self.captured_across_task(depth) {
-                        self.error(
-                            format!(
-                                "cannot assign to `{name}` from {}; it is captured by value",
-                                self.task_block_name()
-                            ),
-                            *span,
-                        );
-                    }
+                    self.refuse_task_assign(name, depth, *span);
                     self.out.var_refs.insert(
                         *span,
                         VarRef {
@@ -15671,6 +15670,7 @@ impl Checker {
         match lv {
             LValue::Local { name, span: vspan } => {
                 if let Some((depth, slot)) = self.lookup_var(name) {
+                    self.refuse_task_assign(name, depth, *vspan);
                     let declared = {
                         let n = self.env.frames.len();
                         self.env.frames[n - 1 - depth].vars[slot].declared.clone()
@@ -18745,15 +18745,7 @@ impl Checker {
                 let Some((depth, slot)) = self.lookup_var(name) else {
                     return Some(vt);
                 };
-                if self.captured_across_task(depth) {
-                    self.error(
-                        format!(
-                            "cannot assign to `{name}` from {}; it is captured by value",
-                            self.task_block_name()
-                        ),
-                        *span,
-                    );
-                }
+                self.refuse_task_assign(name, depth, *span);
                 let declared = {
                     let n = self.env.frames.len();
                     self.env.frames[n - 1 - depth].vars[slot].declared.clone()
@@ -29625,6 +29617,7 @@ impl Checker {
         });
         if let Some((depth, slot)) = existing {
             // Re-binding an existing variable: it must accept the type.
+            self.refuse_task_assign(name, depth, span);
             let declared = {
                 let n = self.env.frames.len();
                 self.env.frames[n - 1 - depth].vars[slot].declared.clone()

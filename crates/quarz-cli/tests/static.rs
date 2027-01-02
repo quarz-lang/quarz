@@ -3254,6 +3254,27 @@ fn a_generated_methods_body_is_not_in_its_statements_reach() {
 }
 
 #[test]
+fn a_generated_methods_body_assigns_no_outer_variable_in_any_form_2293() {
+    // The body has its captures by value, as a task's block has (docs/14
+    // §5): a multiple assignment and a pattern are refused as `a = 2` is.
+    let d = dir();
+    for form in ["a = 2", "x, a = 1, 2; p x", "5 => a", "p(5 in Int => a)"] {
+        write(&d.0, "lib.qz", &format!("class Base\n  static def self.gen -> Void\n    a = 1\n    def_method(:m) {{ {form}; a }}\n  end\nend\n"));
+        let app = write(
+            &d.0,
+            "app.qz",
+            "require_relative \"lib\"\nclass A < Base\n  gen\nend\np A.new.m\n",
+        );
+        let (ok, _, err) = quarz(&d.0, &["run", app.to_str().unwrap()], &[]);
+        assert!(!ok, "{form}");
+        assert!(
+            err.contains("error: cannot assign to `a` from a block given to `def_method` (it becomes a method's body); it is captured by value"),
+            "{form}: {err}"
+        );
+    }
+}
+
+#[test]
 fn a_block_a_union_receiver_may_call_stays_in_the_reach() {
     // `r.def_method(:x) { ... }` on `Type[Base] | Runner`: the block may
     // be `Runner#def_method`'s, which calls it at compile time, so it is
