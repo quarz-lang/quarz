@@ -466,7 +466,8 @@ impl Lowerer {
     /// #1576's warnings for `quarz check`, which does not lower the
     /// program: only the functions holding a site in the program's own
     /// files (`Output::drain_sites`, `own`) are lowered, a method's body
-    /// through `lower_method`, top-level code through its unit's, each
+    /// through `lower_method`, top-level code through its unit's, a
+    /// constant's or a field's initializer through `FnBuilder::init`, each
     /// decided as `finish` decides it (`quarz_ir::live` on the function as
     /// lowered). The tables `declare` built are their context. Returns
     /// (file, span start, span end).
@@ -499,12 +500,17 @@ impl Lowerer {
         }
         let mut methods: Vec<MethodId> = Vec::new();
         let mut unit_files: Vec<u32> = Vec::new();
+        let mut inits: HashSet<u32> = HashSet::default();
         for site in out.drain_sites.values().filter(|s| own(s.file)) {
             match site.owner {
                 SelfOwner::Method(m) => methods.push(m),
                 SelfOwner::Unit(f) => unit_files.push(f),
-                // (A block's or an initializer's: not lowered here.)
-                _ => {}
+                SelfOwner::InitExpr(e) => {
+                    inits.insert(e);
+                }
+                // (No site's: the owner is the root frame's, by
+                // `Checker::self_owner`.)
+                SelfOwner::Block(_) | SelfOwner::Init => {}
             }
         }
         methods.sort_unstable();
@@ -522,6 +528,22 @@ impl Lowerer {
             let id = self.alloc_func();
             let f = FnBuilder::top_level(self, world, out, u);
             self.set_func(id, f);
+        }
+        // (The initializers holding one. A `static` statement's is not
+        // found here, nor told by `run`: it has run already.)
+        let consts =
+            (world.consts.iter()).filter_map(|c| Some((c.file, c.owner, c.value.as_ref()?)));
+        let defaults = world.classes.iter().flat_map(|class| {
+            (class.fields.iter())
+                .filter_map(|f| Some((class.file, Some(class.id), f.default.as_ref()?)))
+        });
+        for (file, class, value) in consts.chain(defaults) {
+            if inits.contains(&value.id) {
+                let id = self.alloc_func();
+                let name = "initializer".to_string();
+                let f = FnBuilder::init(self, world, out, name, file, class, value);
+                self.set_func(id, f);
+            }
         }
         let mut warnings = std::mem::take(&mut self.drain_warnings);
         warnings.sort_unstable();

@@ -466,7 +466,8 @@ struct Frame {
 /// A conversion #1576's warning may be about (`Output::drain_sites`):
 /// its file (as `World::file_groups` keys files), its span, and the
 /// function whose body holds it (the method's, the unit's for top-level
-/// code), the one `quarz check` lowers to decide it.
+/// code, an initializer's by its expression), the one `quarz check`
+/// lowers to decide it.
 #[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct DrainSite {
     pub file: u32,
@@ -519,7 +520,7 @@ pub enum SelfOwner {
     /// A constant or field initializer.
     Init,
     /// One initializer or `static` statement, by its expression: only in
-    /// `Output::self_frames`, where each needs an entry of its own (`Init`
+    /// `Output::self_frames` and a `DrainSite`, which name one (`Init`
     /// is all of them, and a constant outside a class has its file's
     /// `Unit`; #2334).
     InitExpr(NodeId),
@@ -11704,7 +11705,7 @@ impl Checker {
                     let at = DrainSite {
                         file: self.env.file,
                         span: expr.span,
-                        owner: self.env.frames[0].owner,
+                        owner: self.self_owner(0),
                     };
                     self.drain_local(key).sites.push((expr.id, at));
                 }

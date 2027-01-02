@@ -120,7 +120,9 @@ fn failures_of(name: &str) -> Vec<String> {
         }
         return failures;
     }
-    if !checked.status.success() || !diagnostics.is_empty() {
+    // (`a_kept_lazy_bodys_builder_record_survives_the_discard` has its one
+    // warning.)
+    if !checked.status.success() || name != WARNS && !diagnostics.is_empty() {
         failures.push(format!(
             "`quarz check` ({}) reports\n{}",
             checked.status,
@@ -162,14 +164,23 @@ fn a_discarded_check_leaves_nothing() {
     assert!(report.is_empty(), "\n{report}");
 }
 
-/// The warning of `drain_lazy.qz`, which only a run prints: the record
-/// a kept lazy body wrote survives the discard around it.
+/// The one program that is right and has a warning.
+const WARNS: &str = "drain_lazy.qz";
+
+/// The warning of `drain_lazy.qz`, which `check` and a run print once
+/// (#2280): the record a kept lazy body wrote survives the discard
+/// around it.
 #[test]
 fn a_kept_lazy_bodys_builder_record_survives_the_discard() {
-    let ran = quarz("run", "drain_lazy.qz", false);
-    let stderr = String::from_utf8_lossy(&ran.stderr);
-    assert!(
-        stderr.contains("drain_lazy.qz:24:3: warning: this copies the builder's contents"),
-        "{stderr}"
-    );
+    for command in ["check", "run"] {
+        let out = quarz(command, WARNS, false);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            out.status.success()
+                && stderr.matches("warning:").count() == 1
+                && stderr
+                    .contains("drain_lazy.qz:23:3: warning: this copies the builder's contents"),
+            "{command}: {stderr}"
+        );
+    }
 }
