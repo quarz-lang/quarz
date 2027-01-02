@@ -14,6 +14,7 @@ done
 | `fib.qz` | method calls and integer arithmetic (`fib(37)`) |
 | `loop.qz` | `while` loops, local variables and `+=` (120 M iterations) |
 | `collections.qz` | `Array`/`Hash` building, `map`/`select`/`reduce` with blocks |
+| `comprehension.qz` | `for` over two ranges with a guard, one that keeps few elements and one that keeps half (#320) |
 | `objects.qz` | object construction, field access and dynamic dispatch |
 | `strings.qz` | string concatenation, interpolation and splitting |
 | `dispatch.qz` | calls to a method three classes override (45 M dispatched calls) |

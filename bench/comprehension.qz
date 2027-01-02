@@ -1,0 +1,9 @@
+def sparse(n: Int, v: Int) -> Int
+  (for i in 0...n, j in 0...n when i + j == v do i * j end).size
+end
+def half(n: Int, v: Int) -> Int
+  (for i in 0...n, j in 0...n when (i + j + v) % 2 == 0 do i * j end).size
+end
+total = 0
+40.times { |r| total += sparse(300, r) + half(300, r) }
+puts total
