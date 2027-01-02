@@ -8975,6 +8975,86 @@ fn shareable_procedures() {
 }
 
 #[test]
+fn every_form_assigning_an_outer_variable_of_a_task_is_refused_2293() {
+    // What captures by value has a copy of an outer variable: no form of
+    // assignment takes one, not only `a = 1` (docs/04 §1). The axes: what
+    // captures, directly in it or in a block there, and the form. Not
+    // here: a block given to `def_method` (`static.rs`).
+    let outer = "data Pt = (n: Int)\na: Int? = 1\nb: Array[Int] = [0]\n";
+    let run = "def run(&h: shareable () -> Void) -> Void\n  h.call\nend\n";
+    let captures = [
+        ("Task.spawn { @ }.await", "a task block"),
+        ("Task.blocking { @ }", "a task block"),
+        ("Task.scope { |s| s.spawn { @ }.await }", "a task block"),
+        (
+            "Task.spawn { Task.spawn { @ }.await }.await",
+            "a task block",
+        ),
+        (
+            "f: shareable () -> Void = -> { @ }",
+            "a shareable procedure",
+        ),
+        ("run { @ }", "a shareable procedure"),
+        ("at_exit { @ }", "a shareable procedure"),
+        (
+            "run { if true\n  while true\n @\n break\n end\n end }",
+            "a shareable procedure",
+        ),
+        ("run { g = -> { @; nil }; g.call }", "a shareable procedure"),
+    ];
+    for (form, name) in [
+        ("a = 2", "a"),
+        ("a += 1 if a", "a"),
+        ("a ||= 2", "a"),
+        ("b.push!(1)", "b"),
+        ("x, a = 1, nil; p x", "a"),
+        ("x, (y, a) = 1, [2, 3]; p x, y", "a"),
+        ("x, *b = [1, 2]; p x", "b"),
+        ("x, (y, *b) = 1, [2, 3]; p x, y", "b"),
+        ("5 => a", "a"),
+        ("5 => Int => a", "a"),
+        ("[5, 6] => [_, a]", "a"),
+        ("[5, 6] => [_, *b]", "b"),
+        ("{k: 5} => {k: a}", "a"),
+        ("{a: 5} => {a:}", "a"),
+        ("[4, 5, 6] => [*, 5, a]", "a"),
+        ("Pt.new(5) => Pt(n: a)", "a"),
+        ("p(5 in a)", "a"),
+        ("p(5 in Int => a)", "a"),
+        ("puts 1 if [5, 6] in [_, *b]", "b"),
+    ] {
+        for (capture, what) in captures {
+            err(
+                &format!("{outer}{run}{}\n", capture.replace('@', form)),
+                &format!("cannot assign to `{name}` from {what}"),
+            );
+        }
+    }
+    // A variable of the block's own, and a name bound anew: no assignment
+    // to the outer one.
+    for form in [
+        "for a in [5]; p a; end",
+        "case 5; in Int => a then p a; end",
+        "case [5, 6]; in [a, *b] then p a, b; end",
+        "begin; raise \"x\"; rescue => a; p a.message; end",
+        "a := 2; x, a = 1, 3; p x, a",
+        "a: Int = 2; 5 => a; p a",
+        "z = 0; 5 => z; x, z = 1, 6; p x, z",
+        "z = 0; [1].each { x, z = 1, 7; p x }; p z",
+        "z = 0; [1].each { |q| q => z }; p z",
+        "[1].each { |a| a => c; p c }",
+    ] {
+        for (capture, _) in captures {
+            ok(&format!("{outer}{run}{}\n", capture.replace('@', form)));
+        }
+    }
+    // (A closure that is not shareable has the variable itself.)
+    ok(&format!(
+        "{outer}f = -> {{ x, a = 1, nil; 5 => a; p x }}\nf.call\n"
+    ));
+}
+
+#[test]
 fn a_yield_from_a_task_or_shareable_procedure_needs_a_shareable_block() {
     // `yield` runs the method's block, a capture as `blk.call` is: from a
     // block that may run on another task, only a `shareable` one (#739).
