@@ -143,7 +143,7 @@ impl Remap for SelfOwner {
         match self {
             SelfOwner::Method(x) => method(m, x),
             SelfOwner::Unit(f) => *f = m.files.get(*f),
-            SelfOwner::Block(_) | SelfOwner::Init => {}
+            SelfOwner::Block(_) | SelfOwner::Init | SelfOwner::InitExpr(_) => {}
         }
     }
 }
@@ -222,10 +222,10 @@ impl Remap for Output {
                 }
             }
         });
-        let old = std::mem::take(&mut self.self_slots);
-        for (mut k, v) in old {
+        let old = std::mem::take(&mut self.self_frames);
+        for mut k in old {
             k.remap(m);
-            self.self_slots.insert(k, v);
+            self.self_frames.insert(k);
         }
         let old = std::mem::take(&mut self.usable_on_entry);
         for mut k in old {

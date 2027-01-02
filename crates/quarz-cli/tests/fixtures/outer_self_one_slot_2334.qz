@@ -1,0 +1,55 @@
+# A frame keeps its `self` in one place for the blocks with a receiver in
+# it, wherever in the frame they are written: a parameter's default and a
+# `case` arm's pattern hid that place from the blocks after them, and a
+# block's keyword default was evaluated before it was filled; the call
+# then ran on nil (#2334).
+class R
+  def initialize; end
+end
+class K
+  @v: Int = 40
+  def initialize; end
+  def v -> Int = @v
+  def me -> K = self
+  def self.tag -> String = "tag of #{self.name}"
+
+  # a parameter's default, and the body
+  def body(a: Int = R.new.instance_exec { v }) -> Int = a + R.new.instance_exec { v } + 1
+  # two defaults, of values that could be nil unnoticed
+  def two(a: K = R.new.instance_exec { me }, b: K = R.new.instance_exec { me }) -> String = "#{a.nil?} #{b.nil?}"
+  def keywords(*, a: Int = R.new.instance_exec { v }, b: Int = R.new.instance_exec { v + 2 }) -> Int = a + b
+  def self.of_class(a: String = R.new.instance_exec { tag }) -> String = a + ", " + R.new.instance_exec { tag }
+
+  # a pattern, and a later arm's body
+  def arm(n: Int) -> Int
+    case n
+    in ^(R.new.instance_exec { v }) then 1
+    in x then x + R.new.instance_exec { v }
+    end
+  end
+
+  # a block's keyword default, and a lambda's
+  def block -> Int = [3].map { |x, *, k: Int = R.new.instance_exec { v }| x + k }.sum
+  def lambda -> Int
+    f = ->(x: Int, *, k: Int = R.new.instance_exec { v }) { x + k }
+    f.call(4) + f.call(4, k: 1)
+  end
+
+  # in an initializer
+  ARMS = [case "zz"
+          in ^(R.new.instance_exec { tag }) then "first"
+          in x then x
+          end, R.new.instance_exec { tag }]
+  BLOCK = [1].map { |x, *, k: String = R.new.instance_exec { tag }| "#{x} #{k}" }
+end
+k = K.new
+p k.body, k.body(2)
+p k.two, k.two(k), k.two(k, k)
+p k.keywords, k.keywords(a: 1), k.keywords(b: 1)
+p K.of_class, K.of_class("given")
+p k.arm(40), k.arm(5)
+p k.block, k.lambda
+p K::ARMS, K::BLOCK
+
+# a block whose own `self` is the receiver, read from a block in its default
+p k.instance_exec { |*, j: Int = R.new.instance_exec { v }| j + 5 }

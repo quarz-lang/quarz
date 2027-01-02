@@ -31,6 +31,14 @@ pub struct VarRef {
     pub slot: u32,
 }
 
+/// In `Output::var_refs`, the slot of a read of an enclosing `self`
+/// (`Output::outer_self_calls`): the `self` that the frame `depth` up
+/// keeps. No variable of the frame: its place is the lowering's
+/// (`FnBuilder::resolve`), so it does not depend on when, or in which of
+/// a block's checks, a read is first met (#2334). No frame has so many
+/// variables.
+pub const OUTER_SELF_SLOT: u32 = u32::MAX - 1;
+
 /// What a `...` stands for (`Output::forwards`, decided by
 /// `Checker::forwarding`, the one place): the parameters of the method it
 /// is in (in a block given to `def_method`, the block's, which become the
@@ -172,7 +180,7 @@ pub struct Output {
     pub var_refs: FxHashMap<Span, VarRef>,
     /// Implicit-self calls inside a block with a receiver that go to an
     /// enclosing `self` instead: the receiver of the call is read from
-    /// the hidden slot `var_refs[span]`.
+    /// the frame `var_refs[span]` names (`OUTER_SELF_SLOT`).
     pub outer_self_calls: rustc_hash::FxHashSet<NodeId>,
     /// For each of `outer_self_calls`, how many blocks with a receiver
     /// out the `self` it reaches is (1: the receiver of the block around
@@ -239,8 +247,9 @@ pub struct Output {
     /// receiver's type has no `foo!`): the call targets `foo` and its
     /// result is stored into the receiver, a local or a field.
     pub bang_assign: rustc_hash::FxHashSet<NodeId>,
-    /// Functions that must store their `self` in a hidden frame slot.
-    pub self_slots: FxHashMap<SelfOwner, u32>,
+    /// Functions that must keep their `self` for the blocks with a
+    /// receiver in them (`OUTER_SELF_SLOT`).
+    pub self_frames: rustc_hash::FxHashSet<SelfOwner>,
     /// Calls of a `static def` from code that is not static (a method
     /// body, the top level): each is an error after lowering when the
     /// callee turns out to be compile-time only (docs/14 §3).
@@ -481,11 +490,6 @@ struct DrainLocal {
     sites: Vec<(NodeId, DrainSite)>,
 }
 
-/// The name of the hidden frame variable holding a function's `self`.
-const SELF_SLOT: &str = "%self";
-/// A slot `restore_member` leaves unused under a kept `SELF_SLOT`.
-const CUT_SLOT: &str = "%cut";
-
 /// The error of a call whose checks (a union receiver's members) take
 /// its block as a `Quoted`, one of a procedure with a receiver and
 /// another of one without: the tree is built once, and its `self`, what
@@ -504,7 +508,7 @@ enum QuotedAs {
     Quoted(bool),
 }
 
-/// A function whose frame may hold its `self` in a hidden slot.
+/// A function whose frame may keep its `self` (`Output::self_frames`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum SelfOwner {
     Method(MethodId),
@@ -514,6 +518,11 @@ pub enum SelfOwner {
     Unit(u32),
     /// A constant or field initializer.
     Init,
+    /// One initializer or `static` statement, by its expression: only in
+    /// `Output::self_frames`, where each needs an entry of its own (`Init`
+    /// is all of them, and a constant outside a class has its file's
+    /// `Unit`; #2334).
+    InitExpr(NodeId),
 }
 
 /// In `Output::lexical_slots`, the slot that stands for the receiver of a
@@ -548,7 +557,7 @@ const UNION_SELF_RULE: &str = "a block given to a union receiver must";
 /// An implicit call in a block given to a union receiver, as one
 /// member's check saw it (`Checker::self_uses`): the `self` it reads, as
 /// the frame whose `self` that is (the block's own, for a call on it; the
-/// one whose hidden slot a call falling through reads, `bind_outer_self`),
+/// one whose kept `self` a call falling through reads, `bind_outer_self`),
 /// that `self`'s type, and the name called. Its method is the call's
 /// record once checked. (The members' checks push the same frames: their
 /// blocks differ only in having a receiver or not.)
@@ -1418,15 +1427,15 @@ enum TableUndo {
     KeptWithinCall(NodeId, bool),
     /// A call's fall-through to an enclosing `self` (`bind_outer_self`)
     /// before a check recorded one: in `outer_self_calls`, its depth, the
-    /// variable reference at its span, and the hidden slot of the frame
-    /// the `self` is read from (`Output::self_slots`, #2132).
+    /// variable reference at its span, and the frame the `self` is read
+    /// from when this record put it in `Output::self_frames` (#2132).
     OuterSelf(
         NodeId,
         Span,
         bool,
         Option<u32>,
         Option<VarRef>,
-        (SelfOwner, Option<u32>),
+        Option<SelfOwner>,
     ),
     /// An entry of `Checker::self_uses`, at this index.
     SelfUse(usize),
@@ -4689,11 +4698,10 @@ impl Checker {
                 TableUndo::Varied(id) => {
                     self.out.varied_types.remove(&id);
                 }
-                TableUndo::OuterSelf(id, span, was, depth, var, (owner, slot)) => {
-                    match slot {
-                        Some(s) => self.out.self_slots.insert(owner, s),
-                        None => self.out.self_slots.remove(&owner),
-                    };
+                TableUndo::OuterSelf(id, span, was, depth, var, added) => {
+                    if let Some(owner) = added {
+                        self.out.self_frames.remove(&owner);
+                    }
                     if !was {
                         self.out.outer_self_calls.remove(&id);
                     }
@@ -9724,29 +9732,7 @@ impl Checker {
         // trial's rewind would cut them to their lengths at its start.)
         let log = std::mem::take(&mut self.env.leave_log);
         let init = self.env.init.clone();
-        // (So does the hidden variable of the enclosing `self`, which a
-        // member whose block has a receiver binds (`bind_outer_self_slot`):
-        // the records of that member's check name its slot
-        // (`Output::var_refs`, `self_slots`), and they are kept, #2178.)
-        let slot = |f: &Frame| f.vars.iter().position(|v| v.name == SELF_SLOT);
-        let self_slots: Vec<Option<usize>> = self.env.frames.iter().map(slot).collect();
         self.restore_trial_flow(state);
-        for (f, slot) in self.env.frames.iter_mut().zip(self_slots) {
-            let Some(slot) = slot.filter(|&slot| slot >= f.vars.len()) else {
-                continue;
-            };
-            // (The slots under it, of variables the member declared in the
-            // call before it, are left unused: the next member's variables
-            // come after.)
-            for name in std::iter::repeat_n(CUT_SLOT, slot - f.vars.len()).chain([SELF_SLOT]) {
-                f.vars.push(VarInfo {
-                    name: name.to_string(),
-                    declared: Type::Nothing,
-                    narrowed: None,
-                    listed: false,
-                });
-            }
-        }
         self.env.leave_log = log;
         self.env.init = init;
         let e = &mut self.env;
@@ -19590,7 +19576,7 @@ impl Checker {
             false => None,
         };
         let fallen = fell.is_some();
-        // The frame whose `self` is read: the hidden slot's, or
+        // The frame whose `self` is read: the one that keeps it, or
         // the one whose receiver block gave the current `self`.
         let (frame, self_ty) = match &fell {
             Some((outer, k)) => (self.env.receivers[*k].outer_frame, outer.clone()),
@@ -19604,8 +19590,8 @@ impl Checker {
     }
 
     /// Route an implicit-self call of `name` to the `self` of receiver
-    /// level `k`: that function keeps its `self` in a hidden frame slot
-    /// the block reads like a captured variable.
+    /// level `k`: that function keeps its `self`, which the block reads
+    /// like a captured variable (`OUTER_SELF_SLOT`).
     fn bind_outer_self(&mut self, expr: &Expr, name: &str, k: usize) {
         // (The `self` it reaches is the method's own: the outermost
         // receiver's outer `self`, or in a block lifted to a method
@@ -19620,7 +19606,7 @@ impl Checker {
             self.note_leave(expr.span, Some(kind));
         }
         let owner_frame = self.env.receivers[k].outer_frame;
-        // The hidden slot is filled where that `self` is: by a task block
+        // It is kept where that `self` is: by a task block
         // or shareable procedure at or around its frame, from the `self`
         // it holds (counted for any `k`: an error towards keeping it).
         let ids: Vec<NodeId> = (self.env.task_procs.iter())
@@ -19682,29 +19668,26 @@ impl Checker {
                 );
             }
         }
-        self.bind_outer_self_slot(expr, k);
+        self.bind_outer_self_read(expr, k);
+    }
+
+    /// The key of frame `at` in `Output::self_frames`, which the function
+    /// lowered for it asks by.
+    fn self_owner(&self, at: usize) -> SelfOwner {
+        match self.env.initializer {
+            Some(e) if at == 0 => SelfOwner::InitExpr(e),
+            _ => self.env.frames[at].owner,
+        }
     }
 
     /// Record that `expr` reads the `self` outside the `k`-th block with
-    /// a receiver around it, from the hidden slot of the frame that `self`
-    /// belongs to (`Output::outer_self_calls`, `self_slots`).
-    fn bind_outer_self_slot(&mut self, expr: &Expr, k: usize) {
+    /// a receiver around it, which the frame that `self` belongs to keeps
+    /// (`Output::outer_self_calls`, `self_frames`).
+    fn bind_outer_self_read(&mut self, expr: &Expr, k: usize) {
         let owner_frame = self.env.receivers[k].outer_frame;
-        let frame = &mut self.env.frames[owner_frame];
-        let slot = match frame.vars.iter().position(|v| v.name == SELF_SLOT) {
-            Some(i) => i as u32,
-            None => {
-                frame.vars.push(VarInfo {
-                    name: SELF_SLOT.to_string(),
-                    declared: Type::Nothing,
-                    narrowed: None,
-                    listed: false,
-                });
-                frame.vars.len() as u32 - 1
-            }
-        };
-        let owner = frame.owner;
+        let owner = self.self_owner(owner_frame);
         let depth = (self.env.frames.len() - 1 - owner_frame) as u32;
+        let added = self.out.self_frames.insert(owner);
         // (Journaled: a check discarded, an overload tried with its
         // block's receiver type not yet inferred, leaves no fall-through
         // behind for the candidate chosen.)
@@ -19714,10 +19697,10 @@ impl Checker {
             self.out.outer_self_calls.contains(&expr.id),
             self.out.outer_self_depths.get(&expr.id).copied(),
             self.out.var_refs.get(&expr.span).copied(),
-            (owner, self.out.self_slots.get(&owner).copied()),
+            added.then_some(owner),
         ));
+        let slot = OUTER_SELF_SLOT;
         self.out.var_refs.insert(expr.span, VarRef { depth, slot });
-        self.out.self_slots.insert(owner, slot);
         self.out.outer_self_calls.insert(expr.id);
         self.out
             .outer_self_depths
@@ -19752,7 +19735,7 @@ impl Checker {
     }
 
     /// Whether the implicit call `expr`, just checked, fell through to an
-    /// enclosing `self`, and to which hidden slot.
+    /// enclosing `self`, and to which frame's.
     fn fell_through(&self, expr: &Expr) -> Option<VarRef> {
         if self.out.outer_self_calls.contains(&expr.id) {
             self.out.var_refs.get(&expr.span).copied()
@@ -19763,7 +19746,7 @@ impl Checker {
 
     /// A block given to a union receiver is compiled once: an implicit
     /// call in it that one member's check sends to the block's own `self`
-    /// and another's to an enclosing one (read from its hidden slot), or a
+    /// and another's to an enclosing one (read from the frame that keeps it), or a
     /// function for one and a method for another, or one `self`'s
     /// overloads chosen per member, would run the wrong method or on the
     /// wrong object (`self_uses_differ`). `uses` holds each
@@ -19818,11 +19801,11 @@ impl Checker {
     }
 
     /// Whether two checks' uses cannot be compiled as one. A call falling
-    /// through reads an enclosing frame's hidden slot (`bind_outer_self`),
+    /// through reads the `self` an enclosing frame keeps (`bind_outer_self`),
     /// and the compiled block reads it for every member: another member's
     /// must fall through to that frame too, or read its own `self` with no
     /// receiver block between that frame and the call (that `self` is the
-    /// slot's), with the same method (tested by the receivers' classes,
+    /// frame's), with the same method (tested by the receivers' classes,
     /// not the `self`'s). Calls on the block's own `self` (its receiver,
     /// or the enclosing `self` where its block has none, its `self` at run
     /// time) are chosen by a test of its class: overrides, or overloads on
@@ -28795,9 +28778,9 @@ impl Checker {
             self.super_leaves(expr);
         }
         // (The lowering passes that `self` as the receiver, read from the
-        // hidden slot, as an implicit call falling through to it.)
+        // frame that keeps it, as an implicit call falling through to it.)
         if let Some(k) = method_self {
-            self.bind_outer_self_slot(expr, k);
+            self.bind_outer_self_read(expr, k);
         }
         if m.name == "initialize" {
             // The superclass initialize assigned its fields, perhaps other
@@ -28819,7 +28802,7 @@ impl Checker {
     /// `Output::forwards` entry removed. What else it records is never
     /// read: the forwarded variables' `var_refs` entry, at the `super`'s
     /// own span, is read only for an `outer_self_calls` `super`, whose
-    /// entry `bind_outer_self_slot` writes after the trial (journaled);
+    /// entry `bind_outer_self_read` writes after the trial (journaled);
     /// their `node_types` and `block_pass` entries are under `FORWARD_ID`
     /// nodes, in `load::SYNTH_UNIT`'s range, which no unit's output takes
     /// and the lowering never looks up (it reads `Output::forwards`).

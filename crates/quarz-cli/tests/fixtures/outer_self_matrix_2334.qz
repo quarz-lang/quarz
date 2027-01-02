@@ -1,0 +1,498 @@
+# A call in a block with a receiver, which the receiver does not answer,
+# goes to the `self` around the block. The cells: whose `self` that is (a
+# method's, a lambda's, a block's with a receiver of its own, a constant's
+# initializer's), the receiver (an object; one that may be nil, by `&.`;
+# one that may be nil in the block of a call on two classes, which is
+# checked once per class, for one of them with nothing there), and where
+# the read is (the block; a block and a lambda in it; a keyword default; a
+# `case` arm; a parameter's default). Each cell has a variable before and
+# after the read, which keep their values (#2334); the block of a call on
+# two classes reads the `self` again after them.
+#
+# Not here, as they cannot be written: a file's top level as the owner (it
+# has no `self` with methods of its own), a positional default of a block
+# or a lambda, a field's default using the object. A `static` statement's
+# cells are in `tests/cogs.rs`.
+class R
+  def initialize; end
+end
+class A
+  def initialize; end
+  def with(&f: (R?) -> Object) -> Object = f.call(R.new)
+end
+class B
+  def initialize; end
+  def with(&f: (Nil) -> Object) -> Object = f.call(nil)
+end
+def pick(b: Bool) -> A | B = b ? A.new : B.new
+def maybe(b: Bool) -> R? = b ? R.new : nil
+
+class K
+  @v: Int = 40
+  def initialize; end
+  def v -> Int = @v
+  def self.v -> Int = self.name == "K" ? 40 : 0
+  def plain_block -> Object
+    a = 1
+    r = R.new.instance_exec { v }
+    d = "d"
+    [a, r, d]
+  end
+  def lambda_plain_block -> Object
+    f = -> do
+      a = 1
+      r = R.new.instance_exec { v }
+      d = "d"
+      [a, r, d]
+    end
+    f.call
+  end
+  PLAIN_BLOCK_TRUE = begin
+    a = 1
+    r = R.new.instance_exec { v }
+    d = "d"
+    [a, r, d].inspect
+  end
+  def plain_nested -> Object
+    a = 1
+    r = R.new.instance_exec { [[1, 2].map { |i| v + i }, -> { v }.call] }
+    d = "d"
+    [a, r, d]
+  end
+  def lambda_plain_nested -> Object
+    f = -> do
+      a = 1
+      r = R.new.instance_exec { [[1, 2].map { |i| v + i }, -> { v }.call] }
+      d = "d"
+      [a, r, d]
+    end
+    f.call
+  end
+  PLAIN_NESTED_TRUE = begin
+    a = 1
+    r = R.new.instance_exec { [[1, 2].map { |i| v + i }, -> { v }.call] }
+    d = "d"
+    [a, r, d].inspect
+  end
+  def plain_keyword -> Object
+    a = 1
+    r = [3].map { |y, *, k: Object? = R.new.instance_exec { v }| [y, k] }
+    d = "d"
+    [a, r, d]
+  end
+  def lambda_plain_keyword -> Object
+    f = -> do
+      a = 1
+      r = [3].map { |y, *, k: Object? = R.new.instance_exec { v }| [y, k] }
+      d = "d"
+      [a, r, d]
+    end
+    f.call
+  end
+  PLAIN_KEYWORD_TRUE = begin
+    a = 1
+    r = [3].map { |y, *, k: Object? = R.new.instance_exec { v }| [y, k] }
+    d = "d"
+    [a, r, d].inspect
+  end
+  def plain_arm -> Object
+    a = 1
+    r = (case 5; in 0 then 0; in y then [y, R.new.instance_exec { v }]; end)
+    d = "d"
+    [a, r, d]
+  end
+  def lambda_plain_arm -> Object
+    f = -> do
+      a = 1
+      r = (case 5; in 0 then 0; in y then [y, R.new.instance_exec { v }]; end)
+      d = "d"
+      [a, r, d]
+    end
+    f.call
+  end
+  PLAIN_ARM_TRUE = begin
+    a = 1
+    r = (case 5; in 0 then 0; in y then [y, R.new.instance_exec { v }]; end)
+    d = "d"
+    [a, r, d].inspect
+  end
+  def plain_default(b: Bool, a: Object? = R.new.instance_exec { v }, c: Object? = R.new.instance_exec { [v] }) -> Object = [a, c, R.new.instance_exec { v }]
+  def plain_default_lambda(b: Bool) -> Object = ->(y: Int, *, a: Object? = R.new.instance_exec { v }) { [y, a] }.call(2)
+  def nilable_block(b: Bool) -> Object
+    a = 1
+    r = maybe(b)&.instance_exec { v }
+    d = "d"
+    [a, r, d]
+  end
+  def lambda_nilable_block(b: Bool) -> Object
+    f = -> do
+      a = 1
+      r = maybe(b)&.instance_exec { v }
+      d = "d"
+      [a, r, d]
+    end
+    f.call
+  end
+  NILABLE_BLOCK_TRUE = begin
+    a = 1
+    r = maybe(true)&.instance_exec { v }
+    d = "d"
+    [a, r, d].inspect
+  end
+  NILABLE_BLOCK_FALSE = begin
+    a = 1
+    r = maybe(false)&.instance_exec { v }
+    d = "d"
+    [a, r, d].inspect
+  end
+  def nilable_nested(b: Bool) -> Object
+    a = 1
+    r = maybe(b)&.instance_exec { [[1, 2].map { |i| v + i }, -> { v }.call] }
+    d = "d"
+    [a, r, d]
+  end
+  def lambda_nilable_nested(b: Bool) -> Object
+    f = -> do
+      a = 1
+      r = maybe(b)&.instance_exec { [[1, 2].map { |i| v + i }, -> { v }.call] }
+      d = "d"
+      [a, r, d]
+    end
+    f.call
+  end
+  NILABLE_NESTED_TRUE = begin
+    a = 1
+    r = maybe(true)&.instance_exec { [[1, 2].map { |i| v + i }, -> { v }.call] }
+    d = "d"
+    [a, r, d].inspect
+  end
+  NILABLE_NESTED_FALSE = begin
+    a = 1
+    r = maybe(false)&.instance_exec { [[1, 2].map { |i| v + i }, -> { v }.call] }
+    d = "d"
+    [a, r, d].inspect
+  end
+  def nilable_keyword(b: Bool) -> Object
+    a = 1
+    r = [3].map { |y, *, k: Object? = maybe(b)&.instance_exec { v }| [y, k] }
+    d = "d"
+    [a, r, d]
+  end
+  def lambda_nilable_keyword(b: Bool) -> Object
+    f = -> do
+      a = 1
+      r = [3].map { |y, *, k: Object? = maybe(b)&.instance_exec { v }| [y, k] }
+      d = "d"
+      [a, r, d]
+    end
+    f.call
+  end
+  NILABLE_KEYWORD_TRUE = begin
+    a = 1
+    r = [3].map { |y, *, k: Object? = maybe(true)&.instance_exec { v }| [y, k] }
+    d = "d"
+    [a, r, d].inspect
+  end
+  NILABLE_KEYWORD_FALSE = begin
+    a = 1
+    r = [3].map { |y, *, k: Object? = maybe(false)&.instance_exec { v }| [y, k] }
+    d = "d"
+    [a, r, d].inspect
+  end
+  def nilable_arm(b: Bool) -> Object
+    a = 1
+    r = (case 5; in 0 then 0; in y then [y, maybe(b)&.instance_exec { v }]; end)
+    d = "d"
+    [a, r, d]
+  end
+  def lambda_nilable_arm(b: Bool) -> Object
+    f = -> do
+      a = 1
+      r = (case 5; in 0 then 0; in y then [y, maybe(b)&.instance_exec { v }]; end)
+      d = "d"
+      [a, r, d]
+    end
+    f.call
+  end
+  NILABLE_ARM_TRUE = begin
+    a = 1
+    r = (case 5; in 0 then 0; in y then [y, maybe(true)&.instance_exec { v }]; end)
+    d = "d"
+    [a, r, d].inspect
+  end
+  NILABLE_ARM_FALSE = begin
+    a = 1
+    r = (case 5; in 0 then 0; in y then [y, maybe(false)&.instance_exec { v }]; end)
+    d = "d"
+    [a, r, d].inspect
+  end
+  def nilable_default(b: Bool, a: Object? = maybe(b)&.instance_exec { v }, c: Object? = maybe(b)&.instance_exec { [v] }) -> Object = [a, c, maybe(b)&.instance_exec { v }]
+  def nilable_default_lambda(b: Bool) -> Object = ->(y: Int, *, a: Object? = maybe(b)&.instance_exec { v }) { [y, a] }.call(2)
+  def union_block(b: Bool) -> Object
+    a = 1
+    r = pick(b).with { |x| q = x&.instance_exec { v }; c = "c"; [q, c, x&.instance_exec { v }] }
+    d = "d"
+    [a, r, d]
+  end
+  def lambda_union_block(b: Bool) -> Object
+    f = -> do
+      a = 1
+      r = pick(b).with { |x| q = x&.instance_exec { v }; c = "c"; [q, c, x&.instance_exec { v }] }
+      d = "d"
+      [a, r, d]
+    end
+    f.call
+  end
+  UNION_BLOCK_TRUE = begin
+    a = 1
+    r = pick(true).with { |x| q = x&.instance_exec { v }; c = "c"; [q, c, x&.instance_exec { v }] }
+    d = "d"
+    [a, r, d].inspect
+  end
+  UNION_BLOCK_FALSE = begin
+    a = 1
+    r = pick(false).with { |x| q = x&.instance_exec { v }; c = "c"; [q, c, x&.instance_exec { v }] }
+    d = "d"
+    [a, r, d].inspect
+  end
+  def union_nested(b: Bool) -> Object
+    a = 1
+    r = pick(b).with { |x| q = x&.instance_exec { [[1, 2].map { |i| v + i }, -> { v }.call] }; c = "c"; [q, c, x&.instance_exec { v }] }
+    d = "d"
+    [a, r, d]
+  end
+  def lambda_union_nested(b: Bool) -> Object
+    f = -> do
+      a = 1
+      r = pick(b).with { |x| q = x&.instance_exec { [[1, 2].map { |i| v + i }, -> { v }.call] }; c = "c"; [q, c, x&.instance_exec { v }] }
+      d = "d"
+      [a, r, d]
+    end
+    f.call
+  end
+  UNION_NESTED_TRUE = begin
+    a = 1
+    r = pick(true).with { |x| q = x&.instance_exec { [[1, 2].map { |i| v + i }, -> { v }.call] }; c = "c"; [q, c, x&.instance_exec { v }] }
+    d = "d"
+    [a, r, d].inspect
+  end
+  UNION_NESTED_FALSE = begin
+    a = 1
+    r = pick(false).with { |x| q = x&.instance_exec { [[1, 2].map { |i| v + i }, -> { v }.call] }; c = "c"; [q, c, x&.instance_exec { v }] }
+    d = "d"
+    [a, r, d].inspect
+  end
+  def union_keyword(b: Bool) -> Object
+    a = 1
+    r = [3].map { |y, *, k: Object? = pick(b).with { |x| q = x&.instance_exec { v }; c = "c"; [q, c, x&.instance_exec { v }] }| [y, k] }
+    d = "d"
+    [a, r, d]
+  end
+  def lambda_union_keyword(b: Bool) -> Object
+    f = -> do
+      a = 1
+      r = [3].map { |y, *, k: Object? = pick(b).with { |x| q = x&.instance_exec { v }; c = "c"; [q, c, x&.instance_exec { v }] }| [y, k] }
+      d = "d"
+      [a, r, d]
+    end
+    f.call
+  end
+  UNION_KEYWORD_TRUE = begin
+    a = 1
+    r = [3].map { |y, *, k: Object? = pick(true).with { |x| q = x&.instance_exec { v }; c = "c"; [q, c, x&.instance_exec { v }] }| [y, k] }
+    d = "d"
+    [a, r, d].inspect
+  end
+  UNION_KEYWORD_FALSE = begin
+    a = 1
+    r = [3].map { |y, *, k: Object? = pick(false).with { |x| q = x&.instance_exec { v }; c = "c"; [q, c, x&.instance_exec { v }] }| [y, k] }
+    d = "d"
+    [a, r, d].inspect
+  end
+  def union_arm(b: Bool) -> Object
+    a = 1
+    r = (case 5; in 0 then 0; in y then [y, pick(b).with { |x| q = x&.instance_exec { v }; c = "c"; [q, c, x&.instance_exec { v }] }]; end)
+    d = "d"
+    [a, r, d]
+  end
+  def lambda_union_arm(b: Bool) -> Object
+    f = -> do
+      a = 1
+      r = (case 5; in 0 then 0; in y then [y, pick(b).with { |x| q = x&.instance_exec { v }; c = "c"; [q, c, x&.instance_exec { v }] }]; end)
+      d = "d"
+      [a, r, d]
+    end
+    f.call
+  end
+  UNION_ARM_TRUE = begin
+    a = 1
+    r = (case 5; in 0 then 0; in y then [y, pick(true).with { |x| q = x&.instance_exec { v }; c = "c"; [q, c, x&.instance_exec { v }] }]; end)
+    d = "d"
+    [a, r, d].inspect
+  end
+  UNION_ARM_FALSE = begin
+    a = 1
+    r = (case 5; in 0 then 0; in y then [y, pick(false).with { |x| q = x&.instance_exec { v }; c = "c"; [q, c, x&.instance_exec { v }] }]; end)
+    d = "d"
+    [a, r, d].inspect
+  end
+  def union_default(b: Bool, a: Object? = pick(b).with { |x| q = x&.instance_exec { v }; c = "c"; [q, c, x&.instance_exec { v }] }, c: Object? = pick(b).with { |x| q = x&.instance_exec { [v] }; c = "c"; [q, c, x&.instance_exec { v }] }) -> Object = [a, c, pick(b).with { |x| q = x&.instance_exec { v }; c = "c"; [q, c, x&.instance_exec { v }] }]
+  def union_default_lambda(b: Bool) -> Object = ->(y: Int, *, a: Object? = pick(b).with { |x| q = x&.instance_exec { v }; c = "c"; [q, c, x&.instance_exec { v }] }) { [y, a] }.call(2)
+end
+
+def block_plain_block -> Object
+  K.new.instance_exec do
+    a = 1
+    r = R.new.instance_exec { v }
+    d = "d"
+    [a, r, d]
+  end
+end
+def block_plain_nested -> Object
+  K.new.instance_exec do
+    a = 1
+    r = R.new.instance_exec { [[1, 2].map { |i| v + i }, -> { v }.call] }
+    d = "d"
+    [a, r, d]
+  end
+end
+def block_plain_keyword -> Object
+  K.new.instance_exec do
+    a = 1
+    r = [3].map { |y, *, k: Object? = R.new.instance_exec { v }| [y, k] }
+    d = "d"
+    [a, r, d]
+  end
+end
+def block_plain_arm -> Object
+  K.new.instance_exec do
+    a = 1
+    r = (case 5; in 0 then 0; in y then [y, R.new.instance_exec { v }]; end)
+    d = "d"
+    [a, r, d]
+  end
+end
+def block_nilable_block(b: Bool) -> Object
+  K.new.instance_exec do
+    a = 1
+    r = maybe(b)&.instance_exec { v }
+    d = "d"
+    [a, r, d]
+  end
+end
+def block_nilable_nested(b: Bool) -> Object
+  K.new.instance_exec do
+    a = 1
+    r = maybe(b)&.instance_exec { [[1, 2].map { |i| v + i }, -> { v }.call] }
+    d = "d"
+    [a, r, d]
+  end
+end
+def block_nilable_keyword(b: Bool) -> Object
+  K.new.instance_exec do
+    a = 1
+    r = [3].map { |y, *, k: Object? = maybe(b)&.instance_exec { v }| [y, k] }
+    d = "d"
+    [a, r, d]
+  end
+end
+def block_nilable_arm(b: Bool) -> Object
+  K.new.instance_exec do
+    a = 1
+    r = (case 5; in 0 then 0; in y then [y, maybe(b)&.instance_exec { v }]; end)
+    d = "d"
+    [a, r, d]
+  end
+end
+def block_union_block(b: Bool) -> Object
+  K.new.instance_exec do
+    a = 1
+    r = pick(b).with { |x| q = x&.instance_exec { v }; c = "c"; [q, c, x&.instance_exec { v }] }
+    d = "d"
+    [a, r, d]
+  end
+end
+def block_union_nested(b: Bool) -> Object
+  K.new.instance_exec do
+    a = 1
+    r = pick(b).with { |x| q = x&.instance_exec { [[1, 2].map { |i| v + i }, -> { v }.call] }; c = "c"; [q, c, x&.instance_exec { v }] }
+    d = "d"
+    [a, r, d]
+  end
+end
+def block_union_keyword(b: Bool) -> Object
+  K.new.instance_exec do
+    a = 1
+    r = [3].map { |y, *, k: Object? = pick(b).with { |x| q = x&.instance_exec { v }; c = "c"; [q, c, x&.instance_exec { v }] }| [y, k] }
+    d = "d"
+    [a, r, d]
+  end
+end
+def block_union_arm(b: Bool) -> Object
+  K.new.instance_exec do
+    a = 1
+    r = (case 5; in 0 then 0; in y then [y, pick(b).with { |x| q = x&.instance_exec { v }; c = "c"; [q, c, x&.instance_exec { v }] }]; end)
+    d = "d"
+    [a, r, d]
+  end
+end
+
+p K.new.plain_block, K.new.lambda_plain_block, block_plain_block
+puts K::PLAIN_BLOCK_TRUE
+p K.new.plain_nested, K.new.lambda_plain_nested, block_plain_nested
+puts K::PLAIN_NESTED_TRUE
+p K.new.plain_keyword, K.new.lambda_plain_keyword, block_plain_keyword
+puts K::PLAIN_KEYWORD_TRUE
+p K.new.plain_arm, K.new.lambda_plain_arm, block_plain_arm
+puts K::PLAIN_ARM_TRUE
+p K.new.plain_default(true), K.new.plain_default(true, 7), K.new.plain_default_lambda(true)
+p K.new.nilable_block(true), K.new.lambda_nilable_block(true), block_nilable_block(true)
+puts K::NILABLE_BLOCK_TRUE
+p K.new.nilable_block(false), K.new.lambda_nilable_block(false), block_nilable_block(false)
+puts K::NILABLE_BLOCK_FALSE
+p K.new.nilable_nested(true), K.new.lambda_nilable_nested(true), block_nilable_nested(true)
+puts K::NILABLE_NESTED_TRUE
+p K.new.nilable_nested(false), K.new.lambda_nilable_nested(false), block_nilable_nested(false)
+puts K::NILABLE_NESTED_FALSE
+p K.new.nilable_keyword(true), K.new.lambda_nilable_keyword(true), block_nilable_keyword(true)
+puts K::NILABLE_KEYWORD_TRUE
+p K.new.nilable_keyword(false), K.new.lambda_nilable_keyword(false), block_nilable_keyword(false)
+puts K::NILABLE_KEYWORD_FALSE
+p K.new.nilable_arm(true), K.new.lambda_nilable_arm(true), block_nilable_arm(true)
+puts K::NILABLE_ARM_TRUE
+p K.new.nilable_arm(false), K.new.lambda_nilable_arm(false), block_nilable_arm(false)
+puts K::NILABLE_ARM_FALSE
+p K.new.nilable_default(true), K.new.nilable_default(true, 7), K.new.nilable_default_lambda(true)
+p K.new.nilable_default(false), K.new.nilable_default(false, 7), K.new.nilable_default_lambda(false)
+p K.new.union_block(true), K.new.lambda_union_block(true), block_union_block(true)
+puts K::UNION_BLOCK_TRUE
+p K.new.union_block(false), K.new.lambda_union_block(false), block_union_block(false)
+puts K::UNION_BLOCK_FALSE
+p K.new.union_nested(true), K.new.lambda_union_nested(true), block_union_nested(true)
+puts K::UNION_NESTED_TRUE
+p K.new.union_nested(false), K.new.lambda_union_nested(false), block_union_nested(false)
+puts K::UNION_NESTED_FALSE
+p K.new.union_keyword(true), K.new.lambda_union_keyword(true), block_union_keyword(true)
+puts K::UNION_KEYWORD_TRUE
+p K.new.union_keyword(false), K.new.lambda_union_keyword(false), block_union_keyword(false)
+puts K::UNION_KEYWORD_FALSE
+p K.new.union_arm(true), K.new.lambda_union_arm(true), block_union_arm(true)
+puts K::UNION_ARM_TRUE
+p K.new.union_arm(false), K.new.lambda_union_arm(false), block_union_arm(false)
+puts K::UNION_ARM_FALSE
+p K.new.union_default(true), K.new.union_default(true, 7), K.new.union_default_lambda(true)
+p K.new.union_default(false), K.new.union_default(false, 7), K.new.union_default_lambda(false)
+
+# a task copies the `self` its block reads, as it does a variable
+class S
+  include Shareable
+  @v: Int
+  def initialize(@v: Int); end
+  def v -> Int = @v
+  def go -> Object
+    a = [1]
+    t = Task.scope { |s| s.spawn { x = a; r = R.new.instance_exec { v }; [x, r, a] }.await }
+    [t, R.new.instance_exec { v }]
+  end
+end
+p S.new(40).go

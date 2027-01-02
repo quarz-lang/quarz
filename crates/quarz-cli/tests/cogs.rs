@@ -411,6 +411,63 @@ fn check_takes_a_library_as_its_users_load_it() {
     }
 }
 
+/// A call in a block with a receiver that goes to the enclosing `self`,
+/// the class, in the argument of a `static` statement and in a constant's
+/// initializer, of the application and of a dependency: it got nil
+/// (#2334). Also in the block of a call on two classes, and in a block's
+/// keyword default, of a `static` statement's argument. The second run reads the checker's results from its cache.
+#[test]
+fn an_initializers_self_is_read_from_a_block_with_a_receiver_2334() {
+    let w = World::new();
+    w.write(
+        "orm/Cog.toml",
+        "[cog]\nname = \"orm\"\nversion = \"0.1.0\"\n",
+    );
+    w.write(
+        "orm/src/model.qz",
+        "class Recv\n  def initialize; end\nend\nclass One\n  def initialize; end\n  def with(&f: (Recv?) -> String) -> String = f.call(Recv.new)\nend\nclass Two\n  def initialize; end\n  def with(&f: (Nil) -> String) -> String = f.call(nil)\nend\npublic def pick(b: Bool) -> One | Two = b ? One.new : Two.new\nclass Model\n  static def self.table(name: String) -> Void\n    puts \"#{self.name} -> #{name}\"\n    def_class_method(:table_name) { name }\n  end\n  def self.tag -> String = \"tag of #{self.name}\"\n  TAG = Recv.new.instance_exec { tag }\nend\n",
+    );
+    w.commit("orm", Some("v0.1.0"));
+    let orm = format!("Orm = {{ git = \"{}\", tag = \"v0.1.0\" }}\n", w.url("orm"));
+    w.write(
+        "blog/Cog.toml",
+        &format!("[cog]\nname = \"blog\"\nversion = \"0.1.0\"\n\n[dependencies]\n{orm}"),
+    );
+    w.write(
+        "blog/src/entry.qz",
+        "class Entry < Orm::Model\n  table Orm::Recv.new.instance_exec { tag }\n  OWN = Orm::Recv.new.instance_exec { a = 1; \"#{tag} #{a}\" }\nend\n",
+    );
+    w.commit("blog", Some("v0.1.0"));
+    w.app(
+        &format!(
+            "{orm}Blog = {{ git = \"{}\", tag = \"v0.1.0\" }}\n",
+            w.url("blog")
+        ),
+        "class Post < Orm::Model\n  table Orm::Recv.new.instance_exec { tag }\n  OWN = Orm::Recv.new.instance_exec { tag }\nend\nclass Each < Orm::Model\n  table Orm.pick(true).with { |x| q = x&.instance_exec { tag }; c = \"c\"; \"#{q} #{c} #{x&.instance_exec { tag }}\" }\nend\nclass Key < Orm::Model\n  table [1].map { |i, *, k: String = Orm::Recv.new.instance_exec { tag }| \"#{i} #{k}\" }.join\nend\nputs Post.table_name, Post::OWN, Blog::Entry.table_name, Blog::Entry::OWN, Orm::Model::TAG\n",
+    );
+    for run in ["cold", "warm"] {
+        let out = w.quarz("app", &["run"]);
+        assert!(out.ok, "{run}: {}", out.stderr);
+        assert_eq!(
+            out.stdout, "tag of Post\ntag of Post\ntag of Blog::Entry\ntag of Blog::Entry 1\ntag of Orm::Model\n",
+            "{run}"
+        );
+        let said: Vec<&str> = (out.stderr.lines())
+            .filter(|l| !l.starts_with("quarz: "))
+            .collect();
+        assert_eq!(
+            said,
+            [
+                "Blog::Entry -> tag of Blog::Entry",
+                "Post -> tag of Post",
+                "Each -> tag of Each c tag of Each",
+                "Key -> 1 tag of Key"
+            ],
+            "{run}"
+        );
+    }
+}
+
 #[test]
 fn static_defs_run_from_dependency_cogs() {
     // A library cog's `static def` runs, at compile time, from a class
