@@ -8425,6 +8425,91 @@ fn a_call_falling_through_uses_the_enclosing_self_2334() {
     );
 }
 
+/// In `initialize`, before every field is assigned, a block whose `self`
+/// is another object uses that one: `self`, the calls it answers and its
+/// fields are no use of the object (#2339). A call that falls through to
+/// the object is.
+#[test]
+fn another_objects_self_in_initialize_is_no_use_of_the_object_2339() {
+    let k = "class K\n  @b: Int = 40\n  def initialize; end\n  def v -> Int = @b\n  def w(&f: () -> Int) -> Int = f.call\n  def run(&f: K.() -> Int) -> Int = instance_exec(&f)\nend\nclass N\n  def initialize; end\n  def run(&f: () -> Int) -> Int = f.call\nend\ndef f(&b: K.() -> Int) -> Int = K.new.instance_exec(&b)\n";
+    let d = |body: &str| {
+        format!("{k}class D\n  @b: Int\n  @c: Int\n  def initialize(u: K | N, d: D)\n    {body}\n    @c = 1\n  end\n  def own -> Int = 7\n  def own2(&f: () -> Int) -> Int = f.call\nend")
+    };
+    for body in [
+        "@b = f { v }",
+        "@b = f { self.v }",
+        "@b = f { x = self; x.v }",
+        "@b = f { w { v } }",
+        "@b = f { f { v } + v }",
+        "@b = f { g = -> { v }; g.call }",
+        "g = -> { f { v } }\n    @b = g.call",
+        "@b = f { [1].map { |x| N.new.run { v + x } }.sum }",
+        "@b = d.instance_exec { @b }",
+        "@b = d.instance_exec { own + @c }",
+    ] {
+        ok(&d(body));
+    }
+    for body in [
+        "@b = f { own }",
+        "@b = f { self.v + own }",
+        "@b = f { f { own } }",
+        "@b = f { own2 { 1 } }",
+        "@b = f { [own].size }",
+        "g = -> { f { own } }\n    @b = g.call",
+        // (For `N`, whose block has no receiver, the object's own.)
+        "@b = u.run { v2 }",
+        "@b = f { 1 } + own",
+        "@b = [1].map { |x| self.own }.sum",
+    ] {
+        // (`v2`: `K` has it, `N` has not.)
+        let src = d(body)
+            .replace("  def own ->", "  def v2 -> Int = 8\n  def own ->")
+            .replace(
+                "  def v -> Int = @b\n",
+                "  def v -> Int = @b\n  def v2 -> Int = 9\n",
+            );
+        err(&src, "the object is used before field `@b` is assigned");
+    }
+    err(
+        &d("@b = f { 1 } + @b"),
+        "field `@b` is read before it is assigned",
+    );
+    // The object itself as the receiver, with keyword arguments too
+    // (`CallTarget::InstanceExec`), its block written there or passed on.
+    for body in [
+        "@b = instance_exec { own }",
+        "@b = instance_exec(k: 1) { |*, k: Int| own + k }",
+        "@b = instance_exec(k: 1) { |*, k: Int| @b + k }",
+        "@b = instance_exec(k: 1) { |*, k: Int| k }",
+        "pr: D.(*, k: Int) -> Int = ->(*, k: Int) { own + k }\n    @b = instance_exec(k: 1, &pr)",
+    ] {
+        err(&d(body), "the object is used before field `@b` is assigned");
+    }
+    ok(&d("@b = f { instance_exec(k: 1) { |*, k: Int| k + v } }"));
+}
+
+/// A field assigned in a block whose `self` is another object of the class
+/// is that object's: the object's own is still unassigned, for the code
+/// inside the block too (#2339; a `DslScope` receiver lets a call through
+/// to the object).
+#[test]
+fn another_objects_field_is_not_the_objects_2339() {
+    let src = |inner: &str| {
+        format!("class M\n  include DslScope\n  def initialize; end\nend\nclass D\n  include DslScope\n  var @b: Int\n  def initialize(d: D?)\n    unless d.nil?\n      d.instance_exec {{ {inner}M.new.instance_exec {{ p own }} }}\n    end\n    @b = 1\n  end\n  def own -> Int = @b\nend")
+    };
+    for inner in ["", "@b = 5; "] {
+        err(
+            &src(inner),
+            "the object is used before field `@b` is assigned",
+        );
+    }
+    // Nor does it count where a `return` in that block leaves `initialize`.
+    err(
+        "class D\n  var @b: Int\n  def initialize(d: D?)\n    unless d.nil?\n      d.instance_exec { @b = 5; return }\n    end\n    @b = 1\n  end\nend",
+        "field `@b` is not assigned when `initialize` returns",
+    );
+}
+
 #[test]
 fn shareable_receiver_block_self_is_not_a_capture() {
     // The receiver of a `T.() -> R` block is given at each call: calls on

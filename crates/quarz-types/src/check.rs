@@ -11892,9 +11892,13 @@ impl Checker {
                     return Type::Nothing;
                 }
                 self.check_task_self("`self`", expr.span);
-                // (Every `self`, `self.class`'s too, #1560.)
-                self.init_self_use(expr.span);
-                if self.own_self() && !self.self_class_receivers.contains(&expr.id) {
+                // (Every `self` that is the object, `self.class`'s too,
+                // #1560; in a block with a receiver it is that one.)
+                let own = self.own_self();
+                if own {
+                    self.init_self_use(expr.span);
+                }
+                if own && !self.self_class_receivers.contains(&expr.id) {
                     match &mut self.field_get_self {
                         // (Held back: the argument of a `get`, #1550 (a).)
                         Some((id, _, held)) if *id == expr.id => *held = true,
@@ -19540,21 +19544,13 @@ impl Checker {
             // (On the method's own `self`: a use of it unless the
             // checker resolved a `Kernel` function or a function;
             // a call by name or by a table is one, #1423.)
-            if self.own_self() {
-                // (`raise` ends the path: the object goes nowhere.)
-                let uses =
-                    !matches!(
-                        self.out.calls.get(&expr.id),
-                        Some(CallTarget::Method { method }) if self.world.takes_no_self(*method)
-                    ) && !matches!(self.out.calls.get(&expr.id), Some(CallTarget::Raise { .. }));
-                if uses {
-                    let method = match self.out.calls.get(&expr.id) {
-                        Some(CallTarget::Method { method }) => Some(*method),
-                        _ => None,
-                    };
-                    let kind = crate::init::Leave::Call(name.to_string(), method);
-                    self.note_leave(expr.span, Some(kind));
-                }
+            if self.own_self() && self.implicit_call_uses_self(expr.id) {
+                let method = match self.out.calls.get(&expr.id) {
+                    Some(CallTarget::Method { method }) => Some(*method),
+                    _ => None,
+                };
+                let kind = crate::init::Leave::Call(name.to_string(), method);
+                self.note_leave(expr.span, Some(kind));
             }
             if let Some(CallTarget::Method { method }) = self.out.calls.get(&expr.id) {
                 let method = *method;
@@ -19563,6 +19559,17 @@ impl Checker {
                     self.check_task_self(&what, expr.span);
                 }
             }
+        }
+    }
+
+    /// Whether the call `id`, written without a receiver, uses the `self`
+    /// it is made on: all but a `Kernel` function's, a function's and
+    /// `raise`, which ends the path (the object goes nowhere).
+    fn implicit_call_uses_self(&self, id: NodeId) -> bool {
+        match self.out.calls.get(&id) {
+            Some(CallTarget::Method { method }) => !self.world.takes_no_self(*method),
+            Some(CallTarget::Raise { .. }) => false,
+            _ => true,
         }
     }
 
@@ -19689,6 +19696,18 @@ impl Checker {
             Some(e) if at == 0 => SelfOwner::InitExpr(e),
             _ => self.env.frames[at].owner,
         }
+    }
+
+    /// Whether the implicit call `id`, just checked in a block with a
+    /// receiver, fell through to the method's own `self` (as
+    /// `bind_outer_self` asks of the level it reached, which
+    /// `bind_outer_self_read` recorded).
+    fn fell_to_own_self(&self, id: NodeId) -> bool {
+        self.object_level().is_some_and(|k| {
+            self.out.outer_self_calls.contains(&id)
+                && self.out.outer_self_depths.get(&id)
+                    == Some(&((self.env.receivers.len() - k) as u32))
+        })
     }
 
     /// Record that `expr` reads the `self` outside the `k`-th block with
@@ -24839,12 +24858,14 @@ impl Checker {
 
                 self.block_callee = Some(call.name.clone());
                 // (An implicit call of a method that uses `self` uses the
-                // object before its block runs, #1560.)
+                // object before its block runs, #1560. One that falls
+                // through to it is told after its check, `init_after`: its
+                // block, in another object's, assigns none of the fields.)
                 let at = (self.env.init.as_ref())
                     .and_then(|s| s.calls.last().copied())
                     .filter(|&(id, _)| id == expr.id);
                 if let Some((_, span)) = at {
-                    if !self.world.takes_no_self(m.id) {
+                    if self.own_self() && !self.world.takes_no_self(m.id) {
                         self.init_self_use(span);
                     }
                 }
@@ -26814,9 +26835,10 @@ impl Checker {
         }
     }
 
-    /// Field `name` assigned here (definite assignment, #1560).
+    /// Field `name` assigned here (definite assignment, #1560); in a
+    /// block with a receiver, another object's.
     fn init_set(&mut self, name: &str) {
-        if self.env.init.is_some() {
+        if self.env.init.is_some() && self.own_self() {
             if let Some(s) = self.env.init_st.as_mut() {
                 s.insert(name.to_string());
             }
@@ -26831,8 +26853,12 @@ impl Checker {
         }
     }
 
-    /// A read of field `name` here (#1560).
+    /// A read of field `name` here (#1560); in a block with a receiver,
+    /// of another object's, which is not being initialized (#2339).
     fn init_read(&mut self, name: &str, span: Span) {
+        if !self.own_self() {
+            return;
+        }
         if let Some(scope) = self.env.init.as_mut() {
             scope.read(&self.env.init_st, name, span);
         }
@@ -26934,17 +26960,22 @@ impl Checker {
             ExprKind::Call(call) if self.env.init.is_some() => {
                 // `raise` (the special form) and a call of a method that
                 // never returns end the path (unless `&.` skipped it); an
-                // implicit call of a method that uses `self` uses the object.
+                // implicit call that uses `self` uses the object,
+                // `instance_exec` with keyword arguments too, which is no
+                // method's. (One with no target has an error of its own.)
                 if call.recv.is_none() && call.name == "raise" {
                     self.init_end();
-                } else if let Some(CallTarget::Method { method }) =
-                    self.out.calls.get(&expr.id).cloned()
-                {
-                    if call.recv.is_none() && !self.world.takes_no_self(method) {
+                } else if let Some(target) = self.out.calls.get(&expr.id).cloned() {
+                    if call.recv.is_none()
+                        && self.implicit_call_uses_self(expr.id)
+                        && (self.own_self() || self.fell_to_own_self(expr.id))
+                    {
                         self.init_self_use(expr.span);
                     }
-                    if self.world.method(method).ret.is_nothing() && !call.safe_nav {
-                        self.init_end();
+                    if let CallTarget::Method { method } = target {
+                        if self.world.method(method).ret.is_nothing() && !call.safe_nav {
+                            self.init_end();
+                        }
                     }
                 }
             }
