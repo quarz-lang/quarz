@@ -6327,7 +6327,21 @@ impl Checker {
                 }
                 let names = unbound.iter().map(|(_, n)| n.clone()).collect();
                 let t = self.in_param_default(names, |c| match c.symbol_argument(d, &expected) {
-                    Ok(Some(t)) => t,
+                    Ok(Some(t)) => {
+                        // (The runtime fills in a constant, and has none
+                        // for a variant, #2360.)
+                        if info.is_native {
+                            c.error(
+                                format!(
+                                    "the default of `{}`: a native method's default cannot be a variant of `{}`; make the parameter required, or nilable with `nil` as its default",
+                                    p.name,
+                                    c.name(&t)
+                                ),
+                                d.span,
+                            );
+                        }
+                        t
+                    }
                     Err(why) => {
                         c.error(format!("the default of `{}`: {why}", p.name), d.span);
                         Type::Nothing
@@ -11912,14 +11926,16 @@ impl Checker {
             Int(lit) => {
                 if let Some(e) = expected {
                     let e = self.resolve(e);
-                    if e == self.world.float() && !self.int_literals.contains(&expr.id) {
+                    let written = self.int_literals.contains(&expr.id);
+                    let as_ = self.world.int_literal_as(&e);
+                    if as_ == IntLiteralAs::Float && !written {
                         if self.out.float_literals.insert(expr.id) {
                             self.table_journal
                                 .push(TableUndo::Literal(expr.id, true, true));
                         }
                         return self.world.float();
                     }
-                    if e == self.world.integer() && !self.int_literals.contains(&expr.id) {
+                    if as_ == IntLiteralAs::Integer && !written {
                         if self.out.integer_literals.insert(expr.id) {
                             let converted = lit.value.is_some();
                             self.table_journal

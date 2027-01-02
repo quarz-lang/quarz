@@ -408,6 +408,8 @@ Counter
 [:closure, 1]
 [:array, 1]
 [:object, 1]
+9223372036854775808
+true
 :done
 ";
     assert_eq!(out, want);
@@ -2321,6 +2323,10 @@ fn a_cogs_native_def_is_checked() {
         (
             "module Bad\n  native def self.f(*, x: Int = nil) -> Int\nend\n",
             "default value of type Nil for parameter `x` of type Int",
+        ),
+        (
+            "enum Color\n  variant Red\n  variant Green\nend\nmodule Bad\n  native def self.f(x: Color? = :red) -> Int\nend\n",
+            "the default of `x`: a native method's default cannot be a variant of `Color`; make the parameter required, or nilable with `nil` as its default",
         ),
         (
             "module Bad\n  native def self.f(x: Int) -> Int\n  native def self.f(x: String) -> Int\nend\n",

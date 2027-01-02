@@ -40,6 +40,8 @@ module Demo
   native def self.int_map(n: Int) -> Hash[Int, Int]
   native def self.floats(n: Int) -> Array[Float]
   native def self.byte_list(n: Int) -> Array[Bytes]
+  # (An `Integer`, as the literal is where one is asked for, #2360.)
+  native def self.same(x: Integer = 9223372036854775807, *, by: Int = 0) -> Integer
 end
 
 extension String

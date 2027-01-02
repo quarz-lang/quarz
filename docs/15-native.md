@@ -54,7 +54,7 @@ const QzModule *qz_cog_init_<cog>(const QzApi *api);
 - `blk` is 0 when no block was given. Calling it is ABI 1.1 (`call_block`, below); the parameter is in the signature from 1.0.
 - On `QZ_OK`, `*out` holds the result: a handle the call made, or one it was lent. An entry declared `-> Void` sets `*out` to nil or leaves it 0.
 - `args` holds every declared parameter in declaration order, positional ones first, then keyword-only ones (`Zlib.deflate(data, *, level: Int = 6)` gets `args[0]` = data, `args[1]` = level). The runtime binds each argument to its position, whether passed positionally or by keyword, and fills in the declared default of one the caller left out. So `nargs` is always the declared count. (A standard native reads its keyword-only parameters from `Args::kw`; a cog's entry never sees keywords.)
-- In 1.0 a cog's `native def` may have positional parameters, keyword-only parameters (required, or with a default), and a block. A default must be a literal (nil, a Bool, an Int, a Float, a Symbol) of the parameter's type: what the runtime fills in (`x: Float = 1` gives 1.0). These are refused at the declaration: a non-literal default, a splat, `**rest`.
+- In 1.0 a cog's `native def` may have positional parameters, keyword-only parameters (required, or with a default), and a block. A default must be a literal (nil, a Bool, an Int, a Float, a Symbol) of the parameter's type: what the runtime fills in (an Int is a `Float` or an `Integer` where the parameter is: `x: Float = 1` gives 1.0). A symbol for an enum's variant is none. These are refused at the declaration: a non-literal default, a splat, `**rest`.
 
 **The module:**
 - Each key is `Owner#name` or `Owner.name`, with the owner's full name as the cog declares it.

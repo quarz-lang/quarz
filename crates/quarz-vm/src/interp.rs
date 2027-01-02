@@ -4508,6 +4508,7 @@ impl Interp {
             Constant::Nil => Value::Nil,
             Constant::Bool(b) => Value::Bool(*b),
             Constant::Int(n) => Value::Int(*n),
+            Constant::BigInt { digits, base } => parse_integer(digits, *base),
             Constant::Float(f) => Value::Float(*f),
             Constant::Symbol(s) => Value::Symbol(self.intern(s)),
             _ => return None,

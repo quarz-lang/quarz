@@ -655,6 +655,33 @@ pub fn literal_default(e: &quarz_syntax::ast::Expr) -> Option<LiteralDefault> {
     })
 }
 
+/// What an integer literal is where its type is asked for
+/// (`World::int_literal_as`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IntLiteralAs {
+    /// An `Int`, or an `Integer` when it does not fit.
+    Written,
+    Float,
+    Integer,
+}
+
+impl World {
+    /// What an integer literal written where a `t` is expected is: a
+    /// `Float` or an `Integer` where exactly that is (docs/02 §1). The
+    /// checker's rule (`check_expr`), and the one the default of a
+    /// native's parameter goes by, which no expression is lowered for
+    /// (`RtParam::default`, #2360).
+    pub fn int_literal_as(&self, t: &Type) -> IntLiteralAs {
+        if *t == self.float() {
+            IntLiteralAs::Float
+        } else if *t == self.integer() {
+            IntLiteralAs::Integer
+        } else {
+            IntLiteralAs::Written
+        }
+    }
+}
+
 impl ClassInfo {
     pub fn short_name(&self) -> &str {
         self.name.rsplit("::").next().unwrap_or(&self.name)
