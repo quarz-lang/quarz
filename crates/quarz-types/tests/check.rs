@@ -18265,6 +18265,61 @@ fn an_override_keeps_the_defaults() {
 }
 
 #[test]
+fn an_abstract_methods_defaults_are_checked_2297() {
+    // As those of a method with a body, which each form is checked with
+    // too: the same error. The axes: where the method is, the kind of
+    // parameter, what is wrong.
+    let owners = [
+        ("abstract class A\n  @x: Int = 1\n", ""),
+        ("abstract class A[E]\n  @x: Int = 1\n", ""),
+        ("module A\n", ""),
+        ("module A\n", "self."),
+    ];
+    for (params, expected) in [
+        (
+            "a: Int = \"s\"",
+            "default value of type String for parameter `a` of type Int",
+        ),
+        (
+            "*, a: Int = 2.5",
+            "default value of type Float for parameter `a` of type Int",
+        ),
+        (
+            "a: Int = nil",
+            "default value of type Nil for parameter `a` of type Int",
+        ),
+        ("a: Int = zz", "undefined local variable or method `zz`"),
+        ("a: Int = a", "`a` has no value yet in its own default"),
+        (
+            "a: Int, b: String = a",
+            "default value of type Int for parameter `b` of type String",
+        ),
+        (
+            "a: () -> Int = -> { zz }",
+            "undefined local variable or method `zz`",
+        ),
+        (
+            "a: Array[Int] = [\"s\"]",
+            "array elements have type String but Int was expected",
+        ),
+        ("a: Int = 1.nope", "undefined method `nope` for Int"),
+    ] {
+        for (owner, prefix) in owners {
+            for (word, body) in [("abstract def", ""), ("def", " = 1")] {
+                err(
+                    &format!("{owner}  {word} {prefix}m({params}) -> Int{body}\nend\n"),
+                    expected,
+                );
+            }
+        }
+    }
+    // An abstract `initialize` or one with a result has no body to check
+    // against the fields or the result type.
+    ok("abstract class A\n  @x: Int\n  abstract def initialize(n: Int = 1)\nend");
+    ok("abstract class A\n  LIMIT = 3\n  @w: Int = 2\n  def size -> Int = 4\n  abstract def m[T](x: T, xs: Array[T] = [x], n: Int = LIMIT + @w, f: (Int) -> Int = ->(i: Int) { i * n }, *, k: String = \"#{size}\", q: Int? = nil) -> String\nend");
+}
+
+#[test]
 fn a_symbol_procedure_on_class_objects_follows_the_blocks_rule() {
     // `&:k` on class objects whose class methods differ, with none they
     // all override: refused (a call by name finds no class method on a
