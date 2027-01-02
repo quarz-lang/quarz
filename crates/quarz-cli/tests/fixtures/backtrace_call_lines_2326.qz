@@ -1,0 +1,83 @@
+# A backtrace names the line of the call each frame is at, compiled too:
+# of a `yield` (#2326), a construction (#2291) and an update in place,
+# not line 0 nor the line of the call before.
+def boom(x: Int) -> Int
+  raise "boom" if x == 1
+  x
+end
+def show(what: String, e: Exception) -> Void
+  puts "#{what}:", e.backtrace.map { |l| "  " + l.sub(/\A.*\.qz:/, "") }
+end
+
+# a block that only yields, with nothing called before
+def only(s: Set[Int], &: (Int) -> Object) -> Object = s.select { |x| yield(x) }
+begin
+  only(Set[1]) { |x| boom(x) }
+rescue => e
+  show("only a yield", e)
+end
+
+# after a call on another line
+def after(s: Set[Int], &: (Int) -> Object) -> Void
+  s.each do |x|
+    boom(0)
+    yield(x)
+  end
+end
+begin
+  after(Set[1]) { |x| boom(x) }
+rescue => e
+  show("a yield after a call", e)
+end
+
+# in a method, a loop and a nested block
+def method(&: (Int) -> Object) -> Void
+  boom(0)
+  yield(1)
+rescue => e
+  show("in a method", e)
+end
+method { |x| boom(x) }
+def in_loop(xs: Array[Int], &: (Int) -> Object) -> Void
+  xs.each do |x|
+    boom(0)
+    yield(x)
+  end
+rescue => e
+  show("in a loop", e)
+end
+in_loop([0, 1]) { |x| boom(x) }
+def nested(s: Set[Int], &: (Int, Int) -> Object) -> Void
+  s.each do |x|
+    s.each do |y|
+      yield(x, y)
+    end
+  end
+rescue => e
+  show("nested", e)
+end
+nested(Set[1]) { |x, y| boom(y) }
+
+# a construction whose field default raises
+data Defaults = (a: Int = 1, b: Int = boom(1))
+begin
+  boom(0)
+  Defaults.new
+rescue => e
+  show("a data default", e)
+end
+
+# an update in place that calls the key's `hash`
+class Key
+  override def ==(other: Object) -> Bool = true
+  override def hash -> Int = boom(1)
+end
+def put(k: Key) -> Void
+  h: Hash[Key, Int] = {}
+  boom(0)
+  h = h.put(k, 1)
+  p h.size
+rescue => e
+  show("an update", e)
+end
+put(Key.new)

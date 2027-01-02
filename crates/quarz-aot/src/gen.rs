@@ -5998,6 +5998,7 @@ impl<B: Builder> Gen<'_, B> {
                     Some(m) => self.wid(IdKind::Method, *m),
                     None => self.i32(u32::MAX),
                 };
+                self.set_call_line(block, index);
                 let nargs = self.i32(args.len() as u32);
                 let d = self.i32(*dst);
                 let status = self.b.call(
@@ -6141,6 +6142,7 @@ impl<B: Builder> Gen<'_, B> {
                 let b_v = self.i32(bb);
                 let nargs = self.i32(args.len() as u32);
                 let d = self.i32(if wanted { *dst } else { u32::MAX });
+                self.set_call_line(block, index);
                 let status = self.b.call(
                     self.h.owned_call,
                     &[
@@ -6179,6 +6181,7 @@ impl<B: Builder> Gen<'_, B> {
                 block: None,
                 ..
             } if kw.is_empty() => {
+                self.set_call_line(block, index);
                 for (k, r) in args.iter().enumerate() {
                     let v = self.i32(*r);
                     self.b.store(v, self.scratch, 4 * k as i32);

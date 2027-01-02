@@ -1,0 +1,38 @@
+only a yield:
+  5:in main#boom
+  15:in block in <main>
+  13:in block in main#only
+  13:in main#only
+  15:in <main>
+a yield after a call:
+  5:in main#boom
+  28:in block in <main>
+  24:in block in main#after
+  22:in main#after
+  28:in <main>
+in a method:
+  5:in main#boom
+  40:in block in <main>
+  36:in main#method
+  40:in <main>
+in a loop:
+  5:in main#boom
+  49:in block in <main>
+  44:in main#in_loop
+  49:in <main>
+nested:
+  5:in main#boom
+  59:in block in <main>
+  53:in block in block in main#nested
+  52:in block in main#nested
+  51:in main#nested
+  59:in <main>
+a data default:
+  5:in main#boom
+  62:in default of Defaults#@b
+  65:in <main>
+an update:
+  5:in main#boom
+  73:in Key#hash
+  78:in main#put
+  83:in <main>
