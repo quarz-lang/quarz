@@ -1962,15 +1962,14 @@ impl Checker<'_> {
             }
             // A terminator leaving with a flow: an exception reaches any
             // handler, `break`/`return` out of a block only an ensure one
-            // (past the rescues, which the ensure covers: through them,
-            // as an approximation).
-            let ensure = quarz_ir::flow_handler(&f.blocks, blk).is_some();
-            match blk.term {
-                Term::Raise(_) | Term::Resume(_) => or_into(&mut any, &state),
-                Term::BreakOut(_) | Term::ReturnOut(_) if ensure => or_into(&mut any, &state),
-                _ => false,
-            };
+            // (`flow_target`).
+            if matches!(blk.term, Term::Raise(_) | Term::Resume(_)) {
+                or_into(&mut any, &state);
+            }
             let mut targets: Vec<(usize, &[bool])> = Vec::new();
+            if let Some(h) = flow_target(f, blk) {
+                targets.push((h as usize, &state));
+            }
             for s in crate::sroa::successors(blk) {
                 if blk.handler.is_some_and(|h| h.block == s) {
                     targets.push((s as usize, &any));
@@ -2226,17 +2225,32 @@ impl Checker<'_> {
     }
 }
 
+/// The `ensure` that `b`'s terminator goes to with a `break` or a
+/// `return` out of a block, its own or one a handler passes on: past the
+/// rescues, which such a flow does not enter.
+fn flow_target(f: &Function, b: &quarz_ir::Block) -> Option<BlockId> {
+    match b.term {
+        Term::BreakOut(_) | Term::ReturnOut(_) | Term::Resume(_) => {
+            quarz_ir::flow_handler(&f.blocks, b)
+        }
+        _ => None,
+    }
+}
+
 /// Reaching definitions, one register at a time, with handler edges: a
 /// handler is entered from where a block it covers may leave with a flow
 /// (an instruction that `may_raise`, a terminator that does), so what
 /// enters it is what the register held there (unlike `sroa`'s, which
 /// gives up there). An approximation in the direction of refusing more,
 /// in two ways: a raising instruction's own write counts as made as well
-/// as not made, and a `break` or `return` out of a block enters a rescue
-/// too, which it only passes on its way to an ensure.
+/// as not made, and a `break` or `return` that a call passes on out of its
+/// block enters a rescue too, which it only passes on its way to an
+/// ensure. (The function's own goes straight to the ensure,
+/// `flow_target`.)
 struct Defs<'a> {
     f: &'a Function,
-    /// The blocks jumping or branching to each block.
+    /// The blocks jumping or branching to each block, and those whose
+    /// terminator leaves for it with a flow.
     preds: Vec<Vec<usize>>,
     /// The blocks each handler block covers.
     covered: Vec<Vec<usize>>,
@@ -2254,6 +2268,9 @@ impl<'a> Defs<'a> {
                 } else {
                     preds[s as usize].push(bi);
                 }
+            }
+            if let Some(h) = flow_target(f, b) {
+                preds[h as usize].push(bi);
             }
         }
         Defs { f, preds, covered }
@@ -2308,9 +2325,11 @@ impl<'a> Defs<'a> {
                         }
                     }
                 }
-                if !matches!(
+                // (`Unreachable` too: running one is an internal error,
+                // which is raised.)
+                if matches!(
                     blk.term,
-                    Term::Jump(_) | Term::Branch { .. } | Term::Return(_)
+                    Term::Raise(_) | Term::Resume(_) | Term::Unreachable
                 ) {
                     leaves(last);
                 }
