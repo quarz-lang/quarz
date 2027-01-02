@@ -617,7 +617,9 @@ pub fn own_dying_receivers(f: &mut Function, in_place: &[bool]) {
             else {
                 continue;
             };
-            if *moved & (1 << 15) == 0 || !in_place.get(*mid as usize).copied().unwrap_or(false) {
+            if *moved & crate::MOVED_RECV == 0
+                || !in_place.get(*mid as usize).copied().unwrap_or(false)
+            {
                 continue;
             }
             let (dst, r) = (*dst, *r);
@@ -629,7 +631,7 @@ pub fn own_dying_receivers(f: &mut Function, in_place: &[bool]) {
                 kw: std::mem::take(kw),
                 unused: dst != r,
                 // The call's own decision, its arguments' bits.
-                moved: *moved & 0x7fff,
+                moved: *moved & !crate::MOVED_RECV,
                 kw_moved: *kw_moved,
             };
             if dst != r {
@@ -642,13 +644,13 @@ pub fn own_dying_receivers(f: &mut Function, in_place: &[bool]) {
 }
 
 /// The keyword arguments a call reads for the last time (`dying`), bit
-/// `i` for `kw[i]`, the first 16 (`Inst::Call::kw_moved`, #1180): the
+/// `i` for `kw[i]`, the first 64 (`Inst::Call::kw_moved`, #1180): the
 /// same test as its positional arguments'. A compiled direct call asks
 /// the same of each register itself (`last_reads_from`, the AOT's
 /// `movable`), for every keyword it lays out.
-fn kw_bits(kw: &[(u32, Reg)], dying: &dyn Fn(Reg) -> bool) -> u16 {
-    let mut bits = 0u16;
-    for (i, (_, r)) in kw.iter().enumerate().take(16) {
+fn kw_bits(kw: &[(u32, Reg)], dying: &dyn Fn(Reg) -> bool) -> u64 {
+    let mut bits = 0u64;
+    for (i, (_, r)) in kw.iter().enumerate().take(crate::MOVED_KWARGS) {
         if dying(*r) {
             bits |= 1 << i;
         }
@@ -785,8 +787,8 @@ pub fn mark_moves(f: &mut Function, heap: &[bool]) {
                     ..
                 } => {
                     *unused = !has(&live, *dst);
-                    let mut bits = 0u16;
-                    for (i, a) in args.iter().enumerate().take(15) {
+                    let mut bits = 0u64;
+                    for (i, a) in args.iter().enumerate().take(crate::MOVED_ARGS) {
                         if dying(*a) {
                             bits |= 1 << i;
                         }
@@ -804,14 +806,14 @@ pub fn mark_moves(f: &mut Function, heap: &[bool]) {
                     ..
                 } => {
                     *kw_moved = kw_bits(kw, &dying);
-                    let mut bits = 0u16;
-                    for (i, a) in args.iter().enumerate().take(15) {
+                    let mut bits = 0u64;
+                    for (i, a) in args.iter().enumerate().take(crate::MOVED_ARGS) {
                         if dying(*a) {
                             bits |= 1 << i;
                         }
                     }
                     if recv.is_some_and(dying) {
-                        bits |= 1 << 15;
+                        bits |= crate::MOVED_RECV;
                     }
                     *moved = bits;
                 }

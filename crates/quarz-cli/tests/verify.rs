@@ -2932,7 +2932,7 @@ fn a_run_reading_a_moved_register_stops() {
         let f = &mut module.functions[main];
         let (bi, ii) = find(
             f,
-            |i| matches!(i, Inst::Call { moved, .. } if *moved & 0x7fff != 0),
+            |i| matches!(i, Inst::Call { moved, .. } if *moved & !quarz_ir::MOVED_RECV != 0),
         );
         let Inst::Call { args, moved, .. } = &f.blocks[bi].insts[ii] else {
             unreachable!()

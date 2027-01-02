@@ -1893,15 +1893,15 @@ impl Checker<'_> {
                 kw_moved,
                 ..
             } if moves && (*moved != 0 || *kw_moved != 0) => {
-                for (i, a) in args.iter().enumerate().take(15) {
+                for (i, a) in args.iter().enumerate().take(quarz_ir::MOVED_ARGS) {
                     if moved & (1 << i) != 0 {
                         state[*a as usize] = true;
                     }
                 }
-                if let Some(r) = recv.filter(|_| moved & (1 << 15) != 0) {
+                if let Some(r) = recv.filter(|_| moved & quarz_ir::MOVED_RECV != 0) {
                     state[r as usize] = true;
                 }
-                for (i, (_, r)) in kw.iter().enumerate().take(16) {
+                for (i, (_, r)) in kw.iter().enumerate().take(quarz_ir::MOVED_KWARGS) {
                     if kw_moved & (1 << i) != 0 {
                         state[*r as usize] = true;
                     }
@@ -1910,7 +1910,7 @@ impl Checker<'_> {
             // (Its keyword arguments; its positional ones are left to the
             // interpreter's shadow, as before #1180.)
             Inst::OwnedCall { kw, kw_moved, .. } if moves && *kw_moved != 0 => {
-                for (i, (_, r)) in kw.iter().enumerate().take(16) {
+                for (i, (_, r)) in kw.iter().enumerate().take(quarz_ir::MOVED_KWARGS) {
                     if kw_moved & (1 << i) != 0 {
                         state[*r as usize] = true;
                     }
@@ -2040,11 +2040,11 @@ impl Checker<'_> {
                         let mut moved_regs: Vec<Reg> = args
                             .iter()
                             .enumerate()
-                            .take(15)
+                            .take(quarz_ir::MOVED_ARGS)
                             .filter(|(i, _)| moved & (1 << i) != 0)
                             .map(|(_, r)| *r)
                             .collect();
-                        moved_regs.extend(recv.filter(|_| moved & (1 << 15) != 0));
+                        moved_regs.extend(recv.filter(|_| moved & quarz_ir::MOVED_RECV != 0));
                         for r in moved_regs {
                             let n = operands.iter().filter(|o| **o == r).count();
                             if n != 1 {
@@ -2160,11 +2160,11 @@ impl Checker<'_> {
                         let mut v: Vec<Reg> = args
                             .iter()
                             .enumerate()
-                            .take(15)
+                            .take(quarz_ir::MOVED_ARGS)
                             .filter(|(i, _)| moved & (1 << i) != 0)
                             .map(|(_, r)| *r)
                             .collect();
-                        v.extend(recv.filter(|_| moved & (1 << 15) != 0));
+                        v.extend(recv.filter(|_| moved & quarz_ir::MOVED_RECV != 0));
                         v
                     }
                     _ => Vec::new(),

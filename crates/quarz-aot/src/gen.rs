@@ -954,6 +954,18 @@ fn mach_tag(m: unbox::Mach) -> i64 {
     }
 }
 
+/// A call's moved bits (`Inst::Call::moved`, `kw_moved`) as words of its
+/// descriptor, each mask's low half first: what the runtime's
+/// `ffi_ops::moved_bits` reads.
+fn moved_words(moved: u64, kw_moved: u64) -> [u32; 4] {
+    [
+        moved as u32,
+        (moved >> 32) as u32,
+        kw_moved as u32,
+        (kw_moved >> 32) as u32,
+    ]
+}
+
 /// Leave a typed entry other than with its value: the status goes to the
 /// runtime (`Hot::typed_status`), where the caller finds it.
 fn emit_typed_fail<B: Builder>(b: &mut B, rt: B::Value, status: B::Value) {
@@ -1714,7 +1726,7 @@ impl<B: Builder> Gen<'_, B> {
     /// this is the set `Call::moved` and `Call::kw_moved` hold, narrowed
     /// to boxed registers; it is asked per register rather than read from
     /// those bits because the direct call lays arguments and keywords out
-    /// by parameter, past the bits' 15 and 16 (#1180).
+    /// by parameter, past the bits (#1180).
     fn movable(&self, _inst: &Inst, src: Reg, block: u32, index: u32) -> bool {
         !self.borrowed[src as usize]
             && self.states[src as usize].boxed()
@@ -2616,12 +2628,12 @@ impl<B: Builder> Gen<'_, B> {
         }
         let mut regs: Vec<Reg> = args
             .iter()
-            .take(15)
+            .take(quarz_ir::MOVED_ARGS)
             .enumerate()
             .filter(|(i, _)| moved & (1 << i) != 0)
             .map(|(_, r)| *r)
             .collect();
-        if let Some(r) = recv.filter(|_| moved & (1 << 15) != 0) {
+        if let Some(r) = recv.filter(|_| moved & quarz_ir::MOVED_RECV != 0) {
             regs.push(r);
         }
         let mut dropped = false;
@@ -3160,7 +3172,7 @@ impl<B: Builder> Gen<'_, B> {
             self.materialize();
         }
         // A dying receiver moves into the callee's `self`, as the
-        // interpreter's call takes it (`Call::moved`'s bit 15, from
+        // interpreter's call takes it (`Call::moved`'s `MOVED_RECV`, from
         // `mark_moves`, #704): the call's own receiver register (not a
         // construction's object, not the caller's `self`), when it is not
         // borrowed, holds a boxed value, and is not passed again as an
@@ -3176,7 +3188,7 @@ impl<B: Builder> Gen<'_, B> {
                     },
                 ) => {
                     r == *own
-                        && moved & (1 << 15) != 0
+                        && moved & quarz_ir::MOVED_RECV != 0
                         && !self.borrowed[r as usize]
                         && self.states[r as usize].boxed()
                         && !args.contains(&Some(r))
@@ -4008,12 +4020,10 @@ impl<B: Builder> Gen<'_, B> {
                     u32::from(*splat),
                     opt(*kw_splat),
                     block_word(*blk, *own_block),
-                    // (The keywords' bits in the word's upper half: the
-                    // descriptor's words are as before #1180.)
-                    u32::from(*moved) | (u32::from(*kw_moved) << 16),
                     args.len() as u32,
                     kw.len() as u32,
                 ];
+                desc.extend(moved_words(*moved, *kw_moved));
                 desc.extend(args.iter().copied());
                 for (k, r) in kw {
                     desc.extend([*k, *r]);
@@ -4047,8 +4057,8 @@ impl<B: Builder> Gen<'_, B> {
                     u32::from(*unused),
                     args.len() as u32,
                     kw.len() as u32,
-                    u32::from(*moved) | (u32::from(*kw_moved) << 16),
                 ];
+                desc.extend(moved_words(*moved, *kw_moved));
                 desc.extend(args.iter().copied());
                 for (k, r) in kw {
                     desc.extend([*k, *r]);
@@ -6093,7 +6103,7 @@ impl<B: Builder> Gen<'_, B> {
                     .iter()
                     .enumerate()
                     .filter(|(i, r)| {
-                        *i < 15
+                        *i < quarz_ir::MOVED_ARGS
                             && moved & (1 << i) != 0
                             && **r != *dst
                             && self.states[**r as usize].boxed()
