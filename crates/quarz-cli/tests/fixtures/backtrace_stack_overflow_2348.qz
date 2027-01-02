@@ -1,0 +1,58 @@
+# The backtrace of a stack exhaustion starts at the call that had no
+# room, in its caller: the method not entered has no frame (#2348). Where
+# the stack ends is not fixed, so each recursion prints which lines may
+# come first, and whether each is followed by the one that calls it.
+def one(x: Int) -> Int
+  y = x + 1
+  two(y) + 1
+end
+def two(x: Int) -> Int
+  one(x) + 1
+end
+def halves(x: Float, n: Int) -> Float
+  halves(x / 2.0, n + 1) + 1.0
+end
+class Node
+  @name: String
+  def initialize(@name: String); end
+  def down(other: Node, names: Array[String]) -> Int
+    other.up(self, names) + 1
+  end
+  def up(other: Node, names: Array[String]) -> Int
+    each_name(names) { |s| other.down(self, names) + s.size }
+  end
+  def each_name(names: Array[String], &blk: (String) -> Int) -> Int
+    blk.call(@name) + 1
+  end
+end
+def lines(e: Exception) -> Array[String]
+  e.backtrace.first(8).map { |l| l.sub(/\A.*\.qz:/, "") }
+end
+# Each line of `cycle` is called from the next one, the last from the
+# first.
+def show(name: String, cycle: Array[String], e: Exception) -> Void
+  ls = lines(e)
+  start = cycle.index(ls[0])
+  if start
+    right = (0...ls.size).all? { |i| ls[i] == cycle[(start + i) % cycle.size] }
+    puts "#{name}: #{right}"
+  else
+    puts "#{name}: starts at #{ls[0]}"
+  end
+end
+begin
+  one(0)
+rescue SystemStackError => e
+  show("one", ["7:in main#one", "10:in main#two"], e)
+end
+begin
+  halves(1.0, 0)
+rescue SystemStackError => e
+  show("halves", ["13:in main#halves"], e)
+end
+begin
+  n = Node.new("n")
+  n.down(n, ["a"])
+rescue SystemStackError => e
+  show("down", ["19:in Node#down", "22:in block in Node#up", "25:in Node#each_name", "22:in Node#up"], e)
+end

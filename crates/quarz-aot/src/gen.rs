@@ -987,7 +987,11 @@ fn emit_frame_setup<B: Builder>(
         b.set_cold(overflow);
         b.brif(exhausted, overflow, &[], build, &[]);
         b.switch_to_block(overflow);
+        // (The function is not entered: no frame of it in the backtrace,
+        // as in the interpreter, #2348.)
+        b.set_line(ENDED_LINE);
         let status = b.call(h.stack_overflow, &[rt])[0];
+        b.set_line(0);
         emit_typed_fail(b, rt, status);
         b.switch_to_block(build);
     }

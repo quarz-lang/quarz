@@ -231,7 +231,9 @@ pub const INLINE_LINE_FLAG: u32 = 1 << 31;
 /// The line of a compiled function's frame while what it released at its
 /// end runs its `deinitialize`: the call is over, as in the interpreter,
 /// which runs them once the activation is gone, and a backtrace does not
-/// list the frame (#2329).
+/// list the frame (#2329). Also its line while it raises the
+/// `SystemStackError` of a call that has no room: the function is not
+/// entered (#2348).
 pub const ENDED_LINE: u32 = INLINE_LINE_FLAG - 1;
 
 /// An instruction's origin in an inlined callee: the callee, its line
