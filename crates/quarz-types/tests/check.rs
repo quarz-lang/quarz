@@ -8425,6 +8425,57 @@ fn a_call_falling_through_uses_the_enclosing_self_2334() {
     );
 }
 
+/// In `initialize`, before every field is assigned, a block whose `self`
+/// is another object uses that one: `self`, the calls it answers and its
+/// fields are no use of the object (#2339). A call that falls through to
+/// the object is.
+#[test]
+fn another_objects_self_in_initialize_is_no_use_of_the_object_2339() {
+    let k = "class K\n  @b: Int = 40\n  def initialize; end\n  def v -> Int = @b\n  def w(&f: () -> Int) -> Int = f.call\n  def run(&f: K.() -> Int) -> Int = instance_exec(&f)\nend\nclass N\n  def initialize; end\n  def run(&f: () -> Int) -> Int = f.call\nend\ndef f(&b: K.() -> Int) -> Int = K.new.instance_exec(&b)\n";
+    let d = |body: &str| {
+        format!("{k}class D\n  @b: Int\n  @c: Int\n  def initialize(u: K | N, d: D)\n    {body}\n    @c = 1\n  end\n  def own -> Int = 7\n  def own2(&f: () -> Int) -> Int = f.call\nend")
+    };
+    for body in [
+        "@b = f { v }",
+        "@b = f { self.v }",
+        "@b = f { x = self; x.v }",
+        "@b = f { w { v } }",
+        "@b = f { f { v } + v }",
+        "@b = f { g = -> { v }; g.call }",
+        "g = -> { f { v } }\n    @b = g.call",
+        "@b = f { [1].map { |x| N.new.run { v + x } }.sum }",
+        "@b = d.instance_exec { @b }",
+        "@b = d.instance_exec { own + @c }",
+    ] {
+        ok(&d(body));
+    }
+    for body in [
+        "@b = f { own }",
+        "@b = f { self.v + own }",
+        "@b = f { f { own } }",
+        "@b = f { own2 { 1 } }",
+        "@b = f { [own].size }",
+        "g = -> { f { own } }\n    @b = g.call",
+        // (Falling through for one class of the union only.)
+        "@b = u.run { v2 }",
+        "@b = f { 1 } + own",
+        "@b = [1].map { |x| self.own }.sum",
+    ] {
+        // (`v2`: `K` has it, `N` has not.)
+        let src = d(body)
+            .replace("  def own ->", "  def v2 -> Int = 8\n  def own ->")
+            .replace(
+                "  def v -> Int = @b\n",
+                "  def v -> Int = @b\n  def v2 -> Int = 9\n",
+            );
+        err(&src, "the object is used before field `@b` is assigned");
+    }
+    err(
+        &d("@b = f { 1 } + @b"),
+        "field `@b` is read before it is assigned",
+    );
+}
+
 #[test]
 fn shareable_receiver_block_self_is_not_a_capture() {
     // The receiver of a `T.() -> R` block is given at each call: calls on
