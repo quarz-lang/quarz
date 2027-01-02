@@ -4,8 +4,7 @@
 # there, once, and kept (`keep_lazy_body`). The discard must not take
 # away what `A`'s body recorded (its builder's record has a key of its
 # own, #2186): `A`'s conversion at its builder's last use is still
-# warned about when the program runs (the test looks for it, at its
-# line).
+# warned about (the test looks for it, at its line).
 #
 # keeps a lazy body
 #

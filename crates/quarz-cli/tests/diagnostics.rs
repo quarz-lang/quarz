@@ -1003,13 +1003,13 @@ p f
     // another's are two locals, though both are their initializer's
     // first (#2186): what one does with its builder (it leaves it,
     // `keep`) says nothing of the other's, whose conversion is warned
-    // of, at its line. (Under `run`: `check` gives no initializer's
-    // warning, #2280.) In the order of the declarations and the other;
-    // a constant first checked by a use in another's initializer, and by
-    // one in an overload's trial that is thrown away; the fields of two
-    // classes, and two fields of one; a top-level local beside a
-    // constant of its file (the one `check` shows); and none leaving,
-    // where both are warned of.
+    // of, at its line, by `run` and by `check` (#2280). In the order of
+    // the declarations and the other; a constant first checked by a use
+    // in another's initializer, and by one in an overload's trial that is
+    // thrown away; the fields of two classes, and two fields of one; a
+    // top-level local beside a constant of its file; none leaving, where
+    // both are warned of; and a module's constant, a header's default, a
+    // generic class's field's and a parameter's.
     let keep = "def keep(b: Array::Builder[Int]) -> Int = 0\n";
     let left = |c: &str, x: &str| {
         format!("{c} = begin\n  {x} = Array::Builder[Int].new\n  keep({x})\n  {x}.to_a\nend\n")
@@ -1021,7 +1021,7 @@ p f
         format!("class {c}\n  @a: Array[Int] = begin\n    x = Array::Builder[Int].new\n    {body}\n    x.to_a\n  end\n  def a -> Array[Int] = @a\nend\n")
     };
     type Cell = (&'static str, String, &'static [(usize, usize)]);
-    let initializers: [Cell; 8] = [
+    let initializers: [Cell; 9] = [
         (
             "left_first",
             format!("{keep}{}{}p A, B\n", left("A", "x"), kept("B", "y", "1")),
@@ -1079,22 +1079,34 @@ p f
             format!("{}{}p A, B\n", kept("A", "x", "1"), kept("B", "y", "1")),
             &[(4, 3), (9, 3)],
         ),
+        (
+            "places",
+            "module M\n  C = [1].flat_map do |i|\n    x = Array::Builder[Int].new\n    x << i\n    x.to_a\n  end\nend\ndata P = (a: Array[Int] = [1].flat_map { |i| x = Array::Builder[Int].new; x << i; x.to_a })\nclass G[T]\n  @a: Array[Int] = begin\n    x = Array::Builder[Int].new\n    x << 1\n    x.to_a\n  end\n  @h: Array[Int]\n  def initialize(@h: Array[Int] = begin\n    x = Array::Builder[Int].new\n    x << 1\n    x.to_a\n  end); end\n  def a -> Array[Int] = @a + @h\nend\np M::C, P.new.a, G[Int].new.a\n".to_string(),
+            &[(5, 5), (8, 83), (13, 5), (19, 5)],
+        ),
     ];
-    for (name, src, lines) in &initializers {
+    for (command, (name, src, lines)) in ["run", "check"]
+        .into_iter()
+        .flat_map(|c| initializers.iter().map(move |i| (c, i)))
+    {
         let file = format!("init_{name}.qz");
         std::fs::write(dir.join(&file), src).unwrap();
         let out = std::process::Command::new(env!("CARGO_BIN_EXE_quarz"))
-            .args(["run", &file])
+            .args([command, &file])
             .current_dir(&dir)
             .output()
             .unwrap();
         let err = String::from_utf8_lossy(&out.stderr);
-        assert!(out.status.success(), "{name}: {err}");
-        assert_eq!(err.matches(warning).count(), lines.len(), "{name}: {err}");
+        assert!(out.status.success(), "{command} {name}: {err}");
+        assert_eq!(
+            err.matches(warning).count(),
+            lines.len(),
+            "{command} {name}: {err}"
+        );
         for (line, column) in *lines {
             assert!(
                 err.contains(&format!("{file}:{line}:{column}: warning: {warning}")),
-                "{name}: {err}"
+                "{command} {name}: {err}"
             );
         }
     }
