@@ -158,7 +158,7 @@ pub(crate) fn unit_output(world: &World, out: &Output, base: u32, file: u32) -> 
     let mine = |n: &u32| in_range(*n, base);
     let span_mine = |s: &quarz_syntax::Span| in_range(s.start, base);
     let owner_mine = |o: &SelfOwner| match o {
-        SelfOwner::Block(n) => mine(n),
+        SelfOwner::Block(n) | SelfOwner::InitExpr(n) => mine(n),
         SelfOwner::Unit(f) => *f == file,
         SelfOwner::Method(m) => world.method(*m).file == file,
         SelfOwner::Init => false,
@@ -220,11 +220,11 @@ pub(crate) fn unit_output(world: &World, out: &Output, base: u32, file: u32) -> 
         op_logical_calls: map!(op_logical_calls),
         run_time_tests: map!(run_time_tests),
         bang_assign: set!(bang_assign),
-        self_slots: out
-            .self_slots
+        self_frames: out
+            .self_frames
             .iter()
-            .filter(|(k, _)| owner_mine(k))
-            .map(|(k, v)| (*k, *v))
+            .filter(|k| owner_mine(k))
+            .copied()
             .collect(),
         static_calls: out
             .static_calls
@@ -363,7 +363,7 @@ pub(crate) fn merge_output(out: &mut Output, o: Output) {
     out.op_logical_calls.extend(o.op_logical_calls);
     out.run_time_tests.extend(o.run_time_tests);
     out.bang_assign.extend(o.bang_assign);
-    out.self_slots.extend(o.self_slots);
+    out.self_frames.extend(o.self_frames);
     out.static_calls.extend(o.static_calls);
     out.lifted_blocks.extend(o.lifted_blocks);
     out.init_blocks.extend(o.init_blocks);

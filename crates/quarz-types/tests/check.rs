@@ -8379,6 +8379,52 @@ fn concurrency_rules() {
     ok("data P = (x: Int)\np = P.new(1)\nTask.spawn { p.x }.await");
 }
 
+/// A call that falls through to an enclosing `self` is a use of it under
+/// each rule about one, though no variable stands for that `self`
+/// (`OUTER_SELF_SLOT`, #2334): written here in the block of a call on two
+/// classes, for one of which nothing is there.
+#[test]
+fn a_call_falling_through_uses_the_enclosing_self_2334() {
+    let two = "class R\n  def initialize; end\nend\nclass P\n  def initialize; end\n  def e(&f: (R?) -> Object) -> Object = f.call(R.new)\n  def self.run(&f: shareable R.() -> Object) -> Object = R.new.instance_exec(&f)\nend\nclass N\n  def initialize; end\n  def e(&f: (Nil) -> Object) -> Object = f.call(nil)\nend\n";
+    let c = |body: &str| {
+        format!("{two}class C\n  var @n: Int = 0\n  @s: Object\n  @t: String\n{body}  def own -> Int = @t.size + @n\nend")
+    };
+    let made = "  def initialize(@s: Object = 1, @t: String = \"t\"); end\n";
+    let fall = "u.e { |x| x&.instance_exec { own } }";
+    ok(&c(&format!(
+        "{made}  def go(u: P | N) -> Object = {fall}\n"
+    )));
+    // What a task's block and a shareable procedure capture.
+    err(
+        &c(&format!("{made}  def go(u: P | N) -> Object = Task.scope {{ |s| s.spawn {{ {fall}; 1 }}.await }}\n")),
+        "calling `own` uses the enclosing `self`, which has the non-shareable type C and cannot be captured by a `Task.spawn` block",
+    );
+    err(
+        &c(&format!("{made}  def go -> Object = P.run {{ own }}\n")),
+        "calling `own` uses the enclosing `self`, which has the non-shareable type C and cannot be captured by a shareable procedure",
+    );
+    // The object before its fields are assigned, there and in a lambda.
+    for body in [fall.to_string(), format!("f = -> {{ {fall} }}\n    f.call")] {
+        let src = c(&format!(
+            "  def initialize(u: P | N)\n    @s = 1\n    {body}\n    @t = \"t\"\n  end\n"
+        ));
+        err(&src, "the object is used before field `@t` is assigned");
+        err(
+            &src,
+            "field `@t` is assigned after the object may have left `initialize`",
+        );
+    }
+    // The object in a field's default, and in a parameter's that assigns one.
+    err(
+        &format!("{two}class C\n  @s: Object = R.new.instance_exec {{ own }}\n  def initialize; end\n  def own -> Int = 1\nend"),
+        "a field's default cannot use the object",
+    );
+    err(
+        &c("  def initialize(@s: Object = R.new.instance_exec { own }, @t: String = \"t\"); end\n"),
+        "the object is used before field `@t` is assigned",
+    );
+}
+
 #[test]
 fn shareable_receiver_block_self_is_not_a_capture() {
     // The receiver of a `T.() -> R` block is given at each call: calls on
@@ -18578,7 +18624,7 @@ fn a_block_given_to_a_union_receiver_resolves_its_calls_one_way() {
     );
     // Three members, the first without a receiver: every pair compared
     // (HC's call is on its block's `self`, HB's falls through to the
-    // enclosing one's hidden slot, HA's is on `P`).
+    // enclosing one's `self`, HA's is on `P`).
     err(
         &format!("{base}class Runner\n  def foo -> String = \"outer\"\n  def run(h: HC | HB | HA) -> String = h.with {{ foo }}\nend\n"),
         "resolves to `Runner#foo` of the enclosing `self` for HB and to `P#foo` for HA",

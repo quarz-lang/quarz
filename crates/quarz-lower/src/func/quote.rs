@@ -24,7 +24,8 @@ struct Quote<'a> {
 /// Where a capture's value is read at the call.
 #[derive(Clone, Copy)]
 enum Source<'a> {
-    /// A variable, at its place from the call.
+    /// A variable, or an enclosing `self` further out
+    /// (`OUTER_SELF_SLOT`), at its place from the call.
     Var(VarRef),
     /// The `self` of the code around the block.
     SelfValue,
@@ -459,7 +460,7 @@ impl<'a> FnBuilder<'a> {
             None => match self.out.outer_self_depths.get(&e.id).copied() {
                 Some(depth) if depth >= q.receivers => {
                     // Past the tree's receivers: the `self` the call reads
-                    // at run time, from the hidden slot of the code around
+                    // at run time, from the frame of the code around
                     // the block that holds it (not necessarily that code's
                     // own `self`).
                     match self.out.var_refs.get(&e.span).copied() {

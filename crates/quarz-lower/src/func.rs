@@ -6,7 +6,9 @@ use quarz_ir::*;
 use quarz_syntax::ast::{self, Arg, Block as AstBlock, Expr, ExprKind, LValue, ParamKind, StrPart};
 use quarz_syntax::token::OpAssign;
 use quarz_syntax::Span;
-use quarz_types::{CallTarget, ConstTarget, Forward, Output, SelfOwner, Type, VarRef, World};
+use quarz_types::{
+    CallTarget, ConstTarget, Forward, Output, SelfOwner, Type, VarRef, World, OUTER_SELF_SLOT,
+};
 
 use crate::capture::captured_slots;
 use crate::iter::{self, Kind, Shape, Source};
@@ -62,6 +64,9 @@ struct InlineLevel {
     slot_regs: HashMap<u32, Reg>,
     /// The block's frame, for `Output::lexical_slots`.
     owner: SelfOwner,
+    /// Whether it keeps its `self` (`FnBuilder::keep_self`), in a
+    /// register as its variables are.
+    self_kept: bool,
     /// Its variables that live to the end of each pass of the body.
     lexical: Vec<Reg>,
     /// How many of `lexical`, from its start, are parameters.
@@ -123,6 +128,7 @@ impl InlineLevel {
         InlineLevel {
             slot_regs: HashMap::default(),
             owner,
+            self_kept: false,
             lexical: Vec::new(),
             nparams: 0,
             ahead: Vec::new(),
@@ -208,6 +214,16 @@ pub struct FnBuilder<'a> {
     /// For each pair of consecutive levels, how many blocks lowered in
     /// place sit between them (the checker counts those as levels too).
     gaps: Vec<u32>,
+    /// The slot of this function's heap frame where `self` goes when a
+    /// closure reads it there (`OUTER_SELF_SLOT` among `captured`): the
+    /// one after the captured variables'. And whether `keep_self` stored
+    /// it, there or in a register.
+    self_place: Option<u32>,
+    self_kept: bool,
+    /// Each frame around this function's own, outermost first (the blocks
+    /// lowered in place among them, as the checker counts depths): the
+    /// slot where it keeps its `self`, if it does.
+    outer_self_places: Vec<Option<u32>>,
     captured: HashSet<u32>,
     all_captured: bool,
     slot_regs: HashMap<u32, Reg>,
@@ -297,8 +313,14 @@ impl<'a> FnBuilder<'a> {
         levels.push(has_frame);
         let mut func = Function::new(name, kind, file);
         func.blocks.push(quarz_ir::Block::default());
+        let mut self_place = None;
         if has_frame && !all_captured {
-            func.frame_size = captured.iter().copied().max().unwrap_or(0) + 1;
+            let vars = captured.iter().filter(|s| **s != OUTER_SELF_SLOT);
+            func.frame_size = vars.max().map_or(0, |s| s + 1);
+            if captured.contains(&OUTER_SELF_SLOT) {
+                self_place = Some(func.frame_size);
+                func.frame_size += 1;
+            }
         }
         FnBuilder {
             member_kw: Vec::new(),
@@ -315,6 +337,9 @@ impl<'a> FnBuilder<'a> {
             handle_uses: Vec::new(),
             levels,
             gaps,
+            self_place,
+            self_kept: false,
+            outer_self_places: Vec::new(),
             captured,
             all_captured,
             slot_regs: HashMap::default(),
@@ -351,19 +376,62 @@ impl<'a> FnBuilder<'a> {
         }
     }
 
-    /// Keep this function's `self` in its hidden frame slot when a block
-    /// with a receiver inside it calls methods on it.
-    fn store_self_slot(&mut self, owner: SelfOwner) {
-        if let Some(slot) = self.out.self_slots.get(&owner) {
-            let s = self.self_reg();
-            self.store_var(
-                VarRef {
-                    depth: 0,
-                    slot: *slot,
-                },
-                s,
-            );
+    /// Keep the `self` of frame `owner`, this function's or that of the
+    /// block being lowered in place, when a block with a receiver inside
+    /// it calls methods on it (`OUTER_SELF_SLOT`). Before anything of the
+    /// frame that may hold such a block, a parameter's default included.
+    fn keep_self(&mut self, owner: SelfOwner) {
+        if !self.out.self_frames.contains(&owner) {
+            return;
         }
+        match self.inline.last_mut() {
+            Some(l) => l.self_kept = true,
+            None => {
+                // (The prompt's top level, which keeps all its variables
+                // in its frame, has no place after them, and no `self` a
+                // function there would use.)
+                assert!(!self.all_captured, "the prompt's top level keeps no `self`");
+                self.self_kept = true;
+            }
+        }
+        let s = self.self_reg();
+        self.store_var(
+            VarRef {
+                depth: 0,
+                slot: OUTER_SELF_SLOT,
+            },
+            s,
+        );
+    }
+
+    /// The slots where the frames around a block written here keep their
+    /// `self`, for its own function (`outer_self_places`).
+    fn self_places(&self) -> Vec<Option<u32>> {
+        let mut places = self.outer_self_places.clone();
+        places.push(self.self_place.filter(|_| self.self_kept));
+        // (A block that a closure reads a variable of is not lowered in
+        // place.)
+        places.extend(self.inline.iter().map(|_| None));
+        places
+    }
+
+    /// Whether the frame `depth` up keeps its `self`, checked where one is
+    /// resolved: without it the read would give nil for an object.
+    fn check_self_kept(&self, depth: u32) {
+        let (d, k) = (depth as usize, self.inline.len());
+        let kept = if d < k {
+            self.inline[k - 1 - d].self_kept
+        } else if d == k {
+            self.self_kept
+        } else {
+            let outer = &self.outer_self_places;
+            (outer.len().checked_sub(d - k)).is_some_and(|at| outer[at].is_some())
+        };
+        assert!(
+            kept,
+            "internal error: the enclosing `self` read at line {} in {} is not kept",
+            self.line, self.func.name
+        );
     }
 
     fn col_of(&self, span: Span) -> u32 {
@@ -717,7 +785,7 @@ impl<'a> FnBuilder<'a> {
         b.owner = Some(SelfOwner::Method(mid));
         // (Before the parameters: a default may hold a block with a
         // receiver that reads the method's `self` from the slot.)
-        b.store_self_slot(SelfOwner::Method(mid));
+        b.keep_self(SelfOwner::Method(mid));
         // Parameters: bound by the runtime into argument slots in order;
         // the `&block` parameter comes last.
         b.binding_params = true;
@@ -837,6 +905,7 @@ impl<'a> FnBuilder<'a> {
             None,
             class_id,
         );
+        b.keep_self(SelfOwner::InitExpr(value.id));
         let v = b.expr(value);
         b.term(Term::Return(v));
         b.finish()
@@ -869,7 +938,7 @@ impl<'a> FnBuilder<'a> {
             Some(unit.main_class),
         );
         b.owner = Some(SelfOwner::Unit(unit.file));
-        b.store_self_slot(SelfOwner::Unit(unit.file));
+        b.keep_self(SelfOwner::Unit(unit.file));
         let v = b.body(unit.body);
         b.term(Term::Return(v));
         b.finish()
@@ -915,6 +984,7 @@ impl<'a> FnBuilder<'a> {
             if is_lambda { "lambda" } else { "block" },
             self.func.name
         );
+        let self_places = self.self_places();
         let mut b = FnBuilder::new(
             &mut *self.lw,
             self.world,
@@ -937,6 +1007,7 @@ impl<'a> FnBuilder<'a> {
         b.is_lambda = is_lambda;
         b.own_self = own_self;
         b.owner = Some(SelfOwner::Block(call_id));
+        b.outer_self_places = self_places;
         b.func.self_given = self_given;
         // A task's block or a shareable procedure: what its copy need not
         // keep of its creator (#706).
@@ -970,6 +1041,9 @@ impl<'a> FnBuilder<'a> {
             p.kind == ParamKind::Rest || (p.kind == ParamKind::Positional && p.default.is_some())
         });
         b.func.arity = if optional { -(required + 1) } else { required };
+        // (Before the parameters, as a method's: a keyword's default may
+        // read it.)
+        b.keep_self(SelfOwner::Block(call_id));
         for (i, p) in params.iter().enumerate() {
             let slot = i as u32;
             let r = VarRef { depth: 0, slot };
@@ -1023,7 +1097,6 @@ impl<'a> FnBuilder<'a> {
         {
             b.mark_usable();
         }
-        b.store_self_slot(SelfOwner::Block(call_id));
         let v = b.body(&block.body);
         b.term(Term::Return(v));
         let markers = std::mem::take(&mut b.decode_markers);
@@ -1929,6 +2002,9 @@ impl<'a> FnBuilder<'a> {
     /// place) or a slot of a heap frame.
     fn resolve(&mut self, r: VarRef) -> VarLoc {
         let k = self.inline.len();
+        if r.slot == OUTER_SELF_SLOT {
+            self.check_self_kept(r.depth);
+        }
         if (r.depth as usize) < k {
             let level = k - 1 - r.depth as usize;
             if let Some(reg) = self.inline[level].slot_regs.get(&r.slot).copied() {
@@ -1947,6 +2023,13 @@ impl<'a> FnBuilder<'a> {
         if d == 0 && !self.is_captured(r.slot) {
             return VarLoc::Reg(self.slot_reg(r.slot));
         }
+        // (An enclosing `self`: where that frame keeps it.)
+        let slot = match r.slot {
+            OUTER_SELF_SLOT if d == 0 => self.self_place,
+            OUTER_SELF_SLOT => self.outer_self_places[self.outer_self_places.len() - d as usize],
+            slot => Some(slot),
+        };
+        let slot = slot.expect("checked above");
         // An outer level: step over the blocks lowered in place between
         // the real levels (nothing nested refers to their variables).
         let n = self.levels.len() - 1;
@@ -1963,10 +2046,7 @@ impl<'a> FnBuilder<'a> {
             j -= 1;
         }
         let depth = self.levels[j + 1..=n].iter().filter(|h| **h).count() as u32;
-        VarLoc::Frame {
-            depth,
-            slot: r.slot,
-        }
+        VarLoc::Frame { depth, slot }
     }
 
     /// A generating call written in the body of a generic method (not
@@ -3840,10 +3920,9 @@ impl<'a> FnBuilder<'a> {
                 Some(dst)
             }
             // An implicit-self call inside a block with a receiver that
-            // goes to an enclosing `self`: read it from its hidden slot.
+            // goes to an enclosing `self`: read it from the frame keeping it.
             None if self.out.outer_self_calls.contains(&e.id) => {
-                let r = self.out.var_refs[&e.span];
-                Some(self.load_var(r))
+                Some(self.load_var(self.out.var_refs[&e.span]))
             }
             // In an `instance_exec` block lowered in place, `self` is the
             // receiver's register, not the activation's `self`.
@@ -4562,7 +4641,7 @@ impl<'a> FnBuilder<'a> {
         // (With the parameters, after them: the last to go.)
         l.lexical.extend(held);
         l.nparams = l.lexical.len();
-        self.store_self_slot(SelfOwner::Block(e.id));
+        self.keep_self(SelfOwner::Block(e.id));
         self.declare_pass_vars(&block.body);
         self.loops.push(LoopCtx {
             next: join,
@@ -4984,7 +5063,7 @@ impl<'a> FnBuilder<'a> {
             );
         }
         // A block with a receiver in the body calls methods of the
-        // enclosing `self` through the block's hidden slot, as in a block
+        // enclosing `self`, which the block keeps, as in a block
         // lowered in place by `yield`.
         let l = self.inline.last_mut().expect("the inline level");
         l.nparams = l.lexical.len();
@@ -4994,7 +5073,7 @@ impl<'a> FnBuilder<'a> {
         l.held = held.clone();
         l.elem = counted_elem;
         l.built = out;
-        self.store_self_slot(SelfOwner::Block(e.id));
+        self.keep_self(SelfOwner::Block(e.id));
         if let Some(block) = block {
             self.declare_pass_vars(&block.body);
         }
@@ -5829,8 +5908,7 @@ impl<'a> FnBuilder<'a> {
         // slot (`outer_self_calls`), whether the block is lowered in place
         // or as a function of its own (#384); elsewhere the frame's.
         let recv = if self.out.outer_self_calls.contains(&e.id) {
-            let r = self.out.var_refs[&e.span];
-            Some(self.load_var(r))
+            Some(self.load_var(self.out.var_refs[&e.span]))
         } else {
             None
         };

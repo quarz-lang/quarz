@@ -608,6 +608,38 @@ fn a_value_is_released_where_quarz_run_releases_it_1995() {
     );
 }
 
+/// #2334: a constant's initializer and a `static` statement of a later
+/// input read the class as the enclosing `self` from a block with a
+/// receiver, each input's its own.
+#[test]
+fn an_initializers_self_is_read_from_a_block_with_a_receiver_2334() {
+    let (out, _) = values(&[
+        "class R; def initialize; end; end",
+        "class Base; static def self.named(s: String) -> Void; def_class_method(:given) { s }; end; def self.tag -> String = \"tag of #{self.name}\"; end",
+        "class A < Base; named R.new.instance_exec { tag }; T = R.new.instance_exec { tag }; end",
+        "class B < Base; T = R.new.instance_exec { a = 1; \"#{tag} #{a}\" }; end",
+        "[A.given, A::T, B::T]",
+    ]);
+    assert_eq!(out[4], "=> [\"tag of A\", \"tag of A\", \"tag of B 1\"]");
+}
+
+/// A block with a receiver in another, both run in place at the prompt's
+/// top level, whose own frame keeps every variable: the inner one's call
+/// on the outer's receiver, which a register keeps (#2334).
+#[test]
+fn a_receiver_blocks_self_is_read_from_another_at_the_prompt_2334() {
+    let (out, _) = values(&[
+        "class R; def initialize; end; def r -> Int = 1; end",
+        "class S; def initialize; end; def s -> Int = 2; end",
+        "R.new.instance_exec { S.new.instance_exec { r + s } }",
+        "z = 5",
+        "R.new.instance_exec { [1].map { |i| S.new.instance_exec { r + s + i + z } } }",
+        "R.new.instance_exec { f = -> { S.new.instance_exec { r + s + z } }; f.call }",
+        "z",
+    ]);
+    assert_eq!(out[2..], ["=> 3", "=> 5", "=> [9]", "=> 8", "=> 5"]);
+}
+
 /// The `inherited` hook in the REPL (docs/14 §5, #421): a subclass
 /// entered in a later input than the class declaring the hook gets it
 /// run when its input is entered; one in the same input is refused by the

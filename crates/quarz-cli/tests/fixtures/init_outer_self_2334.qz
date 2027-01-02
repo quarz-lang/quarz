@@ -1,0 +1,71 @@
+# In the initializer of a class's or module's constant, a call inside a
+# block with a receiver that the receiver does not answer goes to the
+# `self` of the initializer, the class or module, as in a method: it got
+# nil (#2334).
+class R
+  def initialize; end
+  def own -> String = "own"
+end
+
+# the same expression in a method and in an initializer
+class K
+  def self.me -> Type[K] = self
+  def self.tag -> String = "tag of #{self.name}"
+  def self.in_method -> Type[K] = R.new.instance_exec { me }
+  ME = R.new.instance_exec { me }
+  # a second one of the class, whose slot is another: a local comes first
+  TAG = begin
+    a = 1
+    b = 2
+    R.new.instance_exec { "#{tag} #{own} #{a + b}" }
+  end
+  # the block of the initializer's own, the receiver's block in it
+  EACH = [1, 2].map { |i| R.new.instance_exec { "#{tag} #{i}" } }
+  # two blocks with a receiver, one in the other
+  NESTED = R.new.instance_exec { a = 1; R.new.instance_exec { "#{tag} #{a}" } }
+  # before and after, in one initializer
+  TWICE = [R.new.instance_exec { tag }, tag, R.new.instance_exec { tag }]
+  # none
+  NONE = R.new.instance_exec { own }
+end
+p K.in_method, K::ME, K::TAG, K::EACH, K::NESTED, K::TWICE, K::NONE
+
+# a subclass's constant: its own class, by a method it inherits
+class L < K
+  SUB = R.new.instance_exec { tag }
+end
+p L::SUB, L::TAG
+
+# a module's, read by its name and through a class that includes it
+module M
+  def self.tag -> String = "tag of #{self.name}"
+  TAG = R.new.instance_exec { tag }
+  def read -> String = TAG
+end
+class In
+  include M
+  def initialize; end
+end
+p M::TAG, In.new.read
+
+# a generic class's
+class G[T]
+  @x: T
+  def initialize(@x: T); end
+  def self.tag -> String = "tag of G"
+  TAG = R.new.instance_exec { tag }
+  def both -> String = "#{TAG} #{@x}"
+end
+p G.new(1).both, G.new("s").both, G::TAG
+
+# a user's method that takes a block with a receiver, called with it
+def on[T](&f: R.() -> T) -> T = R.new.instance_exec(&f)
+class U
+  def self.tag -> String = "tag of #{self.name}"
+  TAG = on { tag + " " + own }
+end
+p U::TAG
+
+# constants outside a class beside these
+TOP = R.new.instance_exec { a = 1; own + a.to_s }
+p TOP, R.new.instance_exec { own }

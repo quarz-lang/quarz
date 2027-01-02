@@ -424,7 +424,7 @@ pub fn walk_expr(e: &Expr, nest: Nest, cx: &mut Cx) {
         Super { args, block } => {
             (cx.visit)(Site::Super, nest);
             // In a block with a receiver, the method's `self` from its
-            // hidden slot (#384), as a call falling through to it reads.
+            // frame (#384), as a call falling through to it reads.
             if cx.out.outer_self_calls.contains(&e.id) {
                 (cx.visit)(Site::Var(e.span), nest);
             }
@@ -552,7 +552,7 @@ fn walk_call(e: &Expr, call: &Call, nest: Nest, cx: &mut Cx) {
     if let Some(r) = &call.recv {
         walk_expr(r, nest, cx);
     } else if cx.out.outer_self_calls.contains(&e.id) {
-        // Reads an enclosing function's `self` from its hidden slot.
+        // Reads an enclosing function's `self` from the frame keeping it.
         (cx.visit)(Site::Var(e.span), nest);
         if !matches!(
             cx.out.calls.get(&e.id),
