@@ -2,10 +2,11 @@
 # lowered in place, when an `ensure` of the block is around the loop
 # (#2304): the jump goes through the cleanup of the loop's pass, which
 # releases the loop's array as every other way out does. What the loop
-# held goes before the `ensure` body runs, each object once. (The order
-# among the objects one step releases is not specified.) A `break` and a
-# `raise` are beside it, and the shapes with the `ensure` or the `rescue`
-# in the loop's own pass, where no handler is around the loop.
+# held goes before the body of an `ensure` around the loop runs (after
+# one in the loop's own pass), each object once. (The order among the
+# objects one step releases is not specified.) A `break` and a `raise`
+# are beside it, and the shapes with the `ensure` or the `rescue` in the
+# loop's own pass, most of them with no handler around the loop.
 class Res
   @name: String
   def initialize(@name: String); end
