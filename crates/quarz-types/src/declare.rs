@@ -10398,9 +10398,12 @@ impl<'ast> Declarer<'ast> {
             .collect();
         for (file, main, paths) in unit_usings {
             self.file = file;
+            // (From the file's namespace, as the rest of it: a cog's root
+            // module, with the cog's own names and its dependencies'.)
+            let namespace = self.world.class(main).parent;
             let mut ids = Vec::new();
             for (path, pos) in paths {
-                if let Some(found) = self.resolve_using(None, path, Span::empty(0)) {
+                if let Some(found) = self.resolve_using(namespace, path, Span::empty(0)) {
                     ids.extend(found.into_iter().map(|e| (pos, e)));
                 }
             }
