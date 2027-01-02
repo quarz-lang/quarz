@@ -1,0 +1,13 @@
+Res 1 released
+function: 2
+Res 2 released
+through two functions: 5
+Res 3 released
+unused self: 9
+Res 4 released
+unused block: 125
+Res 5 released
+field: an instance of Res cannot cross Task.blocking: its class defines `deinitialize`, and the other thread would get a copy
+Res 6 released
+nested: an instance of Res cannot cross Task.blocking: its class defines `deinitialize`, and the other thread would get a copy
+Res 40 released

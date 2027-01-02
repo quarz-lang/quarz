@@ -484,10 +484,23 @@ fn export_value(
                 .frame
                 .as_ref()
                 .map(|f| later(nodes, jobs, Job::Frame(f.clone(), needed, 0)));
-            let self_val = part(interp, nodes, jobs, c.self_val.clone(), 0);
+            // (Neither of the last two when its body does not use them, as
+            // the copy made for a task keeps neither, #706: in a function
+            // `self` is its caller's receiver, #2218.)
+            let unused = match &c.body {
+                ClosureBody::Func(id) => interp.funcs.borrow()[*id as usize].facts.unused,
+                _ => quarz_ir::Unused::default(),
+            };
+            let self_val = if unused.self_val {
+                Value::Nil
+            } else {
+                c.self_val.clone()
+            };
+            let self_val = part(interp, nodes, jobs, self_val, 0);
             let method_block = c
                 .method_block
                 .as_ref()
+                .filter(|_| !unused.method_block)
                 .map(|b| part(interp, nodes, jobs, b.clone(), 0));
             Node::Proc(Box::new(ProcNode {
                 body,

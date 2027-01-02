@@ -1,0 +1,48 @@
+# #2218: a `Task.blocking` block takes its creator's `self` and block to
+# the helper thread only when its body uses them, as a task's block does.
+# In a function `self` is the receiver of the method that called it; an
+# instance of a class with a `deinitialize` cannot cross.
+def doubled(n: Int) -> Int = Task.blocking { n * 2 }
+
+def through(n: Int) -> Int = doubled(n) + 1
+
+class Res
+  include Shareable
+  @n: Int
+  def initialize(@n: Int); end
+  def deinitialize
+    puts "Res #{@n} released"
+  end
+
+  def function -> Int = doubled(@n)
+  def functions -> Int = through(@n)
+
+  def unused -> Int
+    n = @n
+    Task.blocking { [1, 2].map { |x| x * n }.sum }
+  end
+
+  def with_block(&blk: () -> Int) -> Int
+    n = @n + blk.call
+    Task.blocking { n + 1 }
+  end
+
+  # These use `self`: refused.
+  def field -> Int = Task.blocking { @n * 2 }
+  def nested -> Int = Task.blocking { [1, 2].map { |x| x * @n }.sum }
+end
+
+def try(name: String, &: () -> Int) -> Void
+  puts "#{name}: #{yield}"
+rescue ArgumentError => e
+  puts "#{name}: #{e.message}"
+end
+
+try("function") { Res.new(1).function }
+try("through two functions") { Res.new(2).functions }
+try("unused self") { Res.new(3).unused }
+# (The block given to the method holds a Res, and its own is unused.)
+held = Res.new(40)
+try("unused block") { Res.new(4).with_block { held.unused } }
+try("field") { Res.new(5).field }
+try("nested") { Res.new(6).nested }
