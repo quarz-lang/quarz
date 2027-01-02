@@ -19534,21 +19534,13 @@ impl Checker {
             // (On the method's own `self`: a use of it unless the
             // checker resolved a `Kernel` function or a function;
             // a call by name or by a table is one, #1423.)
-            if self.own_self() {
-                // (`raise` ends the path: the object goes nowhere.)
-                let uses =
-                    !matches!(
-                        self.out.calls.get(&expr.id),
-                        Some(CallTarget::Method { method }) if self.world.takes_no_self(*method)
-                    ) && !matches!(self.out.calls.get(&expr.id), Some(CallTarget::Raise { .. }));
-                if uses {
-                    let method = match self.out.calls.get(&expr.id) {
-                        Some(CallTarget::Method { method }) => Some(*method),
-                        _ => None,
-                    };
-                    let kind = crate::init::Leave::Call(name.to_string(), method);
-                    self.note_leave(expr.span, Some(kind));
-                }
+            if self.own_self() && self.implicit_call_uses_self(expr.id) {
+                let method = match self.out.calls.get(&expr.id) {
+                    Some(CallTarget::Method { method }) => Some(*method),
+                    _ => None,
+                };
+                let kind = crate::init::Leave::Call(name.to_string(), method);
+                self.note_leave(expr.span, Some(kind));
             }
             if let Some(CallTarget::Method { method }) = self.out.calls.get(&expr.id) {
                 let method = *method;
@@ -19557,6 +19549,17 @@ impl Checker {
                     self.check_task_self(&what, expr.span);
                 }
             }
+        }
+    }
+
+    /// Whether the call `id`, written without a receiver, uses the `self`
+    /// it is made on: all but a `Kernel` function's, a function's and
+    /// `raise`, which ends the path (the object goes nowhere).
+    fn implicit_call_uses_self(&self, id: NodeId) -> bool {
+        match self.out.calls.get(&id) {
+            Some(CallTarget::Method { method }) => !self.world.takes_no_self(*method),
+            Some(CallTarget::Raise { .. }) => false,
+            _ => true,
         }
     }
 
@@ -26822,9 +26825,10 @@ impl Checker {
         }
     }
 
-    /// Field `name` assigned here (definite assignment, #1560).
+    /// Field `name` assigned here (definite assignment, #1560); in a
+    /// block with a receiver, another object's.
     fn init_set(&mut self, name: &str) {
-        if self.env.init.is_some() {
+        if self.env.init.is_some() && self.own_self() {
             if let Some(s) = self.env.init_st.as_mut() {
                 s.insert(name.to_string());
             }
@@ -26946,20 +26950,22 @@ impl Checker {
             ExprKind::Call(call) if self.env.init.is_some() => {
                 // `raise` (the special form) and a call of a method that
                 // never returns end the path (unless `&.` skipped it); an
-                // implicit call of a method that uses `self` uses the object.
+                // implicit call that uses `self` uses the object,
+                // `instance_exec` with keyword arguments too, which is no
+                // method's. (One with no target has an error of its own.)
                 if call.recv.is_none() && call.name == "raise" {
                     self.init_end();
-                } else if let Some(CallTarget::Method { method }) =
-                    self.out.calls.get(&expr.id).cloned()
-                {
+                } else if let Some(target) = self.out.calls.get(&expr.id).cloned() {
                     if call.recv.is_none()
-                        && !self.world.takes_no_self(method)
+                        && self.implicit_call_uses_self(expr.id)
                         && (self.own_self() || self.fell_to_own_self(expr.id))
                     {
                         self.init_self_use(expr.span);
                     }
-                    if self.world.method(method).ret.is_nothing() && !call.safe_nav {
-                        self.init_end();
+                    if let CallTarget::Method { method } = target {
+                        if self.world.method(method).ret.is_nothing() && !call.safe_nav {
+                            self.init_end();
+                        }
                     }
                 }
             }

@@ -8456,7 +8456,7 @@ fn another_objects_self_in_initialize_is_no_use_of_the_object_2339() {
         "@b = f { own2 { 1 } }",
         "@b = f { [own].size }",
         "g = -> { f { own } }\n    @b = g.call",
-        // (Falling through for one class of the union only.)
+        // (For `N`, whose block has no receiver, the object's own.)
         "@b = u.run { v2 }",
         "@b = f { 1 } + own",
         "@b = [1].map { |x| self.own }.sum",
@@ -8473,6 +8473,40 @@ fn another_objects_self_in_initialize_is_no_use_of_the_object_2339() {
     err(
         &d("@b = f { 1 } + @b"),
         "field `@b` is read before it is assigned",
+    );
+    // The object itself as the receiver, with keyword arguments too
+    // (`CallTarget::InstanceExec`), its block written there or passed on.
+    for body in [
+        "@b = instance_exec { own }",
+        "@b = instance_exec(k: 1) { |*, k: Int| own + k }",
+        "@b = instance_exec(k: 1) { |*, k: Int| @b + k }",
+        "@b = instance_exec(k: 1) { |*, k: Int| k }",
+        "pr: D.(*, k: Int) -> Int = ->(*, k: Int) { own + k }\n    @b = instance_exec(k: 1, &pr)",
+    ] {
+        err(&d(body), "the object is used before field `@b` is assigned");
+    }
+    ok(&d("@b = f { instance_exec(k: 1) { |*, k: Int| k + v } }"));
+}
+
+/// A field assigned in a block whose `self` is another object of the class
+/// is that object's: the object's own is still unassigned, for the code
+/// inside the block too (#2339; a `DslScope` receiver lets a call through
+/// to the object).
+#[test]
+fn another_objects_field_is_not_the_objects_2339() {
+    let src = |inner: &str| {
+        format!("class M\n  include DslScope\n  def initialize; end\nend\nclass D\n  include DslScope\n  var @b: Int\n  def initialize(d: D?)\n    unless d.nil?\n      d.instance_exec {{ {inner}M.new.instance_exec {{ p own }} }}\n    end\n    @b = 1\n  end\n  def own -> Int = @b\nend")
+    };
+    for inner in ["", "@b = 5; "] {
+        err(
+            &src(inner),
+            "the object is used before field `@b` is assigned",
+        );
+    }
+    // Nor does it count where a `return` in that block leaves `initialize`.
+    err(
+        "class D\n  var @b: Int\n  def initialize(d: D?)\n    unless d.nil?\n      d.instance_exec { @b = 5; return }\n    end\n    @b = 1\n  end\nend",
+        "field `@b` is not assigned when `initialize` returns",
     );
 }
 
