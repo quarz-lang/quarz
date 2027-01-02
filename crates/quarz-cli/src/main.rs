@@ -342,6 +342,16 @@ impl Target {
     }
 }
 
+/// Whether `quarz check` checks the cog at `root` as a library (a cog
+/// without `src/main.qz`).
+fn is_library(root: &std::path::Path) -> bool {
+    !root.join("src").join("main.qz").is_file()
+}
+
+/// The index of a cog checked as a library: after the root of its own
+/// that imports it.
+const LIBRARY_COG: u32 = 1;
+
 /// Load the target and everything it requires, then type-check. Returns
 /// the checked program and the source files by index (0 = the prelude) if
 /// there were no errors. With `library`, a cog without `src/main.qz` is
@@ -403,10 +413,10 @@ fn load_and_check_timed(
             // Not the cogs only dev-dependencies reach (`quarz test`'s).
             let cogs = &movement.cogs[..movement.dev_from];
             natives = quarz_cli::Natives::of(cogs, opts);
-            let is_library = library && !root.join("src").join("main.qz").is_file();
-            // A library is cog 1, under a root of its own that imports it
-            // (and its dependencies, for their keys' sake), as `quarz test`
-            // has it.
+            let is_library = library && is_library(root);
+            // A library is cog `LIBRARY_COG`, under a root of its own that
+            // imports it (and its dependencies, for their keys' sake), as
+            // `quarz test` has it.
             let shift = u32::from(is_library);
             let spec = |i: usize, c: &quarz_cog::CogEntry| quarz_types::CogSpec {
                 name: c.name.clone(),
@@ -427,10 +437,10 @@ fn load_and_check_timed(
                 // An application that lost its main file passes `check`
                 // this way while `run` fails: say why.
                 eprintln!("quarz: checked `{}` as a library: no src/main.qz", lib.name);
-                let mut imports = vec![(lib.module.clone(), 1)];
+                let mut imports = vec![(lib.module.clone(), LIBRARY_COG)];
                 for (k, j) in &lib.imports {
                     if !imports.iter().any(|(m, _)| m == k) {
-                        imports.push((k.clone(), *j as u32 + 1));
+                        imports.push((k.clone(), *j as u32 + shift));
                     }
                 }
                 specs.push(quarz_types::CogSpec {
@@ -588,11 +598,12 @@ fn check_file(target: &Target, mode: CheckOutput) -> ExitCode {
             // (#1576's warning: the functions holding a site in the
             // program's own files are lowered to decide it, nothing else;
             // std and the cogs are kept free of it.)
-            let own = |file: u32| {
-                matches!(
-                    checked.world.file_groups.get(&file),
-                    Some(quarz_types::UnitGroup::App)
-                )
+            // (A library's own files are a cog's, `LIBRARY_COG`, #2343.)
+            let library = matches!(target, Target::App { root, .. } if is_library(root));
+            let own = |file: u32| match checked.world.file_groups.get(&file) {
+                Some(quarz_types::UnitGroup::App) => true,
+                Some(quarz_types::UnitGroup::Cog(i)) => library && *i == LIBRARY_COG,
+                _ => false,
             };
             if checked.output.drain_sites.values().any(|s| own(s.file)) {
                 let warnings =

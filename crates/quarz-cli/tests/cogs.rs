@@ -411,6 +411,40 @@ fn check_takes_a_library_as_its_users_load_it() {
     }
 }
 
+/// The warning for a builder copied at its last use is given for a
+/// library's own files under `quarz check`, as for an application's, and
+/// not for a dependency's (#2343).
+#[test]
+fn check_gives_a_librarys_own_drain_warnings_2343() {
+    let w = World::new();
+    w.libraries();
+    let copies =
+        "public def go(n: Int) -> Array[Int]\n  b = Array::Builder[Int].new\n  b << n\n  b.to_a\nend\n";
+    let warning = "warning: this copies the builder's contents";
+    // (The dependency as its directory has it.)
+    w.write(
+        "httpx/Cog.local.toml",
+        "[patch]\nTomlz = { path = \"../tomlz\" }\n",
+    );
+    w.write("tomlz/src/copies.qz", copies);
+    w.write(
+        "httpx/src/uses.qz",
+        "public def one -> Array[Int] = Tomlz.go(1)\n",
+    );
+    let out = w.quarz("httpx", &["check"]);
+    assert!(out.ok && !out.stderr.contains(warning), "{}", out.stderr);
+    w.write("httpx/src/copies.qz", copies);
+    let out = w.quarz("httpx", &["check"]);
+    assert!(out.ok, "{}", out.stderr);
+    assert_eq!(out.stderr.matches(warning).count(), 1, "{}", out.stderr);
+    assert!(
+        out.stderr
+            .contains(&format!("httpx/src/copies.qz:4:3: {warning}")),
+        "{}",
+        out.stderr
+    );
+}
+
 /// A call in a block with a receiver that goes to the enclosing `self`,
 /// the class, in the argument of a `static` statement and in a constant's
 /// initializer, of the application and of a dependency: it got nil
