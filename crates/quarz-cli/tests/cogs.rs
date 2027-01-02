@@ -2310,6 +2310,107 @@ fn a_kernel_extensions_functions_are_found_where_it_is_active() {
     );
 }
 
+/// A `using` at a library file's top level names what the rest of the file
+/// does (#2356): its dependency's key and its own modules (`Name`,
+/// `cog::Name`), whether the application has such names itself, another
+/// cog's, or none; an application's name is not the library's.
+/// Interpreted and compiled.
+#[test]
+fn a_library_files_using_is_resolved_in_its_cog_2356() {
+    let w = World::new();
+    let extension = |n: i32| {
+        format!("module Ints\n  extension Int\n    def dbl -> Int = self * {n}\n  end\nend\n")
+    };
+    w.write("dep/Cog.toml", "[cog]\nname = \"dep\"\n");
+    w.write("dep/src/ints.qz", &extension(2));
+    w.commit("dep", Some("v0.1.0"));
+    w.write("other/Cog.toml", "[cog]\nname = \"other\"\n");
+    w.write("other/src/ints.qz", &extension(100));
+    w.commit("other", Some("v0.1.0"));
+    w.write(
+        "lib/Cog.toml",
+        &format!(
+            "[cog]\nname = \"lib\"\n\n[dependencies]\nD = {{ git = \"{}\", tag = \"v0.1.0\" }}\n",
+            w.url("dep")
+        ),
+    );
+    w.write(
+        "lib/src/by_key.qz",
+        "using D::Ints\npublic def key(n: Int) -> Int = n.dbl\n",
+    );
+    w.write(
+        "lib/src/own.qz",
+        "module Own\n  extension Int\n    def tpl -> Int = self * 3\n  end\nend\n",
+    );
+    w.write(
+        "lib/src/by_name.qz",
+        "using Own\npublic def bare(n: Int) -> Int = n.tpl\n",
+    );
+    w.write(
+        "lib/src/by_cog.qz",
+        "using cog::Own\npublic def cogs(n: Int) -> Int = n.tpl\n",
+    );
+    w.write(
+        "lib/src/by_top.qz",
+        "using ::D::Ints\npublic def top(n: Int) -> Int = n.dbl\n",
+    );
+    w.commit("lib", Some("v0.1.0"));
+    let own = w.quarz("lib", &["check"]);
+    assert!(own.ok, "{}", own.stderr);
+    let lib = format!("Lib = {{ git = \"{}\", tag = \"v0.1.0\" }}\n", w.url("lib"));
+    let other = format!(
+        "{lib}D = {{ git = \"{}\", tag = \"v0.1.0\" }}\n",
+        w.url("other")
+    );
+    let calls = "p Lib.key(1), Lib.bare(1), Lib.cogs(1), Lib.top(1)\n";
+    for (deps, main, want) in [
+        (&lib, calls.to_string(), "2\n3\n3\n2\n"),
+        // (The application's `D` and `Own` are others.)
+        (&other, format!("using D::Ints\n{calls}p 1.dbl\n"), "2\n3\n3\n2\n100\n"),
+        (
+            &lib,
+            format!("module Own\n  extension Int\n    def tpl -> Int = self * 7\n  end\nend\nusing Own\n{calls}p 1.tpl\n"),
+            "2\n3\n3\n2\n7\n",
+        ),
+    ] {
+        w.app(deps, &main);
+        assert_eq!(w.ok("app", &["run"]), want);
+        // (The second check reads the library's results from the cache.)
+        assert_eq!(w.ok("app", &["run"]), want);
+        assert!(w.quarz("app", &["build", "-o", "app.bin"]).ok);
+        let out = std::process::Command::new(w.path("app/app.bin")).output().unwrap();
+        assert_eq!(String::from_utf8_lossy(&out.stdout), want);
+    }
+    // A name only the application has.
+    w.write(
+        "lib/src/by_cog.qz",
+        "using Theirs\npublic def cogs(n: Int) -> Int = n.tpl\n",
+    );
+    w.commit("lib", Some("v0.2.0"));
+    w.app(
+        &lib.replace("v0.1.0", "v0.2.0"),
+        "module Theirs\n  extension Int\n    def tpl -> Int = self * 7\n  end\nend\np Lib.cogs(1)\n",
+    );
+    let err = w.fails("app", &["check"]);
+    assert!(
+        err.contains("by_cog.qz:1:1: error: unknown constant `Theirs`"),
+        "{err}"
+    );
+    // The library's own key in the application: no name in the library, in
+    // a file's `using` as in the rest of the file.
+    w.write(
+        "lib/src/by_cog.qz",
+        "using Lib::Own\npublic def cogs(n: Int) -> Int = n.tpl\n",
+    );
+    w.commit("lib", Some("v0.3.0"));
+    w.app(&lib.replace("v0.1.0", "v0.3.0"), "p Lib.cogs(1)\n");
+    let err = w.fails("app", &["check"]);
+    assert!(
+        err.contains("by_cog.qz:1:1: error: unknown constant `Lib`"),
+        "{err}"
+    );
+}
+
 /// A standard module's top-level `extension Kernel` (`Decimal(...)`,
 /// `URI(...)`) gives its functions in a cog whose files name the module's
 /// constants or require it, the library's as the application's, as the
