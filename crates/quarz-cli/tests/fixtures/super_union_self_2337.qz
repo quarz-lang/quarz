@@ -1,0 +1,176 @@
+# `super` runs on the method's own `self`, whatever blocks it is written
+# in. In a block given to a receiver of two classes, of which one gives the
+# block a receiver and the other does not, the two checks of the block
+# disagreed on the frame that `self` is read from, and the last one's was
+# kept: for the other class it was the block's receiver (#2337).
+#
+# The cells: where the `super` is, in the block of a call on such a
+# receiver; the order of the two classes in its type; which of the two it
+# is at run time; an instance's method and a class's. Then a method with a
+# block, and a task's block. (Not here: `initialize` and `deinitialize`,
+# whose `super` is refused in any block.)
+class R
+  def initialize; end
+end
+class Recv
+  @v: String = "the block's receiver"
+  def initialize; end
+  def v -> String = @v
+end
+class P
+  def initialize; end
+  def m(&blk: () -> Object) -> Object = blk.call
+end
+class PR
+  def initialize; end
+  def m(&blk: Recv.() -> Object) -> Object = Recv.new.instance_exec(&blk)
+end
+
+class Base
+  @v: String = "base"
+  def initialize; end
+  def direct_a(u: PR | P, x: Int) -> Object = "#{@v} #{x}"
+  def self.direct_a(u: PR | P, x: Int) -> Object = "#{self.name} #{x}"
+  def direct_b(u: P | PR, x: Int) -> Object = "#{@v} #{x}"
+  def self.direct_b(u: P | PR, x: Int) -> Object = "#{self.name} #{x}"
+  def receiver_a(u: PR | P, x: Int) -> Object = "#{@v} #{x}"
+  def self.receiver_a(u: PR | P, x: Int) -> Object = "#{self.name} #{x}"
+  def receiver_b(u: P | PR, x: Int) -> Object = "#{@v} #{x}"
+  def self.receiver_b(u: P | PR, x: Int) -> Object = "#{self.name} #{x}"
+  def two_a(u: PR | P, x: Int) -> Object = "#{@v} #{x}"
+  def self.two_a(u: PR | P, x: Int) -> Object = "#{self.name} #{x}"
+  def two_b(u: P | PR, x: Int) -> Object = "#{@v} #{x}"
+  def self.two_b(u: P | PR, x: Int) -> Object = "#{self.name} #{x}"
+  def lambda_in_a(u: PR | P, x: Int) -> Object = "#{@v} #{x}"
+  def self.lambda_in_a(u: PR | P, x: Int) -> Object = "#{self.name} #{x}"
+  def lambda_in_b(u: P | PR, x: Int) -> Object = "#{@v} #{x}"
+  def self.lambda_in_b(u: P | PR, x: Int) -> Object = "#{self.name} #{x}"
+  def in_lambda_a(u: PR | P, x: Int) -> Object = "#{@v} #{x}"
+  def self.in_lambda_a(u: PR | P, x: Int) -> Object = "#{self.name} #{x}"
+  def in_lambda_b(u: P | PR, x: Int) -> Object = "#{@v} #{x}"
+  def self.in_lambda_b(u: P | PR, x: Int) -> Object = "#{self.name} #{x}"
+  def in_place_a(u: PR | P, x: Int) -> Object = "#{@v} #{x}"
+  def self.in_place_a(u: PR | P, x: Int) -> Object = "#{self.name} #{x}"
+  def in_place_b(u: P | PR, x: Int) -> Object = "#{@v} #{x}"
+  def self.in_place_b(u: P | PR, x: Int) -> Object = "#{self.name} #{x}"
+  def keyword_a(u: PR | P, x: Int) -> Object = "#{@v} #{x}"
+  def self.keyword_a(u: PR | P, x: Int) -> Object = "#{self.name} #{x}"
+  def keyword_b(u: P | PR, x: Int) -> Object = "#{@v} #{x}"
+  def self.keyword_b(u: P | PR, x: Int) -> Object = "#{self.name} #{x}"
+  def forward_a(u: PR | P, x: Int) -> Object = "#{@v} #{x}"
+  def self.forward_a(u: PR | P, x: Int) -> Object = "#{self.name} #{x}"
+  def forward_b(u: P | PR, x: Int) -> Object = "#{@v} #{x}"
+  def self.forward_b(u: P | PR, x: Int) -> Object = "#{self.name} #{x}"
+  def forward_direct_a(u: PR | P, x: Int) -> Object = "#{@v} #{x}"
+  def self.forward_direct_a(u: PR | P, x: Int) -> Object = "#{self.name} #{x}"
+  def forward_direct_b(u: P | PR, x: Int) -> Object = "#{@v} #{x}"
+  def self.forward_direct_b(u: P | PR, x: Int) -> Object = "#{self.name} #{x}"
+  def again_a(u: PR | P, x: Int) -> Object = "#{@v} #{x}"
+  def self.again_a(u: PR | P, x: Int) -> Object = "#{self.name} #{x}"
+  def again_b(u: P | PR, x: Int) -> Object = "#{@v} #{x}"
+  def self.again_b(u: P | PR, x: Int) -> Object = "#{self.name} #{x}"
+  def after_a(u: PR | P, x: Int) -> Object = "#{@v} #{x}"
+  def self.after_a(u: PR | P, x: Int) -> Object = "#{self.name} #{x}"
+  def after_b(u: P | PR, x: Int) -> Object = "#{@v} #{x}"
+  def self.after_b(u: P | PR, x: Int) -> Object = "#{self.name} #{x}"
+end
+class C < Base
+  def initialize; super(); end
+  override def direct_a(u: PR | P, x: Int) -> Object = u.m { super(u, x) }
+  override def self.direct_a(u: PR | P, x: Int) -> Object = u.m { super(u, x) }
+  override def direct_b(u: P | PR, x: Int) -> Object = u.m { super(u, x) }
+  override def self.direct_b(u: P | PR, x: Int) -> Object = u.m { super(u, x) }
+  override def receiver_a(u: PR | P, x: Int) -> Object = u.m { R.new.instance_exec { super(u, x) } }
+  override def self.receiver_a(u: PR | P, x: Int) -> Object = u.m { R.new.instance_exec { super(u, x) } }
+  override def receiver_b(u: P | PR, x: Int) -> Object = u.m { R.new.instance_exec { super(u, x) } }
+  override def self.receiver_b(u: P | PR, x: Int) -> Object = u.m { R.new.instance_exec { super(u, x) } }
+  override def two_a(u: PR | P, x: Int) -> Object = u.m { R.new.instance_exec { R.new.instance_exec { super(u, x) } } }
+  override def self.two_a(u: PR | P, x: Int) -> Object = u.m { R.new.instance_exec { R.new.instance_exec { super(u, x) } } }
+  override def two_b(u: P | PR, x: Int) -> Object = u.m { R.new.instance_exec { R.new.instance_exec { super(u, x) } } }
+  override def self.two_b(u: P | PR, x: Int) -> Object = u.m { R.new.instance_exec { R.new.instance_exec { super(u, x) } } }
+  override def lambda_in_a(u: PR | P, x: Int) -> Object = u.m { R.new.instance_exec { f = -> { super(u, x) }; f.call } }
+  override def self.lambda_in_a(u: PR | P, x: Int) -> Object = u.m { R.new.instance_exec { f = -> { super(u, x) }; f.call } }
+  override def lambda_in_b(u: P | PR, x: Int) -> Object = u.m { R.new.instance_exec { f = -> { super(u, x) }; f.call } }
+  override def self.lambda_in_b(u: P | PR, x: Int) -> Object = u.m { R.new.instance_exec { f = -> { super(u, x) }; f.call } }
+  override def in_lambda_a(u: PR | P, x: Int) -> Object = u.m { f = -> { R.new.instance_exec { super(u, x) } }; f.call }
+  override def self.in_lambda_a(u: PR | P, x: Int) -> Object = u.m { f = -> { R.new.instance_exec { super(u, x) } }; f.call }
+  override def in_lambda_b(u: P | PR, x: Int) -> Object = u.m { f = -> { R.new.instance_exec { super(u, x) } }; f.call }
+  override def self.in_lambda_b(u: P | PR, x: Int) -> Object = u.m { f = -> { R.new.instance_exec { super(u, x) } }; f.call }
+  override def in_place_a(u: PR | P, x: Int) -> Object = u.m { [x].map { |i| R.new.instance_exec { super(u, x) } }.first }
+  override def self.in_place_a(u: PR | P, x: Int) -> Object = u.m { [x].map { |i| R.new.instance_exec { super(u, x) } }.first }
+  override def in_place_b(u: P | PR, x: Int) -> Object = u.m { [x].map { |i| R.new.instance_exec { super(u, x) } }.first }
+  override def self.in_place_b(u: P | PR, x: Int) -> Object = u.m { [x].map { |i| R.new.instance_exec { super(u, x) } }.first }
+  override def keyword_a(u: PR | P, x: Int) -> Object = u.m { [x].map { |i, *, k: Object = R.new.instance_exec { super(u, x) }| k }.first }
+  override def self.keyword_a(u: PR | P, x: Int) -> Object = u.m { [x].map { |i, *, k: Object = R.new.instance_exec { super(u, x) }| k }.first }
+  override def keyword_b(u: P | PR, x: Int) -> Object = u.m { [x].map { |i, *, k: Object = R.new.instance_exec { super(u, x) }| k }.first }
+  override def self.keyword_b(u: P | PR, x: Int) -> Object = u.m { [x].map { |i, *, k: Object = R.new.instance_exec { super(u, x) }| k }.first }
+  override def forward_a(u: PR | P, x: Int) -> Object = u.m { R.new.instance_exec { super(...) } }
+  override def self.forward_a(u: PR | P, x: Int) -> Object = u.m { R.new.instance_exec { super(...) } }
+  override def forward_b(u: P | PR, x: Int) -> Object = u.m { R.new.instance_exec { super(...) } }
+  override def self.forward_b(u: P | PR, x: Int) -> Object = u.m { R.new.instance_exec { super(...) } }
+  override def forward_direct_a(u: PR | P, x: Int) -> Object = u.m { super(...) }
+  override def self.forward_direct_a(u: PR | P, x: Int) -> Object = u.m { super(...) }
+  override def forward_direct_b(u: P | PR, x: Int) -> Object = u.m { super(...) }
+  override def self.forward_direct_b(u: P | PR, x: Int) -> Object = u.m { super(...) }
+  override def again_a(u: PR | P, x: Int) -> Object = u.m { u.m { R.new.instance_exec { super(u, x) } } }
+  override def self.again_a(u: PR | P, x: Int) -> Object = u.m { u.m { R.new.instance_exec { super(u, x) } } }
+  override def again_b(u: P | PR, x: Int) -> Object = u.m { u.m { R.new.instance_exec { super(u, x) } } }
+  override def self.again_b(u: P | PR, x: Int) -> Object = u.m { u.m { R.new.instance_exec { super(u, x) } } }
+  override def after_a(u: PR | P, x: Int) -> Object = u.m { y = R.new.instance_exec { super(u, x) }; z = 7; w = R.new.instance_exec { super(u, x) }; [y, z, w, x].to_s }
+  override def self.after_a(u: PR | P, x: Int) -> Object = u.m { y = R.new.instance_exec { super(u, x) }; z = 7; w = R.new.instance_exec { super(u, x) }; [y, z, w, x].to_s }
+  override def after_b(u: P | PR, x: Int) -> Object = u.m { y = R.new.instance_exec { super(u, x) }; z = 7; w = R.new.instance_exec { super(u, x) }; [y, z, w, x].to_s }
+  override def self.after_b(u: P | PR, x: Int) -> Object = u.m { y = R.new.instance_exec { super(u, x) }; z = 7; w = R.new.instance_exec { super(u, x) }; [y, z, w, x].to_s }
+end
+
+p C.new.direct_a(PR.new, 1), C.new.direct_a(P.new, 1), C.direct_a(PR.new, 1), C.direct_a(P.new, 1)
+p C.new.direct_b(PR.new, 1), C.new.direct_b(P.new, 1), C.direct_b(PR.new, 1), C.direct_b(P.new, 1)
+p C.new.receiver_a(PR.new, 1), C.new.receiver_a(P.new, 1), C.receiver_a(PR.new, 1), C.receiver_a(P.new, 1)
+p C.new.receiver_b(PR.new, 1), C.new.receiver_b(P.new, 1), C.receiver_b(PR.new, 1), C.receiver_b(P.new, 1)
+p C.new.two_a(PR.new, 1), C.new.two_a(P.new, 1), C.two_a(PR.new, 1), C.two_a(P.new, 1)
+p C.new.two_b(PR.new, 1), C.new.two_b(P.new, 1), C.two_b(PR.new, 1), C.two_b(P.new, 1)
+p C.new.lambda_in_a(PR.new, 1), C.new.lambda_in_a(P.new, 1), C.lambda_in_a(PR.new, 1), C.lambda_in_a(P.new, 1)
+p C.new.lambda_in_b(PR.new, 1), C.new.lambda_in_b(P.new, 1), C.lambda_in_b(PR.new, 1), C.lambda_in_b(P.new, 1)
+p C.new.in_lambda_a(PR.new, 1), C.new.in_lambda_a(P.new, 1), C.in_lambda_a(PR.new, 1), C.in_lambda_a(P.new, 1)
+p C.new.in_lambda_b(PR.new, 1), C.new.in_lambda_b(P.new, 1), C.in_lambda_b(PR.new, 1), C.in_lambda_b(P.new, 1)
+p C.new.in_place_a(PR.new, 1), C.new.in_place_a(P.new, 1), C.in_place_a(PR.new, 1), C.in_place_a(P.new, 1)
+p C.new.in_place_b(PR.new, 1), C.new.in_place_b(P.new, 1), C.in_place_b(PR.new, 1), C.in_place_b(P.new, 1)
+p C.new.keyword_a(PR.new, 1), C.new.keyword_a(P.new, 1), C.keyword_a(PR.new, 1), C.keyword_a(P.new, 1)
+p C.new.keyword_b(PR.new, 1), C.new.keyword_b(P.new, 1), C.keyword_b(PR.new, 1), C.keyword_b(P.new, 1)
+p C.new.forward_a(PR.new, 1), C.new.forward_a(P.new, 1), C.forward_a(PR.new, 1), C.forward_a(P.new, 1)
+p C.new.forward_b(PR.new, 1), C.new.forward_b(P.new, 1), C.forward_b(PR.new, 1), C.forward_b(P.new, 1)
+p C.new.forward_direct_a(PR.new, 1), C.new.forward_direct_a(P.new, 1), C.forward_direct_a(PR.new, 1), C.forward_direct_a(P.new, 1)
+p C.new.forward_direct_b(PR.new, 1), C.new.forward_direct_b(P.new, 1), C.forward_direct_b(PR.new, 1), C.forward_direct_b(P.new, 1)
+p C.new.again_a(PR.new, 1), C.new.again_a(P.new, 1), C.again_a(PR.new, 1), C.again_a(P.new, 1)
+p C.new.again_b(PR.new, 1), C.new.again_b(P.new, 1), C.again_b(PR.new, 1), C.again_b(P.new, 1)
+p C.new.after_a(PR.new, 1), C.new.after_a(P.new, 1), C.after_a(PR.new, 1), C.after_a(P.new, 1)
+p C.new.after_b(PR.new, 1), C.new.after_b(P.new, 1), C.after_b(PR.new, 1), C.after_b(P.new, 1)
+
+# its block: one of its own, and the method's passed on
+class BaseB
+  @v: String = "base"
+  def initialize; end
+  def own(u: PR | P, &b: () -> String) -> Object = "#{@v} #{b.call}"
+  def passed(u: PR | P, &b: () -> String) -> Object = "#{@v} #{b.call}"
+end
+class CB < BaseB
+  def initialize; super(); end
+  override def own(u: PR | P, &b: () -> String) -> Object = u.m { R.new.instance_exec { super(u) { "own" } } }
+  override def passed(u: PR | P, &b: () -> String) -> Object = u.m { R.new.instance_exec { super(...) } }
+end
+p CB.new.own(PR.new) { "given" }, CB.new.own(P.new) { "given" }
+p CB.new.passed(PR.new) { "given" }, CB.new.passed(P.new) { "given" }
+
+# a task's block copies the method's `self`
+class BaseT
+  include Shareable
+  @v: String
+  def initialize(@v: String); end
+  def go(u: PR | P, x: Int) -> Object = "#{@v} #{x}"
+end
+class CT < BaseT
+  def initialize(v: String); super(v); end
+  override def go(u: PR | P, x: Int) -> Object
+    u.m { Task.scope { |s| s.spawn { q = P.new; [R.new.instance_exec { super(P.new, x) }, x].to_s }.await } }
+  end
+end
+p CT.new("task").go(PR.new, 1), CT.new("task").go(P.new, 2)

@@ -19668,7 +19668,7 @@ impl Checker {
                 );
             }
         }
-        self.bind_outer_self_read(expr, k);
+        self.bind_outer_self_read(expr, k, self.env.receivers[k].outer_frame);
     }
 
     /// The key of frame `at` in `Output::self_frames`, which the function
@@ -19681,10 +19681,10 @@ impl Checker {
     }
 
     /// Record that `expr` reads the `self` outside the `k`-th block with
-    /// a receiver around it, which the frame that `self` belongs to keeps
-    /// (`Output::outer_self_calls`, `self_frames`).
-    fn bind_outer_self_read(&mut self, expr: &Expr, k: usize) {
-        let owner_frame = self.env.receivers[k].outer_frame;
+    /// a receiver around it, which frame `owner_frame`, one that `self`
+    /// is the `self` of, keeps (`Output::outer_self_calls`,
+    /// `self_frames`).
+    fn bind_outer_self_read(&mut self, expr: &Expr, k: usize, owner_frame: usize) {
         let owner = self.self_owner(owner_frame);
         let depth = (self.env.frames.len() - 1 - owner_frame) as u32;
         let added = self.out.self_frames.insert(owner);
@@ -28778,9 +28778,13 @@ impl Checker {
             self.super_leaves(expr);
         }
         // (The lowering passes that `self` as the receiver, read from the
-        // frame that keeps it, as an implicit call falling through to it.)
+        // method's own frame, or the lifted block's: not from the one the
+        // outermost receiver block is written in, whose `self` is the same
+        // here but, in a block given to a receiver of two classes, may be
+        // a receiver in the other class's check, #2337. Every check
+        // records this one frame.)
         if let Some(k) = method_self {
-            self.bind_outer_self_read(expr, k);
+            self.bind_outer_self_read(expr, k, self.env.lifted_frame.unwrap_or(0));
         }
         if m.name == "initialize" {
             // The superclass initialize assigned its fields, perhaps other

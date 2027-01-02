@@ -3213,6 +3213,17 @@ fn a_super_in_a_block_with_a_receiver_runs_on_the_methods_self() {
 }
 
 #[test]
+fn a_super_in_a_generated_class_method_runs_on_its_own_self_2337() {
+    // In a block given to a receiver of two classes, of which one gives it
+    // a receiver: the lifted block's `self`, the class generated into, for
+    // either class and in either order of the union.
+    let d = dir();
+    write(&d.0, "lib.qz", "class R\n  def initialize; end\nend\nclass P\n  def initialize; end\n  def m(&b: () -> String) -> String = b.call\nend\nclass PR\n  def initialize; end\n  def m(&b: R.() -> String) -> String = R.new.instance_exec(&b)\nend\nclass Base\n  def self.made(k: Int) -> String = \"#{self.name} #{k}\"\nend\nclass Mid < Base\n  static def self.made(k: Int, z: Int) -> Void\n    def_class_method(\"a#{k}\".to_sym) do -> String\n      u: PR | P = k == 1 ? PR.new : P.new\n      u.m { R.new.instance_exec { super(k) } }\n    end\n    def_class_method(\"b#{k}\".to_sym) do -> String\n      n = k + 10\n      u: P | PR = k == 1 ? PR.new : P.new\n      [1].map { |i| u.m { R.new.instance_exec { super(n + i) } } }.join\n    end\n  end\nend\n");
+    let app = write(&d.0, "app.qz", "require_relative \"lib\"\nclass C < Mid\n  made 1, 0\nend\nclass D < Mid\n  made 2, 0\nend\np C.a1, C.b1, D.a2, D.b2\n");
+    run_and_build(&d.0, &app, "\"C 1\"\n\"C 12\"\n\"D 2\"\n\"D 13\"\n");
+}
+
+#[test]
 fn a_generated_methods_body_is_not_in_its_statements_reach() {
     // A block given to `def_method` and its kin becomes a method's body,
     // which the statement does not run: what it reaches (IO, a task
