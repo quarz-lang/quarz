@@ -1,0 +1,80 @@
+boom:
+  11:in main#boom
+  77:in lambda in block in block in <main>
+  26:in main#closure
+  24:in main#closure
+boom:
+  11:in main#boom
+  47:in main#direct
+  44:in main#direct
+  78:in block in block in <main>
+boom:
+  11:in main#boom
+  77:in lambda in block in block in <main>
+  28:in main#closure
+  24:in main#closure
+boom:
+  11:in main#boom
+  49:in main#direct
+  44:in main#direct
+  78:in block in block in <main>
+boom:
+  11:in main#boom
+  77:in lambda in block in block in <main>
+  30:in main#closure
+  24:in main#closure
+boom:
+  11:in main#boom
+  51:in main#direct
+  44:in main#direct
+  78:in block in block in <main>
+boom:
+  11:in main#boom
+  16:in P#go
+  37:in main#dynamic
+  35:in main#dynamic
+boom:
+  11:in main#boom
+  19:in Q#go
+  37:in main#dynamic
+  35:in main#dynamic
+boom:
+  11:in main#boom
+  83:in block in block in block in <main>
+  71:in main#given
+  69:in main#given
+boom:
+  11:in main#boom
+  16:in P#go
+  39:in main#dynamic
+  35:in main#dynamic
+boom:
+  11:in main#boom
+  19:in Q#go
+  39:in main#dynamic
+  35:in main#dynamic
+boom:
+  11:in main#boom
+  83:in block in block in block in <main>
+  73:in main#given
+  69:in main#given
+index 9 out of bounds (size 1):
+  58:in main#native
+  56:in main#native
+  85:in block in block in <main>
+  6:in main#show
+index 9 out of bounds (size 1):
+  60:in main#native
+  56:in main#native
+  85:in block in block in <main>
+  6:in main#show
+divided by 0:
+  62:in main#native
+  56:in main#native
+  85:in block in block in <main>
+  6:in main#show
+divided by 0:
+  64:in main#native
+  56:in main#native
+  85:in block in block in <main>
+  6:in main#show

@@ -1,0 +1,85 @@
+# A backtrace names the line of the call it was made from, also where the
+# branches of a method make the same call: the optimizer merged the two into
+# one, which had line 0 (#2332). (The methods are recursive so that they are
+# called, not copied into their caller.)
+def show(&blk: () -> Object)
+  blk.call
+rescue => e
+  puts "#{e.message}:", e.backtrace.map { |l| "  " + l.sub(/\A.*\.qz:/, "") }.first(4)
+end
+def boom(x: Int) -> Int
+  raise "boom" if x > 0
+  x
+end
+class P
+  def initialize; end
+  def go(x: Int) -> Int = boom(x)
+end
+class Q < P
+  override def go(x: Int) -> Int = boom(x + 1)
+end
+
+# a closure
+def closure(n: Int, c: Int, f: (Int) -> Int) -> Int
+  return closure(n - 1, c, f) if n > 0
+  if c == 1
+    f.call(1)
+  elsif c == 2
+    f.call(1)
+  else
+    f.call(1)
+  end
+end
+# a method found by the receiver's class
+def dynamic(n: Int, c: Int, q: P) -> Int
+  return dynamic(n - 1, c, q) if n > 0
+  if c == 1
+    q.go(1)
+  else
+    q.go(1)
+  end
+end
+# a method known when compiled
+def direct(n: Int, c: Int) -> Int
+  return direct(n - 1, c) if n > 0
+  case c
+  when 1
+    boom(7)
+  when 2
+    boom(7)
+  else
+    boom(7)
+  end
+end
+# a native, and an operator
+def native(n: Int, c: Int, xs: Array[Int], d: Int) -> Int
+  return native(n - 1, c, xs, d) if n > 0
+  if c == 1
+    xs[9]
+  elsif c == 2
+    xs[9]
+  elsif c == 3
+    1 / d
+  else
+    1 / d
+  end
+end
+# the block
+def given(n: Int, c: Int, &f: (Int) -> Int) -> Int
+  return given(n - 1, c, &f) if n > 0
+  if c == 1
+    yield 1
+  else
+    yield 1
+  end
+end
+[1, 2, 3].each do |c|
+  show { closure(1, c, ->(x: Int) -> Int { boom(x) }) }
+  show { direct(1, c) }
+end
+[1, 2].each do |c|
+  show { dynamic(1, c, P.new) }
+  show { dynamic(1, c, Q.new) }
+  show { given(1, c) { |x| boom(x) } }
+end
+[1, 2, 3, 4].each { |c| show { native(1, c, [1], 0) } }

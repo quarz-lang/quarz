@@ -1025,15 +1025,6 @@ impl Builder for Ll<'_> {
         self.call_text(&callee, &params, &rets, args)
     }
 
-    fn call_unmerged(&mut self, f: u32, args: &[u32]) {
-        let decl = &self.decls[f as usize];
-        let (name, params) = (decl.name.clone(), decl.params.clone());
-        assert!(decl.rets.is_empty(), "{name} has a result");
-        let args = self.call_args(&name, &params, args);
-        let dbg = self.dbg();
-        self.emit(&format!("call void @{name}({args}) nomerge{dbg}"));
-    }
-
     fn call_indirect(&mut self, sig: u32, callee: u32, args: &[u32]) -> Vec<u32> {
         let (params, rets) = (
             self.sigs[sig as usize].params.clone(),
@@ -1066,9 +1057,14 @@ impl Ll<'_> {
 
     fn call_text(&mut self, callee: &str, params: &[Ty], rets: &[Ty], args: &[u32]) -> Vec<u32> {
         let args = self.call_args(callee, params, args);
+        // (A call with a line is not merged with the same call elsewhere,
+        // of another branch: merged, clang gives it line 0, and a backtrace
+        // taken inside would say so, #2329, #2332. clang still merges such
+        // calls on wasm, whose backtraces do not walk the native stack.)
         let dbg = self.dbg();
+        let nomerge = if dbg.is_empty() { "" } else { " nomerge" };
         let rt = ret_type(rets);
-        let call = format!("call {rt} {callee}({args}){dbg}");
+        let call = format!("call {rt} {callee}({args}){nomerge}{dbg}");
         match rets {
             [] => {
                 self.emit(&call);

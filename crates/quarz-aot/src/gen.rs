@@ -1367,12 +1367,7 @@ fn emit_finalize<B: Builder>(
         let line_v = b.iconst(Ty::I32, i64::from(line));
         b.store(line_v, act, L::ACT_LINE as i32);
     }
-    match at {
-        Some(_) => {
-            b.call(finalize, &[rt]);
-        }
-        None => b.call_unmerged(finalize, &[rt]),
-    }
+    b.call(finalize, &[rt]);
     if let Some((act, ENDED_LINE)) = at {
         // (A `BlockCaller`'s activation is used again.)
         let zero = b.iconst(Ty::I32, 0);
