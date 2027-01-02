@@ -44,6 +44,8 @@ struct LoopCtx {
     next_from: usize,
     /// Whether a `break` jumps to `exit`.
     broken: bool,
+    /// Whether a `next` jumps to `next`.
+    nexted: bool,
 }
 
 /// The variables of a scope in the order the lowering releases them at
@@ -259,6 +261,14 @@ pub struct FnBuilder<'a> {
     file: u32,
     /// Source line of the expression being lowered.
     line: u32,
+    /// The line of the last expression that did something (a literal
+    /// does not, `worked`): what the release that ends a statement or a
+    /// scope, and the function's end, show in the backtrace of a
+    /// `deinitialize` they run. `line` is by then the enclosing
+    /// expression's, 0 in a method's own body (#2329).
+    last_line: u32,
+    /// How many instructions that count for `last_line` were emitted.
+    worked: u32,
     /// Its column, for #1333's count (`count_by_name`).
     col: u32,
     /// Why the next call made by name is (`note_by_name`): its node and
@@ -334,6 +344,8 @@ impl<'a> FnBuilder<'a> {
             is_lambda: false,
             file,
             line: 0,
+            last_line: 0,
+            worked: 0,
             col: 0,
             by_name: None,
         }
@@ -502,6 +514,7 @@ impl<'a> FnBuilder<'a> {
         let Some((block, flow)) = cleanup else { return };
         self.handlers.pop();
         let (cur, dead) = (self.cur, self.dead);
+        let last_line = self.last_line;
         self.switch(block);
         self.emit(Inst::CatchAny { dst: flow });
         self.release_cleared(&params_last(&level.lexical, level.nparams));
@@ -517,6 +530,7 @@ impl<'a> FnBuilder<'a> {
         self.term(Term::Resume(flow));
         self.cur = cur;
         self.dead = dead;
+        self.last_line = last_line;
     }
 
     /// Release the variables of the blocks lowered in place `from..to`
@@ -1053,6 +1067,25 @@ impl<'a> FnBuilder<'a> {
         r
     }
 
+    /// At the end of a pass of a block lowered in place: when a jump
+    /// (`next`, or a `break` to the same place) gets here too, the last
+    /// expression of the body may not have run, and what the pass
+    /// releases is at the line of the call the block is given to. (A
+    /// `break` out of an iteration releases on its own way out instead,
+    /// at its own line.)
+    fn pass_joined(&mut self, jumped: bool) {
+        if jumped {
+            self.last_line = self.line;
+        }
+    }
+
+    /// The expression being lowered does something at its line
+    /// (`last_line`).
+    fn did_work(&mut self) {
+        self.worked += 1;
+        self.last_line = self.line;
+    }
+
     fn emit(&mut self, mut inst: Inst) {
         if self.dead {
             return;
@@ -1129,9 +1162,22 @@ impl<'a> FnBuilder<'a> {
                 }
             }
         }
+        let line = match inst {
+            Inst::ClearRegs { .. } | Inst::Release { .. } => self.last_line,
+            // (Runs nothing and releases nothing a variable held: a
+            // literal, `self`, a copy; an assignment says so itself.)
+            Inst::LoadConst { .. }
+            | Inst::SelfRef { .. }
+            | Inst::Arg { .. }
+            | Inst::Move { .. } => self.line,
+            _ => {
+                self.did_work();
+                self.line
+            }
+        };
         let b = &mut self.func.blocks[self.cur as usize];
         b.insts.push(inst);
-        b.lines.push(self.line);
+        b.lines.push(line);
     }
 
     /// Says why the next call of `name` with no method is made: the site
@@ -1285,9 +1331,13 @@ impl<'a> FnBuilder<'a> {
         if self.dead {
             return;
         }
+        let line = match t {
+            Term::Return(_) if self.line == 0 => self.last_line,
+            _ => self.line,
+        };
         let b = &mut self.func.blocks[self.cur as usize];
         b.term = t;
-        b.term_line = self.line;
+        b.term_line = line;
         self.dead = true;
     }
 
@@ -2083,6 +2133,7 @@ impl<'a> FnBuilder<'a> {
     }
 
     fn store_var(&mut self, r: VarRef, src: Reg) {
+        self.did_work();
         match self.resolve(r) {
             VarLoc::Reg(dst) => {
                 // A lexical variable's old value ends here: released by
@@ -2215,6 +2266,7 @@ impl<'a> FnBuilder<'a> {
     fn expr(&mut self, e: &'a Expr) -> Reg {
         let saved = (self.line, self.col);
         self.line = self.line_of(e.span);
+        let worked = self.worked;
         if quarz_ir::by_name::reporting() || quarz_ir::by_name::strict() {
             self.col = self.col_of(e.span);
         }
@@ -2233,6 +2285,9 @@ impl<'a> FnBuilder<'a> {
         // The result of something declared to return `Nil`.
         if self.out.discarded.contains(&e.id) {
             r = self.nil();
+        }
+        if self.worked != worked {
+            self.last_line = self.line;
         }
         (self.line, self.col) = saved;
         r
@@ -2857,6 +2912,7 @@ impl<'a> FnBuilder<'a> {
                     break_from: self.inline.len(),
                     next_from: self.inline.len(),
                     broken: false,
+                    nexted: false,
                 });
                 self.body(body);
                 self.loops.pop();
@@ -3038,7 +3094,8 @@ impl<'a> FnBuilder<'a> {
                     Some(x) => self.expr(x),
                     None => self.nil(),
                 };
-                if let Some(l) = self.loops.last() {
+                if let Some(l) = self.loops.last_mut() {
+                    l.nexted = true;
                     let (next, depth, next_value, from) =
                         (l.next, l.depth, l.next_value, l.next_from);
                     if let Some(dst) = next_value {
@@ -4516,9 +4573,10 @@ impl<'a> FnBuilder<'a> {
             break_from: self.inline.len(),
             next_from: self.inline.len(),
             broken: false,
+            nexted: false,
         });
         let v = self.body(&block.body);
-        self.loops.pop();
+        let left = self.loops.pop().is_some_and(|l| l.broken || l.nexted);
         self.emit(Inst::Move {
             dst: result,
             src: v,
@@ -4536,6 +4594,7 @@ impl<'a> FnBuilder<'a> {
         }
         self.close_pass(cleanup, &level, clear_to);
         self.switch(join);
+        self.pass_joined(left);
         self.release_inline(level);
         result
     }
@@ -4951,6 +5010,7 @@ impl<'a> FnBuilder<'a> {
             break_from: self.inline.len() - 1,
             next_from: self.inline.len(),
             broken: false,
+            nexted: false,
         });
         let v = match (block, shape.symbol) {
             (Some(block), _) => self.body(&block.body),
@@ -4977,7 +5037,7 @@ impl<'a> FnBuilder<'a> {
             }
             (None, None) => unreachable!("an inlined iteration without a block"),
         };
-        let broken = self.loops.pop().is_some_and(|l| l.broken);
+        let (broken, nexted) = (self.loops.pop()).map_or((false, false), |l| (l.broken, l.nexted));
         self.emit(Inst::Move { dst: val, src: v });
         self.term(Term::Jump(next_b));
         let level = self.inline.pop().expect("the inline level");
@@ -5000,6 +5060,7 @@ impl<'a> FnBuilder<'a> {
             self.term(Term::Jump(exit_b));
         }
         self.switch(next_b);
+        self.pass_joined(nexted);
         self.release_inline(level);
         match kind {
             Kind::Map => self.emit(push(out.unwrap(), val)),

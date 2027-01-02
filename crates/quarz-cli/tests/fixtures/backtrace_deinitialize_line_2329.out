@@ -1,0 +1,80 @@
+a field, in a method copied:
+  17:in Res#deinitialize
+  27:in H#clear
+  37:in <main>
+a field, at the method's end:
+  17:in Res#deinitialize
+  31:in H#clear_last
+  38:in <main>
+a variable assigned again:
+  17:in Res#deinitialize
+  44:in main#reassigned
+  41:in main#reassigned
+  47:in <main>
+the end of a scope:
+  17:in Res#deinitialize
+  53:in main#scope
+  50:in main#scope
+  55:in <main>
+the end of a pass
+the end of a pass:
+  17:in Res#deinitialize
+  62:in main#pass
+  58:in main#pass
+  66:in <main>
+a statement's value:
+  17:in Res#deinitialize
+  71:in main#statement
+  69:in main#statement
+  74:in <main>
+a scope an exception leaves:
+  17:in Res#deinitialize
+  77:in main#raised
+  84:in <main>
+rescued q
+an array assigned again:
+  17:in Res#deinitialize
+  93:in main#element
+  90:in main#element
+  96:in <main>
+a method without a result:
+  17:in Res#deinitialize
+  102:in main#no_result
+  101:in main#no_result
+  104:in <main>
+one branch:
+  17:in Res#deinitialize
+  109:in main#branch
+  107:in main#branch
+  125:in <main>
+one `when`:
+  17:in Res#deinitialize
+  117:in main#branch
+  107:in main#branch
+  125:in <main>
+the other:
+  17:in Res#deinitialize
+  112:in main#branch
+  107:in main#branch
+  126:in <main>
+another:
+  17:in Res#deinitialize
+  120:in main#branch
+  107:in main#branch
+  126:in <main>
+pass 1:
+  17:in Res#deinitialize
+  132:in main#skip
+  131:in main#skip
+  145:in <main>
+pass 2
+pass 2:
+  17:in Res#deinitialize
+  132:in main#skip
+  131:in main#skip
+  145:in <main>
+a block run once:
+  17:in Res#deinitialize
+  138:in main#skip
+  131:in main#skip
+  145:in <main>

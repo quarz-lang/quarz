@@ -177,6 +177,12 @@ pub trait Builder {
         els_args: &[Self::Value],
     );
     fn return_(&mut self, vals: &[Self::Value]);
+    /// `call` of a function without a result, which the optimizer does not
+    /// merge with the same call elsewhere: merged, it would have line 0
+    /// (`set_line`), and a backtrace taken inside would say so. (For a
+    /// frame the native unwinder reports, so native targets only: clang
+    /// still merges such calls on wasm.)
+    fn call_unmerged(&mut self, f: Self::Func, args: &[Self::Value]);
     /// Mark `block` as rarely run (an error, an unwinding or a stack
     /// overflow), so that the code generator lays the hot path out and
     /// allocates its registers first.

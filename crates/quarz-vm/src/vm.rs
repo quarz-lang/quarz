@@ -134,10 +134,12 @@ pub struct Activation {
     /// a compiled caller's argument area).
     pub args_ptr: Ptr64<Cell<*const Value>>,
     pub nargs: Cell<u32>,
-    /// Where the activation lives: activations are built on the native
-    /// stack (a local of the interpreter, or an area of a compiled
-    /// caller's frame), so their addresses order them among the frames
-    /// the native unwinder reports (see `Interp::capture_backtrace`).
+    /// Its place on the native stack, which orders it among the frames
+    /// the native unwinder reports (see `Interp::capture_backtrace`): its
+    /// own address (activations are built on the stack: a local of the
+    /// interpreter, or an area of a compiled caller's frame), but for a
+    /// `BlockCaller`'s, which may be in a box: an address of the frame
+    /// that calls it (`BlockCaller::call_view`, #2330).
     /// (A pointer slot: compiled code stores the activation's address
     /// there, at the pointer's width.)
     pub sp: Ptr64<Cell<usize>>,
@@ -623,7 +625,11 @@ impl BlockCaller {
         };
         act.args_ptr.set(view.as_ptr());
         act.nargs.set(view.len() as u32);
-        interp.push_call(act);
+        // (The activation may be in a box of its own, `YieldCache`: this
+        // call's place on the stack is this function's, whose callers are
+        // above it and whose callees are below, #2330.)
+        let here = std::mem::MaybeUninit::<u8>::uninit();
+        interp.push_call_at(act, here.as_ptr() as usize);
         let r = match compiled {
             Some(f) => {
                 let mut out = Value::Nil;
@@ -821,10 +827,18 @@ impl Interp {
     }
 
     /// Push an activation on the call stack (compiled code does this
-    /// inline when there is room).
+    /// inline when there is room). It is on the native stack, where its
+    /// own address is its place.
     #[inline]
     pub fn push_call(&self, act: &Activation) {
-        act.sp.set(act as *const Activation as usize);
+        self.push_call_at(act, act as *const Activation as usize);
+    }
+
+    /// Push an activation whose place among the native frames is `sp`
+    /// (`Activation::sp`).
+    #[inline]
+    fn push_call_at(&self, act: &Activation, sp: usize) {
+        act.sp.set(sp);
         let act = Ptr64(act as *const Activation);
         let len = self.hot.stack_len.get();
         if len == self.hot.stack_cap.get() {
@@ -891,7 +905,8 @@ impl Interp {
             for (i, inst) in b.insts.iter().enumerate().skip(start) {
                 // The commonest instructions that cannot fail, here rather
                 // than through `exec_inst` (a large frame for one store).
-                // They raise nothing, so the line is not needed either.
+                // They raise nothing, so the line is not needed either,
+                // but where a `deinitialize` runs, which may ask for it.
                 // (Checked, those with a fact to check go to `exec_inst`;
                 // with the moved shadow, all of them.)
                 if !VERIFY
@@ -941,14 +956,16 @@ impl Interp {
                                 put(r, Value::Nil);
                             }
                             // The end of a statement or of a pass.
-                            if crate::deinit::enabled() {
-                                self.finalize_pending();
+                            if crate::deinit::pending(|| self.finalizing_task()) {
+                                act.line.set(b.lines[i]);
+                                self.run_deinitializers();
                             }
                             continue;
                         }
                         Inst::Release { src } => {
                             put(&mut regs[*src as usize], Value::Nil);
                             if crate::deinit::pending(|| self.finalizing_task()) {
+                                act.line.set(b.lines[i]);
                                 self.run_deinitializers();
                             }
                             continue;

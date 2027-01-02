@@ -1,0 +1,49 @@
+the second yield:
+  8:in main#deep
+  7:in main#deep
+  21:in block in <main>
+  17:in main#two
+  21:in <main>
+nested:
+  8:in main#deep
+  7:in main#deep
+  34:in block in <main>
+  30:in block in block in main#nest
+  17:in main#two
+  30:in block in main#nest
+  17:in main#two
+  29:in main#nest
+  34:in <main>
+yield 1:
+  8:in main#deep
+  47:in block in <main>
+  43:in main#three
+  46:in <main>
+yield 2:
+  8:in main#deep
+  7:in main#deep
+  47:in block in <main>
+  44:in main#three
+  46:in <main>
+a constructor in the block:
+  8:in main#deep
+  7:in main#deep
+  56:in Pos#initialize
+  60:in block in <main>
+  17:in main#two
+  60:in <main>
+a native between:
+  8:in main#deep
+  7:in main#deep
+  65:in block in block in <main>
+  in block in Enumerable#sort_by
+  in Enumerable#sort_by
+  65:in block in <main>
+  17:in main#two
+  65:in <main>
+in a task:
+  8:in main#deep
+  7:in main#deep
+  73:in block in block in block in <main>
+  17:in main#two
+  73:in block in block in <main>
