@@ -1,0 +1,135 @@
+# A `return` out of a block that is a function of its own, from a loop
+# lowered in place, when an `ensure` of the block is around the loop
+# (#2304): the jump goes through the cleanup of the loop's pass, which
+# releases the loop's array as every other way out does. What the loop
+# held goes before the `ensure` body runs, each object once. (The order
+# among the objects one step releases is not specified.) A `break` and a
+# `raise` from the same place are beside it.
+class Res
+  @name: String
+  def initialize(@name: String); end
+  def name -> String = @name
+  def deinitialize
+    print " ~#{@name}"
+  end
+end
+def mk(s: String) -> Array[Res] = [Res.new(s + "1"), Res.new(s + "2"), Res.new(s + "3")]
+def each2(&blk: (Int) -> Void) -> Void
+  blk.call(1)
+  blk.call(2)
+end
+
+def by_each -> Int
+  each2 do |n|
+    begin
+      mk("e#{n}").each do |x|
+        return 8 if n == 2 && x.name.end_with?("2")
+      end
+    ensure
+      print " ens#{n}"
+    end
+  end
+  0
+end
+def by_select -> Int
+  each2 do |n|
+    begin
+      kept = mk("s#{n}").select do |x|
+        return 7 if n == 2 && x.name.end_with?("2")
+        x.name.end_with?("3")
+      end
+      print " kept#{kept.size}"
+    ensure
+      print " ens#{n}"
+    end
+  end
+  0
+end
+def by_map -> Int
+  each2 do |n|
+    begin
+      names = mk("m#{n}").map do |x|
+        return 6 if n == 2 && x.name.end_with?("2")
+        x
+      end
+      print " mapped#{names.size}"
+    ensure
+      print " ens#{n}"
+    end
+  end
+  0
+end
+def by_index -> Int
+  each2 do |n|
+    begin
+      mk("i#{n}").each_with_index do |x, i|
+        return i if n == 2 && x.name.end_with?("2")
+      end
+    ensure
+      print " ens#{n}"
+    end
+  end
+  0
+end
+def nested -> Int
+  each2 do |n|
+    begin
+      mk("o#{n}").each do |x|
+        mk("p#{n}").each do |y|
+          return 5 if n == 2 && x.name.end_with?("1") && y.name.end_with?("2")
+        end
+      end
+    ensure
+      print " ens#{n}"
+    end
+  end
+  0
+end
+def by_break -> Int
+  [1, 2].each do |n|
+    begin
+      mk("b#{n}").each do |x|
+        break if x.name.end_with?("2")
+      end
+      print " next"
+    ensure
+      print " ens#{n}"
+    end
+  end
+  3
+end
+def raised -> Int
+  each2 do |n|
+    begin
+      mk("r#{n}").each do |x|
+        raise "no" if n == 2 && x.name.end_with?("2")
+      end
+    ensure
+      print " ens#{n}"
+    end
+  end
+  0
+rescue => e
+  4
+end
+print "by_each:"
+v = by_each
+puts " got#{v}"
+print "by_select:"
+v = by_select
+puts " got#{v}"
+print "by_map:"
+v = by_map
+puts " got#{v}"
+print "by_index:"
+v = by_index
+puts " got#{v}"
+print "nested:"
+v = nested
+puts " got#{v}"
+print "by_break:"
+v = by_break
+puts " got#{v}"
+print "raised:"
+v = raised
+puts " got#{v}"

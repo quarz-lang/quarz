@@ -1,0 +1,7 @@
+by_each: ~e11 ~e12 ~e13 ens1 ~e21 ~e22 ~e23 ens2 got8
+by_select: ~s11 ~s12 kept1 ens1 ~s13 ~s21 ~s22 ~s23 ens2 got7
+by_map: mapped3 ens1 ~m11 ~m12 ~m13 ~m22 ~m23 ~m21 ens2 got6
+by_index: ~i11 ~i12 ~i13 ens1 ~i21 ~i22 ~i23 ens2 got1
+nested: ~p11 ~p12 ~p13 ~p11 ~p12 ~p13 ~p11 ~p12 ~p13 ~o11 ~o12 ~o13 ens1 ~p21 ~p22 ~p23 ~o21 ~o22 ~o23 ens2 got5
+by_break: ~b11 ~b12 ~b13 next ens1 ~b21 ~b22 ~b23 next ens2 got3
+raised: ~r11 ~r12 ~r13 ens1 ~r21 ~r22 ~r23 ens2 got4

@@ -565,9 +565,11 @@ impl<'a> FnBuilder<'a> {
 
     /// Close the region `open_pass` opened, and lower its handler: it
     /// releases the pass's variables, clears the pass's registers
-    /// (`level.regs_from..to`), then those of the call the block was given
-    /// to (its receiver, its arguments, the result being built), and goes
-    /// on to the next handler out, a pass around this one having its own.
+    /// (`level.regs_from..to`), releases the array a loop reads (a block's
+    /// `return` passes here too, and every way out has that `Release`,
+    /// #2304), clears the registers of the call the block was given to
+    /// (its receiver, its arguments, the result being built), and goes on
+    /// to the next handler out, a pass around this one having its own.
     /// A register not reached yet or already released holds nil.
     ///
     /// `flow` is one of the pass's own registers, made at its end: the
@@ -594,6 +596,17 @@ impl<'a> FnBuilder<'a> {
             .collect();
         keep.push(flow);
         self.clear_but(level.regs_from, to, &keep);
+        // (The loop's element and array, as a jump that leaves the loop
+        // ends them: `release_levels`.)
+        if let Some(elem) = level.elem {
+            self.emit(Inst::ClearRegs {
+                from: elem,
+                to: elem + 1,
+            });
+        }
+        for &src in &level.held {
+            self.emit(Inst::Release { src });
+        }
         self.clear_but(level.call_from, level.regs_from, &keep);
         self.term(Term::Resume(flow));
         self.cur = cur;
