@@ -156,7 +156,11 @@ pub fn shape(e: &Expr, call: &ast::Call, out: &Output, world: &World) -> Option<
             _ if source == Source::Bytes => return None,
             ("each", 0) if m.owner == own => Kind::Each,
             ("map", 0) if m.owner == own || m.owner == bi.enumerable => Kind::Map,
-            ("select", 0) if m.owner == own || m.owner == bi.enumerable => Kind::Select,
+            // (`filter` and `find_all` are `select` by their definitions in
+            // the prelude; a `for` comprehension's guard is a `filter`.)
+            ("select" | "filter" | "find_all", 0) if m.owner == own || m.owner == bi.enumerable => {
+                Kind::Select
+            }
             ("reject", 0) if m.owner == bi.enumerable => Kind::Reject,
             ("each_with_index", 0) if m.owner == bi.enumerable => Kind::EachWithIndex,
             ("reduce", 1) if m.owner == bi.enumerable => Kind::Reduce,

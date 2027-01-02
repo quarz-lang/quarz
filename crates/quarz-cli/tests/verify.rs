@@ -3044,6 +3044,56 @@ fn an_abstract_method_reached_without_verify_is_a_type_error() {
     );
 }
 
+/// #320: `filter` and `find_all`, and so the guard of a `for`, are lowered
+/// in place as `select` is: no function here makes a closure of its block.
+#[test]
+fn a_guard_of_a_for_is_lowered_in_place() {
+    let src = "def by_select(xs: Array[Int]) -> Array[Int] = xs.select { |x| x > 1 }
+def by_filter(xs: Array[Int]) -> Array[Int] = xs.filter { |x| x > 1 }
+def by_find_all(xs: Array[Int]) -> Array[Int] = xs.find_all { |x| x > 1 }
+def by_range(n: Int) -> Int = (0...n).filter { |x| x > 1 }.to_a.size
+def by_guard(xs: Array[Int]) -> Array[Int]
+  for x in xs when x > 1 do x * 2 end
+end
+p by_select([1, 2]), by_filter([1, 2]), by_find_all([1, 2]), by_range(3), by_guard([1, 2])
+";
+    let dir = std::env::temp_dir().join(format!("quarz-320-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("guard.qz");
+    std::fs::write(&path, src).unwrap();
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_quarz"))
+        .args(["ir", path.to_str().unwrap()])
+        .output()
+        .expect("quarz ir");
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let dump = String::from_utf8(out.stdout).unwrap();
+    for name in [
+        "by_select",
+        "by_filter",
+        "by_find_all",
+        "by_range",
+        "by_guard",
+    ] {
+        let body: Vec<&str> = dump
+            .lines()
+            .skip_while(|l| !(l.starts_with("fn ") && l.contains(&format!("\"main#{name}\""))))
+            .skip(1)
+            .take_while(|l| !l.starts_with("fn "))
+            .collect();
+        assert!(!body.is_empty(), "no main#{name} in the dump");
+        assert!(
+            !body.iter().any(|l| l.trim_start().starts_with("MakeBlock")),
+            "{name} makes a closure:\n{}",
+            body.join("\n")
+        );
+    }
+}
+
 /// #1279: `Trace.span`'s front (`on? ? traced_span(..., &) : yield`) is
 /// inlined at a call with keywords and a literal block (#1286, #1295): the
 /// calling function calls no `span`, and makes the block's closure once,
