@@ -6036,6 +6036,37 @@ impl Checker {
         self.world.method(mid).ret.clone()
     }
 
+    /// The statements of a method's body, and its value against the result
+    /// type, in the frame `ensure_method_checked` has set up.
+    fn check_def_body(&mut self, info: &MethodInfo, def: &quarz_syntax::ast::MethodDef) {
+        let body = def.body.as_deref().unwrap_or_default();
+        let expected = self.env.ret_expected.clone();
+        let void = expected == Some(Type::Void);
+        self.next_body_void = void;
+        let body_ty = self.check_body(body, if void { None } else { expected.as_ref() });
+        self.mark_discarded(body.last(), void);
+        if let Some(ret) = expected.filter(|_| !void) {
+            if !body_ty.is_nothing() && !self.coerce(&body_ty, &ret) {
+                let span = body.last().map(|e| e.span).unwrap_or(info.span);
+                let hint = if self.world.is_nil_type(&ret) {
+                    "; to discard the body's value, write `-> Void`".to_string()
+                } else {
+                    self.symbol_hint(body.last(), &ret)
+                };
+                self.error(
+                    format!(
+                        "method `{}` returns {} but its body has type {}{hint}",
+                        info.name,
+                        self.name(&ret),
+                        self.name(&body_ty)
+                    ),
+                    span,
+                );
+            }
+        }
+    }
+
+    /// Check a method on first use: its parameters' defaults and its body.
     pub fn ensure_method_checked(&mut self, mid: MethodId) {
         if self.world.method(mid).checked {
             return;
@@ -6043,10 +6074,13 @@ impl Checker {
         if self.in_progress.contains(&mid) {
             return;
         }
-        let Some(def) = self.world.method(mid).body.clone() else {
+        // (An abstract method has no body: the defaults of its parameters
+        // are checked all the same, #2297, though they never run.)
+        let def = self.world.method(mid).body.clone();
+        if def.is_none() && !self.world.method(mid).is_abstract {
             self.world.method_mut(mid).checked = true;
             return;
-        };
+        }
         self.in_progress.push(mid);
         let body_mark = self.lazy_body_mark();
 
@@ -6253,13 +6287,11 @@ impl Checker {
 
         // Closures in the body and in default values (which run in the
         // method's frame, with its parameters).
-        if let Some(body) = &def.body {
-            self.scan_closures(
-                body.iter()
-                    .chain(info.params.iter().filter_map(|p| p.default.as_deref())),
-                info.params.iter().map(|p| p.name.as_str()),
-            );
-        }
+        self.scan_closures(
+            (def.iter().filter_map(|d| d.body.as_ref()).flatten())
+                .chain(info.params.iter().filter_map(|p| p.default.as_deref())),
+            info.params.iter().map(|p| p.name.as_str()),
+        );
         // (A default runs only when its argument is left out: what it
         // assigns does not count, nor is the object usable after it; each
         // is checked from the entry, after another's `super` as called,
@@ -6318,7 +6350,7 @@ impl Checker {
                 }
             }
             // (A field parameter of a class method has no object to go to.)
-            if p.assigns_ivar && self.check_ivar_access(p.span) {
+            if def.is_some() && p.assigns_ivar && self.check_ivar_access(p.span) {
                 // The parameter's value is stored in the field: its type
                 // must be one the field holds, as for `@x = x` (#1311).
                 let field = (self.env.class_id).and_then(|cid| self.find_field_here(cid, &p.name));
@@ -6387,36 +6419,14 @@ impl Checker {
             self.env.init_st = st;
         }
 
-        let body = def.body.as_ref().cloned().unwrap_or_default();
-        let expected = self.env.ret_expected.clone();
-        let void = expected == Some(Type::Void);
-        self.next_body_void = void;
-        let body_ty = self.check_body(&body, if void { None } else { expected.as_ref() });
-        self.mark_discarded(body.last(), void);
-        if let Some(ret) = expected.filter(|_| !void) {
-            if !body_ty.is_nothing() && !self.coerce(&body_ty, &ret) {
-                let span = body.last().map(|e| e.span).unwrap_or(info.span);
-                let hint = if self.world.is_nil_type(&ret) {
-                    "; to discard the body's value, write `-> Void`".to_string()
-                } else {
-                    self.symbol_hint(body.last(), &ret)
-                };
-                self.error(
-                    format!(
-                        "method `{}` returns {} but its body has type {}{hint}",
-                        info.name,
-                        self.name(&ret),
-                        self.name(&body_ty)
-                    ),
-                    span,
-                );
-            }
+        if let Some(def) = &def {
+            self.check_def_body(&info, def);
         }
 
         // The flow's definite assignment (#1560), its end checked.
         let init_new = self.env.init.take().map(|mut scope| {
             let st = self.env.init_st.clone();
-            if scope.what == "initialize" {
+            if scope.what == "initialize" && def.is_some() {
                 scope.check_complete(
                     &st,
                     info.span,
@@ -6437,11 +6447,11 @@ impl Checker {
                 self.error(msg, span);
             }
             self.note_usable_after(scope.usable_after);
-            if scope.what == "initialize" && scope.usable_on_entry {
+            if scope.what == "initialize" && scope.usable_on_entry && def.is_some() {
                 self.note_usable_on_entry(SelfOwner::Method(mid));
             }
         }
-        if self.env.in_initialize {
+        if self.env.in_initialize && def.is_some() {
             let (required, _) = self.required_fields(owner);
             let fields = self.world.all_fields(owner);
             for (f, _) in fields {

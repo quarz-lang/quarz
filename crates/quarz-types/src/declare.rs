@@ -10342,7 +10342,9 @@ impl<'ast> Declarer<'ast> {
             span: def.span,
             extension,
             frame_size: 0,
-            checked: def.is_native || def.is_abstract,
+            // (An abstract method's defaults are checked, #2297.)
+            checked: def.is_native
+                || def.is_abstract && def.params.list.iter().all(|p| p.default.is_none()),
             synth: Synth::None,
             alias_of: None,
             generated: None,
