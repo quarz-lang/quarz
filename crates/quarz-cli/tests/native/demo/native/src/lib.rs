@@ -7,6 +7,10 @@ fn add<'c>(cx: &Call<'c>, _: Value<'c>, a: &[Value<'c>]) -> Result<Value<'c>> {
     Ok(cx.int(cx.get_int(a[0])? + cx.get_int(a[1])?))
 }
 
+fn same<'c>(_: &Call<'c>, _: Value<'c>, a: &[Value<'c>]) -> Result<Value<'c>> {
+    Ok(a[0])
+}
+
 fn describe<'c>(cx: &Call<'c>, _: Value<'c>, a: &[Value<'c>]) -> Result<Value<'c>> {
     let name = match cx.kind(a[0]) {
         Kind::Nil => "nil",
@@ -336,6 +340,7 @@ quarz_ext::module! {
     },
     "Demo.add" => add,
     "Demo.describe" => describe,
+    "Demo.same" => same,
     "Demo.reverse" => reverse,
     "Demo.bytes_sum" => bytes_sum,
     "Demo.zeros" => zeros,

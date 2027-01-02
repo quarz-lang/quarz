@@ -3,7 +3,7 @@
 use quarz_ir::*;
 use quarz_syntax::ast::ParamKind;
 use quarz_types::testable::rt_type;
-use quarz_types::{self as types, ClassKind, Member, Synth, Type, World};
+use quarz_types::{self as types, ClassKind, IntLiteralAs, Member, Synth, Type, World};
 
 use crate::Lowerer;
 
@@ -463,7 +463,18 @@ pub fn method_row(world: &World, id: MethodId, overrides: &[MethodId]) -> RtMeth
                         // (`Void` is `Nil` at run time.)
                         ty: rt_kind(world, &p.ty),
                         default: if m.is_native {
-                            let d = p.default.as_deref().and_then(literal_constant);
+                            let d = p.default.as_deref().and_then(|e| {
+                                Some(match (literal_constant(e)?, world.int_literal_as(&p.ty)) {
+                                    (Constant::Int(i), IntLiteralAs::Float) => {
+                                        Constant::Float(i as f64)
+                                    }
+                                    (Constant::Int(i), IntLiteralAs::Integer) => Constant::BigInt {
+                                        digits: i.to_string(),
+                                        base: 10,
+                                    },
+                                    (c, _) => c,
+                                })
+                            });
                             // (A call may skip it to name a later one by
                             // keyword: `Interp::native_positions` passes
                             // only a literal. Only a real native: a

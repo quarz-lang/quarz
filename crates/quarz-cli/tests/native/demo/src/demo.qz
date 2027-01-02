@@ -9,7 +9,8 @@ module Demo
   native def self.sum(xs: Array[Int]) -> Int
   native def self.invert(h: Hash[String, Int]) -> Hash[Int, String]
   native def self.sym(s: String) -> Symbol
-  native def self.scale(x: Float, *, by: Float = 2.0) -> Float
+  # (The default is a `Float`, as an `Int` literal is where one is asked for, #2360.)
+  native def self.scale(x: Float, *, by: Float = 2) -> Float
   native def self.fail(message: String) -> Int
   native def self.fail_with(name: String) -> Int
   native def self.panic -> Int
@@ -39,6 +40,8 @@ module Demo
   native def self.int_map(n: Int) -> Hash[Int, Int]
   native def self.floats(n: Int) -> Array[Float]
   native def self.byte_list(n: Int) -> Array[Bytes]
+  # (An `Integer`, as the literal is where one is asked for, #2360.)
+  native def self.same(x: Integer = 9223372036854775807, *, by: Int = 0) -> Integer
 end
 
 extension String

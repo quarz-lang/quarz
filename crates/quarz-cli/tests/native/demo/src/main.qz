@@ -308,4 +308,5 @@ p shrink, Demo.drops - d1
 d2 = Demo.drops
 p hand_over, Demo.drops - d2
 probe_rows
+p Demo.same + 1, Demo.same(by: 1) == Demo.same(9223372036854775807)
 p :done
