@@ -120,14 +120,11 @@ fn keyword_arguments_move_into_the_call() {
     check("keyword_args.qz", 0);
 }
 
-/// #1180: past the 16th keyword the interpreter's call copies the
-/// argument (`kw_moved` has 16 bits), once per call; a compiled direct
-/// call lays every keyword out itself and moves it.
+/// The arguments past the 16th keyword move too (#2107: `kw_moved` had
+/// 16 bits, and the interpreter's call copied them).
 #[test]
-fn keyword_arguments_past_the_16th_copy_on_the_vm() {
-    let path = program("keyword_args_past_16.qz");
-    assert_eq!(on_vm(&path, COPIES), 100, "on the VM");
-    assert_eq!(compiled(&path, COPIES), 0, "compiled");
+fn keyword_arguments_past_the_16th_move_into_the_call() {
+    check("keyword_args_past_16.qz", 0);
 }
 
 /// #2052: a temporary appended to an array builder by its by-reference

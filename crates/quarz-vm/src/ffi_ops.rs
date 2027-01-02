@@ -241,16 +241,25 @@ op_entry!(qz_op_variant_singleton(dst: u32, class: u32) |rt, act, f, pool, regs|
     Ok(())
 });
 
+/// The moved bits of a call's descriptor, `Inst::Call::moved` and
+/// `kw_moved`, each mask's low half first (the generator's
+/// `moved_words`).
+fn moved_bits(w: &[u32]) -> (u64, u64) {
+    let mask = |low: u32, high: u32| u64::from(low) | (u64::from(high) << 32);
+    (mask(w[0], w[1]), mask(w[2], w[3]))
+}
+
 op_entry!(
     /// A call compiled code does not make itself. `desc`: destination,
     /// kind and its two operands, receiver, splat, keyword splat, block,
-    /// moved bits, argument count, keyword count, then the arguments and
-    /// the keywords (name constant, register); `name` is a `Missing`'s,
+    /// argument count, keyword count, moved bits (four words,
+    /// `moved_bits`), then the arguments and the keywords (name constant, register); `name` is a `Missing`'s,
     /// `Refused`'s or `Dead`'s, for its message.
     qz_op_call(desc: *const u32, name: *const u8, name_len: u32) |rt, act, f, pool, regs| {
-        let head = unsafe { words(desc, 11) };
-        let (nargs, nkw) = (head[9], head[10]);
-        let rest = unsafe { words(desc.add(11), nargs + 2 * nkw) };
+        let head = unsafe { words(desc, 14) };
+        let (nargs, nkw) = (head[8], head[9]);
+        let (moved, kw_moved) = moved_bits(&head[10..14]);
+        let rest = unsafe { words(desc.add(14), nargs + 2 * nkw) };
         let kw: SmallVec<(u32, Reg), 4> = rest[nargs as usize..]
             .chunks(2)
             .map(|p| (p[0], p[1]))
@@ -289,10 +298,8 @@ op_entry!(
                 // (`OWN_BLOCK` marks the call's own block, #1237.)
                 block: opt(crate::ffi::split_block(head[7]).0),
                 own_block: crate::ffi::split_block(head[7]).1,
-                // (The moved bits' word: the arguments' and receiver's
-                // below, the keywords' above, #1180.)
-                moved: head[8] as u16,
-                kw_moved: (head[8] >> 16) as u16,
+                moved,
+                kw_moved,
             },
         )
     }
@@ -302,12 +309,12 @@ op_entry!(
     /// An in-place call compiled code does not make itself. `desc`:
     /// destination, method, location kind (register, frame, field) and
     /// its two operands, whether the result is unused, argument count,
-    /// keyword count, the moved arguments' bits (the keywords' in the
-    /// upper half), the arguments, the keywords.
+    /// keyword count, the moved bits (four words, `moved_bits`), the arguments, the keywords.
     qz_op_owned_call(desc: *const u32) |rt, act, f, pool, regs| {
-        let head = unsafe { words(desc, 9) };
+        let head = unsafe { words(desc, 12) };
         let (nargs, nkw) = (head[6], head[7]);
-        let rest = unsafe { words(desc.add(9), nargs + 2 * nkw) };
+        let (moved, kw_moved) = moved_bits(&head[8..12]);
+        let rest = unsafe { words(desc.add(12), nargs + 2 * nkw) };
         let kw: SmallVec<(u32, Reg), 4> = rest[nargs as usize..]
             .chunks(2)
             .map(|p| (p[0], p[1]))
@@ -329,8 +336,8 @@ op_entry!(
                 args: &rest[..nargs as usize],
                 kw: &kw,
                 unused: head[5] != 0,
-                moved: head[8] as u16,
-                kw_moved: (head[8] >> 16) as u16,
+                moved,
+                kw_moved,
             },
         )
     }

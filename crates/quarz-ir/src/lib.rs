@@ -1159,16 +1159,16 @@ pub enum Inst {
         own_block: bool,
         /// The registers the call reads for the last time, moved into
         /// it rather than copied (`live::mark_moves`): bit `i` for
-        /// `args[i]` (`i` < 15), bit 15 for `recv`.
+        /// `args[i]` (`i` < `MOVED_ARGS`), `MOVED_RECV` for `recv`.
         #[serde(default)]
-        moved: u16,
+        moved: u64,
         /// The keyword arguments it reads for the last time, moved into
         /// it rather than copied (`live::mark_moves`): bit `i` for
-        /// `kw[i]` (`i` < 16; the rest are copied, as a `kw_splat` hash
+        /// `kw[i]` (`i` < `MOVED_KWARGS`; the rest are copied, as a `kw_splat` hash
         /// is). The callee's parameters then hold the only reference
         /// (#1180).
         #[serde(default)]
-        kw_moved: u16,
+        kw_moved: u64,
         /// For a `CallKind::Method`, the classes the receiver's static
         /// type says it is an instance of (one, or a union's members),
         /// when each is a class: the receiver is then of one of them or a
@@ -1216,16 +1216,16 @@ pub enum Inst {
         #[serde(default)]
         unused: bool,
         /// The arguments it reads for the last time, bit `i` for
-        /// argument `i` (the first 15), as `Call::moved` without the
+        /// argument `i` (the first `MOVED_ARGS`), as `Call::moved` without the
         /// receiver's bit (the receiver always moves in): they move into
         /// the call (#1028). Only `live::mark_moves` (and
         /// `own_dying_receivers`, from the call it replaces) writes it.
         #[serde(default)]
-        moved: u16,
+        moved: u64,
         /// Its keyword arguments read for the last time, as
         /// `Call::kw_moved` (#1180).
         #[serde(default)]
-        kw_moved: u16,
+        kw_moved: u64,
     },
     IsNil {
         dst: Reg,
@@ -1579,6 +1579,15 @@ pub enum Term {
     #[default]
     Unreachable,
 }
+
+/// The bit of `Inst::Call::moved` for the receiver; the bits below it are
+/// the first `MOVED_ARGS` positional arguments'.
+pub const MOVED_RECV: u64 = 1 << 63;
+/// How many positional arguments `Inst::Call::moved` has bits for. One
+/// past them is copied into the call, and its register keeps the value.
+pub const MOVED_ARGS: usize = 63;
+/// The same of the keyword arguments (`Inst::Call::kw_moved`).
+pub const MOVED_KWARGS: usize = 64;
 
 /// The registers an instruction reads or writes: a few, kept inline.
 pub type Regs = smallvec::SmallVec<Reg, 4>;

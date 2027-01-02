@@ -55,12 +55,12 @@ fn moved_out(inst: &Inst, shadow: &mut [bool]) {
             kw_moved,
             ..
         } if *moved != 0 || *kw_moved != 0 => {
-            for (i, a) in args.iter().enumerate().take(15) {
+            for (i, a) in args.iter().enumerate().take(quarz_ir::MOVED_ARGS) {
                 if moved & (1 << i) != 0 {
                     shadow[*a as usize] = true;
                 }
             }
-            if let Some(r) = recv.filter(|_| moved & (1 << 15) != 0) {
+            if let Some(r) = recv.filter(|_| moved & quarz_ir::MOVED_RECV != 0) {
                 shadow[r as usize] = true;
             }
             kw_moved_out(kw, *kw_moved, shadow);
@@ -72,7 +72,7 @@ fn moved_out(inst: &Inst, shadow: &mut [bool]) {
             kw_moved,
             ..
         } if *moved != 0 || *kw_moved != 0 => {
-            for (i, a) in args.iter().enumerate().take(15) {
+            for (i, a) in args.iter().enumerate().take(quarz_ir::MOVED_ARGS) {
                 if moved & (1 << i) != 0 {
                     shadow[*a as usize] = true;
                 }
@@ -84,8 +84,8 @@ fn moved_out(inst: &Inst, shadow: &mut [bool]) {
 }
 
 /// The keyword arguments a call moved in (`Inst::Call::kw_moved`).
-fn kw_moved_out(kw: &[(u32, quarz_ir::Reg)], kw_moved: u16, shadow: &mut [bool]) {
-    for (i, (_, r)) in kw.iter().enumerate().take(16) {
+fn kw_moved_out(kw: &[(u32, quarz_ir::Reg)], kw_moved: u64, shadow: &mut [bool]) {
+    for (i, (_, r)) in kw.iter().enumerate().take(quarz_ir::MOVED_KWARGS) {
         if kw_moved & (1 << i) != 0 {
             shadow[*r as usize] = true;
         }

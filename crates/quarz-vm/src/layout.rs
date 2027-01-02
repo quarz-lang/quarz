@@ -13,7 +13,7 @@ pub const ACT_SIZE: usize = size_of::<Activation>();
 /// `qz_ivar_set` then stores (#1000). (`u32::MAX` drops the result.)
 pub const LEAVE_TO_OUT: u32 = u32::MAX - 1;
 /// The bit of `qz_enter`'s receiver register that moves the receiver into
-/// the activation's `self` (a dying receiver, `Call::moved`'s bit 15, as
+/// the activation's `self` (a dying receiver, `Call::moved`'s `MOVED_RECV`, as
 /// the interpreter's call takes it) rather than copying it; `u32::MAX`
 /// (the caller's own `self`) is never taken (#704).
 pub const RECV_TAKE: u32 = 1 << 31;

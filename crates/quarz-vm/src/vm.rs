@@ -1294,7 +1294,7 @@ impl Interp {
         regs: &mut [Value],
         kw: &[(u32, Reg)],
         kw_splat: Option<Reg>,
-        kw_moved: u16,
+        kw_moved: u64,
     ) -> Vec<(Symbol, Value)> {
         if kw.is_empty() && kw_splat.is_none() {
             return Vec::new();
@@ -1311,7 +1311,7 @@ impl Interp {
                 .enumerate()
                 .map(|(i, (k, r))| {
                     let slot = &mut regs[*r as usize];
-                    let v = if i < 16 && kw_moved & (1 << i) != 0 {
+                    let v = if i < quarz_ir::MOVED_KWARGS && kw_moved & (1 << i) != 0 {
                         std::mem::replace(slot, Value::Nil)
                     } else {
                         slot.clone()

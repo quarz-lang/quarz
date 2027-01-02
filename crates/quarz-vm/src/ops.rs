@@ -76,9 +76,9 @@ pub struct CallOps<'a> {
     /// `Inst::Call::own_block`: the block is the one written at the call,
     /// whose `break` ends it (#1237).
     pub own_block: bool,
-    pub moved: u16,
+    pub moved: u64,
     /// `Inst::Call::kw_moved`: the keyword arguments that move in.
-    pub kw_moved: u16,
+    pub kw_moved: u64,
 }
 
 /// An in-place call's operands (`Inst::OwnedCall`).
@@ -91,9 +91,9 @@ pub struct OwnedOps<'a> {
     pub kw: &'a [(u32, Reg)],
     pub unused: bool,
     /// `Inst::OwnedCall::moved`: the arguments that move in.
-    pub moved: u16,
+    pub moved: u64,
     /// `Inst::OwnedCall::kw_moved`: the keyword arguments that move in.
-    pub kw_moved: u16,
+    pub kw_moved: u64,
 }
 
 impl Interp {
@@ -286,7 +286,7 @@ impl Interp {
                 // their checks), the arguments moved in as below.
                 if let Some(fid) = self.program.direct_funcs[mid as usize] {
                     let recv = match c.recv {
-                        Some(r) if c.moved & (1 << 15) != 0 => {
+                        Some(r) if c.moved & quarz_ir::MOVED_RECV != 0 => {
                             std::mem::replace(&mut regs[r as usize], Value::Nil)
                         }
                         Some(r) => regs[r as usize].clone(),
@@ -294,7 +294,7 @@ impl Interp {
                     };
                     let nparams = self.program.method(mid).params.len();
                     let mut pos = ArgVec::with_capacity(c.args.len());
-                    let mut bits = c.moved & 0x7fff;
+                    let mut bits = c.moved & !quarz_ir::MOVED_RECV;
                     for r in c.args.iter().take(nparams) {
                         let slot = &mut regs[*r as usize];
                         pos.push(if bits & 1 != 0 {
@@ -316,15 +316,15 @@ impl Interp {
         // from lowering), so that a value passed on keeps a single
         // reference.
         let recv = match c.recv {
-            Some(r) if c.moved & (1 << 15) != 0 => {
+            Some(r) if c.moved & quarz_ir::MOVED_RECV != 0 => {
                 std::mem::replace(&mut regs[r as usize], Value::Nil)
             }
             Some(r) => regs[r as usize].clone(),
             None => act.self_val.clone(),
         };
-        let pos = if c.moved & 0x7fff != 0 {
+        let pos = if c.moved & !quarz_ir::MOVED_RECV != 0 {
             let mut pos = ArgVec::with_capacity(c.args.len());
-            let mut bits = c.moved & 0x7fff;
+            let mut bits = c.moved & !quarz_ir::MOVED_RECV;
             for r in c.args {
                 let slot = &mut regs[*r as usize];
                 pos.push(if bits & 1 != 0 {
@@ -441,15 +441,15 @@ impl Interp {
     /// a `deinitialize` or when the twin keeps one).
     #[cold]
     fn release_moved(&self, regs: &mut [Value], c: &CallOps<'_>) {
-        let mut bits = c.moved & 0x7fff;
-        for r in c.args.iter().take(15) {
+        let mut bits = c.moved & !quarz_ir::MOVED_RECV;
+        for r in c.args.iter().take(quarz_ir::MOVED_ARGS) {
             if bits & 1 != 0 && *r != c.dst {
                 regs[*r as usize] = Value::Nil;
             }
             bits >>= 1;
         }
         if let Some(r) = c.recv {
-            if c.moved & (1 << 15) != 0 && r != c.dst {
+            if c.moved & quarz_ir::MOVED_RECV != 0 && r != c.dst {
                 regs[r as usize] = Value::Nil;
             }
         }

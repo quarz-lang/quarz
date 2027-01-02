@@ -1,0 +1,70 @@
+# #2107: an argument read for the last time moves into the call wherever
+# it stands. Past the fifteenth positional argument and the sixteenth
+# keyword the interpreter kept it in the caller's register, so it was
+# released after the `ensure` and the statements that follow.
+class Res
+  @name: String
+  def initialize(@name: String); end
+  def deinitialize -> Void
+    print " ~#{@name}"
+  end
+end
+
+class K
+  def many(a0: Int, a1: Int, a2: Int, a3: Int, a4: Int, a5: Int, a6: Int, a7: Int, a8: Int, a9: Int, a10: Int, a11: Int, a12: Int, a13: Int, p15: Res, p16: Res, p17: Res, &: (Int) -> Int) -> Int
+    yield a0
+  end
+
+  def keys(*, k0: Int, k1: Int, k2: Int, k3: Int, k4: Int, k5: Int, k6: Int, k7: Int, k8: Int, k9: Int, k10: Int, k11: Int, k12: Int, k13: Int, k14: Int, k16: Res, k17: Res, &: (Int) -> Int) -> Int
+    yield k0
+  end
+end
+
+# Overridden, so that the methods are called, not copied.
+class Sub < K
+  override def many(a0: Int, a1: Int, a2: Int, a3: Int, a4: Int, a5: Int, a6: Int, a7: Int, a8: Int, a9: Int, a10: Int, a11: Int, a12: Int, a13: Int, p15: Res, p16: Res, p17: Res, &: (Int) -> Int) -> Int
+    yield a0
+  end
+
+  override def keys(*, k0: Int, k1: Int, k2: Int, k3: Int, k4: Int, k5: Int, k6: Int, k7: Int, k8: Int, k9: Int, k10: Int, k11: Int, k12: Int, k13: Int, k14: Int, k16: Res, k17: Res, &: (Int) -> Int) -> Int
+    yield k0
+  end
+end
+
+def positional(k: K, first: Int) -> Void
+  begin
+    k.many(first, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, Res.new("p15"), Res.new("p16"), Res.new("p17")) { |x| break 0 if x > 0; x }
+  ensure
+    print " ens"
+  end
+  print " ;"
+end
+
+def keywords(k: K, first: Int) -> Void
+  begin
+    k.keys(k0: first, k1: 1, k2: 1, k3: 1, k4: 1, k5: 1, k6: 1, k7: 1, k8: 1, k9: 1, k10: 1, k11: 1, k12: 1, k13: 1, k14: 1, k16: Res.new("k16"), k17: Res.new("k17")) { |x| break 0 if x > 0; x }
+  ensure
+    print " ens"
+  end
+  print " ;"
+end
+
+# By a `break` out of the block, and to the call's end.
+[1, 0].each do |first|
+  print "positional #{first}:"
+  positional(Sub.new, first)
+  puts
+  print "keywords #{first}:"
+  keywords(Sub.new, first)
+  puts
+end
+
+# An in-place call (`OwnedCall`): all go with the array.
+def in_place -> Void
+  xs: Array[Res] = []
+  xs = xs.push(Res.new("0"), Res.new("1"), Res.new("2"), Res.new("3"), Res.new("4"), Res.new("5"), Res.new("6"), Res.new("7"), Res.new("8"), Res.new("9"), Res.new("10"), Res.new("11"), Res.new("12"), Res.new("13"), Res.new("14"), Res.new("15"), Res.new("16"))
+  xs = []
+  print " emptied"
+end
+in_place
+puts

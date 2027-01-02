@@ -1,7 +1,5 @@
-# Past the 16th keyword, the interpreter's call copies an argument
-# (`Inst::Call::kw_moved` has 16 bits, #1180): once per call here. A
-# compiled direct call lays every keyword out itself and moves this one
-# too.
+# Past the 16th keyword, an argument read for the last time moves into
+# the call as the others do (#2107): nothing is copied.
 
 def many(*, k0: Int = 0, k1: Int = 0, k2: Int = 0, k3: Int = 0, k4: Int = 0, k5: Int = 0, k6: Int = 0, k7: Int = 0, k8: Int = 0, k9: Int = 0, k10: Int = 0, k11: Int = 0, k12: Int = 0, k13: Int = 0, k14: Int = 0, k15: Int = 0, xs: Array[Int]) -> Array[Int] = xs.push(k0)
 

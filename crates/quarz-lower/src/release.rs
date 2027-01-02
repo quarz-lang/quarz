@@ -57,7 +57,7 @@ fn moves_out(inst: &Inst, r: Reg) -> bool {
             args,
             splat: false,
             ..
-        } => *recv == Some(r) || args.iter().take(15).any(|a| *a == r),
+        } => *recv == Some(r) || args.iter().take(quarz_ir::MOVED_ARGS).any(|a| *a == r),
         _ => false,
     }
 }
