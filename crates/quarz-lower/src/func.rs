@@ -2664,7 +2664,6 @@ impl<'a> FnBuilder<'a> {
                         _ => unreachable!(),
                     };
                     self.unchecked_receiver(r, &n);
-                    self.term(Term::Jump(join));
                     self.switch(join);
                     return dst;
                 }
@@ -4410,7 +4409,6 @@ impl<'a> FnBuilder<'a> {
         // A value of a class no check saw here: not called by name, which
         // could find an overload of other types (docs/05 §9).
         self.unchecked_receiver(recv, &name);
-        self.term(Term::Jump(join));
         self.switch(join);
     }
 
@@ -4461,7 +4459,8 @@ impl<'a> FnBuilder<'a> {
 
     /// A receiver of a class none of the checks of a call (or `.:name`,
     /// `&:name`) saw: a TypeError, where a lookup by name could find a
-    /// method of other types.
+    /// method of other types. Ends the block: the call's result is written
+    /// by no path through here, so the join does not follow it (#2338).
     fn unchecked_receiver(&mut self, recv: Reg, name: &str) {
         let dst = self.reg();
         self.emit(Inst::As {
@@ -4471,6 +4470,7 @@ impl<'a> FnBuilder<'a> {
             optional: false,
             name: format!("a receiver `{name}` was checked for"),
         });
+        self.term(Term::Unreachable);
     }
 
     /// For node `id`'s table on class objects whose class methods override
