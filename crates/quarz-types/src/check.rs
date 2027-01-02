@@ -6074,10 +6074,12 @@ impl Checker {
         if self.in_progress.contains(&mid) {
             return;
         }
-        // (An abstract method has no body: the defaults of its parameters
-        // are checked all the same, #2297, though they never run.)
-        let def = self.world.method(mid).body.clone();
-        if def.is_none() && !self.world.method(mid).is_abstract {
+        // (An abstract method and a native one have no body: the defaults
+        // of their parameters are checked all the same, #2297, #2360. An
+        // abstract method's never run; the runtime passes a native's.)
+        let m = self.world.method(mid);
+        let def = m.body.clone();
+        if def.is_none() && !m.is_abstract && !m.is_native {
             self.world.method_mut(mid).checked = true;
             return;
         }

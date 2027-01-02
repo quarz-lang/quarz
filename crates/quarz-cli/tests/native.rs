@@ -2309,6 +2309,19 @@ fn a_cogs_native_def_is_checked() {
             "module Bad\n  native def self.f(x: Int = 1 + 1) -> Int\nend\n",
             "a cog's native method's default is a literal (nil, true, false, an Int, a Float or a Symbol): `x`'s is not (docs/15)",
         ),
+        // A default's type is the parameter's (#2360).
+        (
+            "module Bad\n  native def self.f(x: String = 3) -> Int\nend\n",
+            "default value of type Int for parameter `x` of type String",
+        ),
+        (
+            "class Bad\n  native def f(x: Int = 1.5) -> Int\nend\n",
+            "default value of type Float for parameter `x` of type Int",
+        ),
+        (
+            "module Bad\n  native def self.f(*, x: Int = nil) -> Int\nend\n",
+            "default value of type Nil for parameter `x` of type Int",
+        ),
         (
             "module Bad\n  native def self.f(x: Int) -> Int\n  native def self.f(x: String) -> Int\nend\n",
             "a cog's native method has no overloads: `Bad.f` is declared twice",

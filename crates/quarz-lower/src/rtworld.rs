@@ -463,7 +463,15 @@ pub fn method_row(world: &World, id: MethodId, overrides: &[MethodId]) -> RtMeth
                         // (`Void` is `Nil` at run time.)
                         ty: rt_kind(world, &p.ty),
                         default: if m.is_native {
-                            let d = p.default.as_deref().and_then(literal_constant);
+                            // (An `Int` literal for a `Float` is a `Float`, as
+                            // where an expression is lowered, #2360.)
+                            let is_float = matches!(&p.ty, Type::Class(id, _) if *id == world.builtin.float);
+                            let d = match p.default.as_deref().and_then(literal_constant) {
+                                Some(Constant::Int(i)) if is_float => {
+                                    Some(Constant::Float(i as f64))
+                                }
+                                d => d,
+                            };
                             // (A call may skip it to name a later one by
                             // keyword: `Interp::native_positions` passes
                             // only a literal. Only a real native: a
