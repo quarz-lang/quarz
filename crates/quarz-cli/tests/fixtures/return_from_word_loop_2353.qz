@@ -1,0 +1,80 @@
+# A `return` out of a block that is a function of its own, from a loop
+# lowered in place over integers or floats, with a `rescue` in the loop's
+# pass (#2353): the `return` releases the loop's array and enters no
+# `rescue`, from which the loop would read the array again. The QIR
+# verifier, which took it to, refused the program.
+def each2(&blk: (Int) -> Void) -> Void
+  blk.call(1)
+  blk.call(2)
+end
+def ints(k: Int) -> Int
+  each2 do |n|
+    [1, 2, 3].each do |x|
+      begin
+        return n * 10 + x if x == k
+        raise "a" if x == 2
+      rescue => e
+        print " resc"
+      end
+    end
+  end
+  0
+end
+def floats(k: Float) -> Float
+  each2 do |n|
+    [1.5, 2.5, 3.5].each do |x|
+      begin
+        return x if x == k
+        raise "a" if x == 2.5
+      rescue => e
+        print " resc"
+      end
+    end
+  end
+  0.0
+end
+# Past the `rescue`, the `return` goes to the `ensure`.
+def ensured(k: Int) -> Int
+  each2 do |n|
+    begin
+      [1, 2, 3].each do |x|
+        begin
+          begin
+            return n * 10 + x if x == k
+            raise "a" if x == 2
+          ensure
+            print " in"
+          end
+        rescue => e
+          print " resc"
+        end
+      end
+    ensure
+      print " ens"
+    end
+  end
+  0
+end
+# A `break` out of the block: it ends the call the block was given to.
+def broken(k: Int) -> Int
+  each2 do |n|
+    [1, 2, 3].map do |x|
+      begin
+        return 5 if x == k && n == 2
+        raise "a" if x == 2
+        x
+      rescue => e
+        print " resc"
+        0
+      end
+    end
+    break if k == 9
+  end
+  0
+end
+for k in [3, 9]
+  puts " got#{ints(k)}"
+  puts " got#{floats(k + 0.5)}"
+  puts " got#{ensured(k)}"
+  puts " got#{broken(k)}"
+end

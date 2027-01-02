@@ -812,8 +812,13 @@ fn a_word_append_to_another_array_is_found() {
 
 /// What the checks say of a word read in a handler, `r1` being read:
 /// block 0 makes the words there (and in `r7`) and goes to block 1, which holds
-/// `covered` and `term` under the handler (block 2) that reads them.
-fn word_read_in_a_handler(covered: Vec<Inst>, term: quarz_ir::Term) -> Vec<String> {
+/// `covered` and `term` under the handler (block 2) of `kind` that reads
+/// them.
+fn word_read_in_a_handler(
+    kind: quarz_ir::HandlerKind,
+    covered: Vec<Inst>,
+    term: quarz_ir::Term,
+) -> Vec<String> {
     let words = |dst| Inst::ArrayWords {
         dst,
         arr: 0,
@@ -825,18 +830,17 @@ fn word_read_in_a_handler(covered: Vec<Inst>, term: quarz_ir::Term) -> Vec<Strin
         index: 2,
         float: false,
     };
-    let handler = quarz_ir::Handler {
-        block: 2,
-        kind: quarz_ir::HandlerKind::Ensure,
+    let handler = quarz_ir::Handler { block: 2, kind };
+    let (caught, leave) = match kind {
+        quarz_ir::HandlerKind::Ensure => (Inst::CatchAny { dst: 4 }, quarz_ir::Term::Resume(4)),
+        quarz_ir::HandlerKind::Rescue => {
+            (Inst::CatchException { dst: 4 }, quarz_ir::Term::Raise(4))
+        }
     };
     let f = blocks(vec![
         (vec![words(1), words(7)], quarz_ir::Term::Jump(1), None),
         (covered, term, Some(handler)),
-        (
-            vec![Inst::CatchAny { dst: 4 }, read],
-            quarz_ir::Term::Resume(4),
-            None,
-        ),
+        (vec![caught, read], leave, None),
         (vec![], quarz_ir::Term::Return(5), None),
     ]);
     let module = common::lower(SAMPLE);
@@ -851,7 +855,7 @@ fn word_read_in_a_handler(covered: Vec<Inst>, term: quarz_ir::Term) -> Vec<Strin
 /// block may leave with a flow, and only from there.
 #[test]
 fn a_write_enters_a_handler_only_where_something_raises() {
-    use quarz_ir::Term;
+    use quarz_ir::{HandlerKind, Term};
     let clear = || Inst::ClearRegs { from: 1, to: 2 };
     // (Raises nothing, as making them anew might.)
     let words = || Inst::Move { dst: 1, src: 7 };
@@ -863,7 +867,8 @@ fn a_write_enters_a_handler_only_where_something_raises() {
         word: None,
         plain: false,
     };
-    let found = |covered, term| !word_read_in_a_handler(covered, term).is_empty();
+    let under = |kind, covered, term| !word_read_in_a_handler(kind, covered, term).is_empty();
+    let found = |covered, term| under(HandlerKind::Ensure, covered, term);
     // Refused: something raises with the wrong value there.
     assert!(found(vec![clear(), index(6)], Term::Jump(3)));
     assert!(found(vec![clear(), index(6), words()], Term::Jump(3)));
@@ -880,6 +885,15 @@ fn a_write_enters_a_handler_only_where_something_raises() {
     assert!(!found(vec![clear()], Term::Jump(3)));
     assert!(!found(vec![index(6), clear()], Term::Return(5)));
     assert!(!found(vec![index(6), clear(), words()], Term::Raise(5)));
+    // #2353: a `break` or `return` out of a block passes a rescue by; an
+    // exception enters it.
+    let rescue = HandlerKind::Rescue;
+    assert!(!under(rescue, vec![clear()], Term::ReturnOut(5)));
+    assert!(!under(rescue, vec![clear()], Term::BreakOut(5)));
+    assert!(under(rescue, vec![clear(), index(6)], Term::ReturnOut(5)));
+    assert!(under(rescue, vec![clear()], Term::Raise(5)));
+    assert!(under(rescue, vec![clear()], Term::Resume(5)));
+    assert!(under(rescue, vec![clear()], Term::Unreachable));
 }
 
 /// #1992: what a covered block was entered with reaches the handler

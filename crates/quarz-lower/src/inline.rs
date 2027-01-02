@@ -496,7 +496,9 @@ fn released_before(f: &Function, mut at: impl FnMut(usize, usize, &Inst, &[bool]
         let mut state = entry[b].clone().expect("a block reached");
         let handler = blk.handler.map(|h| h.block as usize);
         // What the block's handler may see: the state where something
-        // raises, as C9 takes it.
+        // raises. (An approximation: a `break` or `return` out of a block
+        // enters a rescue too, which it passes by, so more counts as
+        // released there and a copied exit may release less, #2362.)
         let mut to_handler = vec![false; n];
         for (i, inst) in blk.insts.iter().enumerate() {
             if crate::verify::may_raise(f, inst) {
