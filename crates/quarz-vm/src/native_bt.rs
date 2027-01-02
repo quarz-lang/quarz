@@ -181,8 +181,9 @@ fn decode(bytes: &[u8]) -> Option<Info> {
 }
 
 /// The typed entries on the native stack, innermost first: each with
-/// the frame's stack address, its function and the line of the call it
-/// is in.
+/// the frame's top (the address its caller's stack pointer had at the
+/// call: whatever the frame holds is below it), its function and the
+/// line of the call it is in.
 pub fn frames() -> Vec<(usize, FuncId, u32)> {
     let Some(info) = INFO.get_or_init(load) else {
         return Vec::new();
@@ -200,10 +201,19 @@ pub fn frames() -> Vec<(usize, FuncId, u32)> {
     unsafe { _Unwind_Backtrace(visit, &mut raw as *mut _ as *mut c_void) };
     let (lo, hi) = crate::sched::stack_range();
     let mut out = Vec::new();
-    for (ip, cfa) in raw {
+    for (i, &(ip, cfa)) in raw.iter().enumerate() {
         if cfa < lo || cfa > hi {
             continue;
         }
+        // (Asked from the walk's callback, `_Unwind_GetCFA` gives the
+        // frame's stack pointer at its call, its lowest address, not its
+        // top: what the frame holds, its callee's activation among it,
+        // is above that, and would sort as outside it, #2327. Its top is
+        // what the next frame out gives.)
+        let top = match raw.get(i + 1) {
+            Some(&(_, next)) if (cfa..=hi).contains(&next) => next,
+            _ => hi,
+        };
         // The return address is just past the call: look the call up.
         let at = ip.saturating_sub(1);
         let k = info.typed.partition_point(|&(start, _, _)| start <= at);
@@ -219,7 +229,9 @@ pub fn frames() -> Vec<(usize, FuncId, u32)> {
             .and_then(|i| info.lines.get(i))
             .map(|&(_, l)| l)
             .unwrap_or(0);
-        out.push((cfa, fid, line));
+        if line != quarz_ir::ENDED_LINE {
+            out.push((top, fid, line));
+        }
     }
     out
 }

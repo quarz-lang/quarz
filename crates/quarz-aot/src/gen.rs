@@ -768,7 +768,7 @@ pub(crate) fn gen_function<B: Builder>(
                 for k in (0..g.nregs).filter(|&k| heap[k]) {
                     g.release(k as Reg);
                 }
-                g.finalize();
+                g.finalize_at_end(blk.term_line);
                 let fast = g.typed_fast_exit.expect("typed");
                 g.b.jump(fast, &[bits]);
             }
@@ -787,7 +787,7 @@ pub(crate) fn gen_function<B: Builder>(
                 for k in (0..g.nregs).filter(|&k| heap[k]) {
                     g.release(k as Reg);
                 }
-                g.finalize();
+                g.finalize_at_end(blk.term_line);
                 let ok = g.b.iconst(Ty::I32, 0);
                 g.b.jump(exit_quick, &[ok]);
             }
@@ -869,7 +869,9 @@ pub(crate) fn gen_function<B: Builder>(
     // own are counted before this read, and `qz_finalize` makes the exact
     // decision.
     if let Some(finalize) = finalize_fn {
-        emit_finalize(b, finalize, rt);
+        b.set_line(ENDED_LINE);
+        let native = lazy_act && typed.is_some();
+        emit_finalize(b, finalize, rt, (!native).then_some((act, ENDED_LINE)));
     }
     match typed_exit {
         Some((te, ..)) => b.jump(te, &[status]),
@@ -1342,8 +1344,17 @@ fn load_tag<B: Builder>(b: &mut B, p: B::Value, off: i32) -> B::Value {
 /// Call `qz_finalize`, which runs the `deinitialize` of what this thread
 /// released, only when some thread has objects queued (`deinit::QUEUED`,
 /// read through `Hot::deinit_queued`, #1301): this thread's own are
-/// counted before this read, and `qz_finalize` decides exactly.
-fn emit_finalize<B: Builder>(b: &mut B, finalize: B::Func, rt: B::Value) {
+/// counted before this read, and `qz_finalize` decides exactly. `at` is
+/// the activation and the line a backtrace taken there shows for it,
+/// stored only when the call is made (#2329): `ENDED_LINE` at the
+/// function's end, whose frame is then not listed. `None` for a frame the
+/// native unwinder reports, whose line is the code's (`set_line`).
+fn emit_finalize<B: Builder>(
+    b: &mut B,
+    finalize: B::Func,
+    rt: B::Value,
+    at: Option<(B::Value, u32)>,
+) {
     let cell = b.load(Ty::Ptr, rt, L::HOT_DEINIT_QUEUED as i32);
     let queued = b.load_relaxed(Ty::I32, cell, 0);
     let any = b.icmp_imm(IntCC::NotEqual, queued, 0);
@@ -1352,7 +1363,21 @@ fn emit_finalize<B: Builder>(b: &mut B, finalize: B::Func, rt: B::Value) {
     b.brif(any, call, &[], after, &[]);
     b.switch_to_block(call);
     b.set_cold(call);
-    b.call(finalize, &[rt]);
+    if let Some((act, line)) = at {
+        let line_v = b.iconst(Ty::I32, i64::from(line));
+        b.store(line_v, act, L::ACT_LINE as i32);
+    }
+    match at {
+        Some(_) => {
+            b.call(finalize, &[rt]);
+        }
+        None => b.call_unmerged(finalize, &[rt]),
+    }
+    if let Some((act, ENDED_LINE)) = at {
+        // (A `BlockCaller`'s activation is used again.)
+        let zero = b.iconst(Ty::I32, 0);
+        b.store(zero, act, L::ACT_LINE as i32);
+    }
     b.jump(after, &[]);
     b.switch_to_block(after);
 }
@@ -1928,10 +1953,25 @@ impl<B: Builder> Gen<'_, B> {
     }
 
     /// Run the `deinitialize` of what was released (in a program that
-    /// defines one).
-    fn finalize(&mut self) {
+    /// defines one), by the instruction or the terminator at `line`. (A
+    /// typed entry whose frame the native unwinder reports: see
+    /// `set_call_line`.)
+    fn finalize(&mut self, line: u32) {
         if let Some(finalize) = self.h.finalize {
-            emit_finalize(self.b, finalize, self.rt);
+            let native = self.lazy_act && self.typed.is_some();
+            let at = (!native).then_some((self.act, line));
+            emit_finalize(self.b, finalize, self.rt, at);
+        }
+    }
+
+    /// `finalize` at a `return`, the function's end: its frame is over
+    /// (`ENDED_LINE`). `line` is the terminator's, which the code after
+    /// goes back to.
+    fn finalize_at_end(&mut self, line: u32) {
+        if self.h.finalize.is_some() {
+            self.b.set_line(ENDED_LINE);
+            self.finalize(ENDED_LINE);
+            self.b.set_line(line);
         }
     }
 
@@ -2569,7 +2609,7 @@ impl<B: Builder> Gen<'_, B> {
     /// time (`moved`) are released now, as the call would have when they
     /// moved into it, and what that frees finalized (an object whose last
     /// method call this was goes at the end of it, not at a later clear).
-    fn drop_copied_moves(&mut self, inst: &Inst, dst: Reg) {
+    fn drop_copied_moves(&mut self, inst: &Inst, dst: Reg, line: u32) {
         let Inst::Call {
             recv, args, moved, ..
         } = inst
@@ -2598,7 +2638,7 @@ impl<B: Builder> Gen<'_, B> {
             }
         }
         if dropped {
-            self.finalize();
+            self.finalize(line);
         }
     }
 
@@ -2899,7 +2939,7 @@ impl<B: Builder> Gen<'_, B> {
         if self.lazy_act && self.typed.is_some() {
             return;
         }
-        let line = self.f.blocks[block as usize].lines[index as usize];
+        let line = self.line_at(block, index);
         let line_v = self.b.iconst(Ty::I32, i64::from(line));
         self.b.store(line_v, self.act, L::ACT_LINE as i32);
     }
@@ -5479,7 +5519,7 @@ impl<B: Builder> Gen<'_, B> {
                 // a call in it did (a value moved into a native), is
                 // finalized here (in a program with a `deinitialize`).
                 if from < to {
-                    self.finalize();
+                    self.finalize(self.line_at(block, index));
                 }
             }
             // The end of a variable's scope: released, then what it held
@@ -5492,7 +5532,7 @@ impl<B: Builder> Gen<'_, B> {
                     self.stale[*src as usize] = true;
                 }
                 self.states[*src as usize] = State::NonHeap;
-                self.finalize();
+                self.finalize(self.line_at(block, index));
             }
             Inst::ClassIs { dst, src, class } => {
                 // An object of exactly the class: its id is read from the
@@ -5977,7 +6017,7 @@ impl<B: Builder> Gen<'_, B> {
                             failed,
                             true,
                         );
-                        self.drop_copied_moves(inst, *dst);
+                        self.drop_copied_moves(inst, *dst, self.line_at(block, index));
                     }
                     let built = self.b.create_block();
                     self.b.jump(built, &[]);
@@ -6205,7 +6245,7 @@ impl<B: Builder> Gen<'_, B> {
                     inst, k.mid, k.callee, k.recv, &k.slots, k.block, k.dst, block, index, unwind,
                     true,
                 );
-                self.drop_copied_moves(inst, k.dst);
+                self.drop_copied_moves(inst, k.dst, self.line_at(block, index));
             }
             Inst::Call { .. } => match self.static_target(inst) {
                 Some(StaticCall {
@@ -6253,7 +6293,7 @@ impl<B: Builder> Gen<'_, B> {
                             self.virtual_call(
                                 inst, mid, recv, &args, blk, dst, block, index, unwind,
                             );
-                            self.drop_copied_moves(inst, dst);
+                            self.drop_copied_moves(inst, dst, self.line_at(block, index));
                             return;
                         }
                     }
@@ -6278,7 +6318,7 @@ impl<B: Builder> Gen<'_, B> {
                                 )
                             }
                         }
-                        self.drop_copied_moves(inst, dst);
+                        self.drop_copied_moves(inst, dst, self.line_at(block, index));
                         return;
                     }
                     if recv.is_none() {
@@ -6405,7 +6445,7 @@ impl<B: Builder> Gen<'_, B> {
                         self.states.clone_from(&saved);
                         self.states[dst as usize] = State::Unknown;
                     }
-                    self.drop_copied_moves(inst, dst);
+                    self.drop_copied_moves(inst, dst, self.line_at(block, index));
                 }
                 None => self.exec(block, index, unwind),
             },

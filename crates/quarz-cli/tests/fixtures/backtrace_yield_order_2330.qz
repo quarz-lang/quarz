@@ -1,0 +1,77 @@
+# The frames of a block called by a method's second `yield`, or a later
+# one, are in order, compiled too (#2330): the block's activation is then
+# kept apart from the stack, and its address said nothing of its place.
+# Each block of lines is innermost first: what the block called, the
+# block, the method that yields, its callers.
+def deep(n: Int) -> String
+  return deep(n - 1) if n > 1
+  raise "deep" if n == 1
+  "x"
+end
+def show(what: String, e: Exception) -> Void
+  puts "#{what}:", e.backtrace.map { |l| "  " + l.sub(/\A(.*\.qz:|<prelude>:\d+:)/, "") }
+end
+def two(n: Int, &: (Int) -> Object) -> Void
+  return two(n - 1) { |x| yield(x) } if n > 5
+  yield(0)
+  yield(1)
+end
+
+begin
+  two(1) { |x| deep(x * 2) }
+rescue => e
+  show("the second yield", e)
+end
+
+# a block of a second yield that yields from a second yield
+def nest(n: Int, &: (Int) -> Object) -> Void
+  return nest(n - 1) { |x| yield(x) } if n > 5
+  two(n) do |x|
+    two(n) { |y| yield(x * y) }
+  end
+end
+begin
+  nest(1) { |x| deep(x * 2) }
+rescue => e
+  show("nested", e)
+end
+
+# a third yield, after one whose block rescued
+def three(n: Int, &: (Int) -> Object) -> Void
+  return three(n - 1) { |x| yield(x) } if n > 5
+  yield(0)
+  yield(1)
+  yield(2)
+end
+three(1) do |x|
+  deep(x)
+rescue => e
+  show("yield #{x}", e)
+end
+
+# a constructor in the block, and a native between
+class Pos
+  @a: String
+  def initialize(n: Int)
+    @a = deep(n)
+  end
+end
+begin
+  two(1) { |x| Pos.new(x * 2) }
+rescue => e
+  show("a constructor in the block", e)
+end
+begin
+  two(1) { |x| [0, x * 2].sort_by { |y| deep(y) } }
+rescue => e
+  show("a native between", e)
+end
+
+# in a task
+Task.scope do |s|
+  s.spawn do
+    two(1) { |x| deep(x * 2) }
+  rescue => e
+    show("in a task", e)
+  end.await
+end

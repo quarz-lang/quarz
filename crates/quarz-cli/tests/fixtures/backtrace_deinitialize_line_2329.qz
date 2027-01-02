@@ -1,0 +1,145 @@
+# The backtrace of a `deinitialize` names, for the code that released the
+# object, the statement it runs at, compiled too, and lists no function that
+# has returned (#2329): not the line of the call before (`far`), nor its
+# frames. What a method releases at its own end is finalized when its call
+# is over: its caller is then the frame listed. (The methods are recursive
+# so that they are called, not copied into their caller, except where the
+# heading says so.)
+def far(n: Int) -> String
+  return far(n - 1) if n > 0
+  "x"
+end
+class Res
+  @n: String
+  def initialize(@n: String); end
+  def n -> String = @n
+  def deinitialize -> Void
+    raise @n
+  rescue => e
+    puts "#{e.message}:", e.backtrace.map { |l| "  " + l.sub(/\A.*\.qz:/, "") }
+  end
+end
+class H
+  var @r: Res?
+  def initialize(@r: Res?); end
+  def clear -> String
+    far(3)
+    @r = nil
+    "y"
+  end
+  def clear_last(n: Int) -> String
+    return clear_last(n - 1) if n > 0
+    far(3)
+    @r = nil
+    "y"
+  end
+end
+H.new(Res.new("a field, in a method copied")).clear
+H.new(Res.new("a field, at the method's end")).clear_last(1)
+
+def reassigned(n: Int) -> Int
+  return reassigned(n - 1) if n > 0
+  x: Res? = Res.new("a variable assigned again")
+  far(3)
+  x = nil
+  far(3).size
+end
+reassigned(1)
+
+def scope(n: Int) -> Int
+  return scope(n - 1) if n > 0
+  x = Res.new("the end of a scope")
+  far(3)
+  x.n.size
+end
+scope(1)
+
+def pass(n: Int) -> Int
+  return pass(n - 1) if n > 0
+  1.times do |i|
+    x = Res.new("the end of a pass")
+    far(3)
+    puts x.n
+  end
+  n
+end
+pass(1)
+
+def statement(n: Int) -> Int
+  return statement(n - 1) if n > 0
+  far(3)
+  Res.new("a statement's value")
+  far(3).size
+end
+statement(1)
+
+def raised(n: Int) -> Int
+  return raised(n - 1) if n > 0
+  x = Res.new("a scope an exception leaves")
+  far(3)
+  raise "q" if n == 0
+  x.n.size
+end
+begin
+  raised(1)
+rescue => e
+  puts "rescued #{e.message}"
+end
+
+def element(n: Int) -> Int
+  return element(n - 1) if n > 0
+  xs = [Res.new("an array assigned again")]
+  far(3)
+  xs = []
+  far(3).size + xs.size
+end
+element(1)
+
+# a method without a result ends at its last statement; each branch of an
+# `if` or a `case` at its own (optimized, their releases are not merged)
+def no_result(n: Int)
+  return no_result(n - 1) if n > 0
+  x = Res.new("a method without a result")
+end
+no_result(1)
+
+def branch(n: Int, c: Int) -> Int
+  return branch(n - 1, c) if n > 0
+  if c == 1
+    Res.new("one branch")
+    nil
+  else
+    Res.new("the other")
+    nil
+  end
+  case c
+  when 1
+    Res.new("one `when`")
+    far(1)
+  when 2
+    Res.new("another")
+    far(1)
+  end
+  far(1).size
+end
+branch(1, 1)
+branch(1, 2)
+
+# a `next` ends a pass before its last expression: what the pass releases
+# is at the line of the call that takes the block
+def skip(n: Int) -> Int
+  return skip(n - 1) if n > 0
+  [1, 2].each do |i|
+    x = Res.new("pass #{i}")
+    next if i < 2
+    far(1)
+    puts x.n
+  end
+  "s".instance_exec do
+    y = Res.new("a block run once")
+    next 1 if n == 0
+    far(1)
+    y.n.size
+  end
+end
+skip(1)

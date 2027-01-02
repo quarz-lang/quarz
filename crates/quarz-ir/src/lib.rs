@@ -228,6 +228,12 @@ pub struct FrameFacts {
 /// The bit that marks a line number as an index into `Function::inlined`.
 pub const INLINE_LINE_FLAG: u32 = 1 << 31;
 
+/// The line of a compiled function's frame while what it released at its
+/// end runs its `deinitialize`: the call is over, as in the interpreter,
+/// which runs them once the activation is gone, and a backtrace does not
+/// list the frame (#2329).
+pub const ENDED_LINE: u32 = INLINE_LINE_FLAG - 1;
+
 /// An instruction's origin in an inlined callee: the callee, its line
 /// there, and the line of the call it replaced (for backtraces, which
 /// show both frames).

@@ -13,11 +13,11 @@ use smallvec::SmallVec;
 use std::rc::Weak;
 use std::time::Duration;
 
-use quarz_ir::INLINE_LINE_FLAG;
 use quarz_ir::{
     ClassId, Constant, FuncId, FuncInfo, Function, MethodId, RtClassKind, RtMethod, RtParamKind,
     RtSynth, RtType, RtWorld, Unit,
 };
+use quarz_ir::{ENDED_LINE, INLINE_LINE_FLAG};
 
 pub use quarz_ir::FastOp;
 
@@ -3065,7 +3065,7 @@ impl Interp {
             .filter_map(|p| {
                 // SAFETY: entries are removed before their activation ends.
                 let act = unsafe { &***p };
-                (act.task == task && !act.native.get())
+                (act.task == task && !act.native.get() && act.line.get() != ENDED_LINE)
                     .then(|| (act.sp.get(), act.fid, act.line.get()))
             })
             .collect();

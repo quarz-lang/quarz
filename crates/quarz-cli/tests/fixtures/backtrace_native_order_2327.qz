@@ -1,0 +1,87 @@
+# A frame that calls through an activation is listed after what it calls,
+# compiled too: a method that makes an object whose `initialize` raises
+# was listed first (#2327). Each block of lines is innermost first: the
+# function that raised, the constructor, the method that made the object,
+# then its callers.
+def boom(x: Int) -> Int
+  raise "boom" if x == 1
+  x
+end
+def show(what: String, e: Exception) -> Void
+  puts "#{what}:", e.backtrace.map { |l| "  " + l.sub(/\A.*\.qz:/, "") }
+end
+class Pos
+  @a: Int
+  def initialize(a: Int)
+    @a = boom(a)
+  end
+  def a -> Int = @a
+end
+
+# the rescue in the method that makes the object
+def make(n: Int) -> Void
+  Pos.new(n)
+  puts "no"
+rescue => e
+  show("rescued where made", e)
+end
+make(1)
+
+# one level up
+def made(n: Int) -> Int
+  Pos.new(n).a
+end
+def one_up(n: Int) -> Int
+  made(n)
+rescue => e
+  show("rescued one level up", e)
+  0
+end
+one_up(1)
+
+# an `ensure` on the way
+def ensured(n: Int) -> Int
+  begin
+    made(n)
+  ensure
+    puts "ensure"
+  end
+end
+begin
+  ensured(1)
+rescue => e
+  show("through an ensure", e)
+end
+
+# made in a block, by a method called again and again
+def times2(n: Int, &: (Int) -> Int) -> Int
+  return times2(n - 1) { |x| yield(x) } if n > 5
+  yield(n)
+end
+def in_block(n: Int) -> Int
+  times2(n) { |x| made(x) }
+rescue => e
+  show("made in a block", e)
+  0
+end
+in_block(1)
+
+# the constructor makes another
+class Two
+  @p: Pos
+  def initialize(n: Int)
+    @p = Pos.new(n)
+  end
+end
+def outer(n: Int) -> Void
+  Two.new(n)
+  puts "no"
+rescue => e
+  show("a constructor in a constructor", e)
+end
+outer(1)
+
+# in a task, which has a stack of its own
+Task.scope do |s|
+  s.spawn { make(1) }.await
+end

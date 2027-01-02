@@ -1,0 +1,37 @@
+rescued where made:
+  7:in main#boom
+  16:in Pos#initialize
+  23:in main#make
+  28:in <main>
+rescued one level up:
+  7:in main#boom
+  16:in Pos#initialize
+  32:in main#made
+  35:in main#one_up
+  40:in <main>
+ensure
+through an ensure:
+  7:in main#boom
+  16:in Pos#initialize
+  32:in main#made
+  45:in main#ensured
+  51:in <main>
+made in a block:
+  7:in main#boom
+  16:in Pos#initialize
+  32:in main#made
+  62:in block in main#in_block
+  59:in main#times2
+  62:in main#in_block
+  67:in <main>
+a constructor in a constructor:
+  7:in main#boom
+  16:in Pos#initialize
+  73:in Two#initialize
+  77:in main#outer
+  82:in <main>
+rescued where made:
+  7:in main#boom
+  16:in Pos#initialize
+  23:in main#make
+  86:in block in block in <main>
