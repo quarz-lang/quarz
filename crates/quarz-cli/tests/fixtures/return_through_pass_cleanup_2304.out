@@ -5,3 +5,11 @@ by_index: ~i11 ~i12 ~i13 ens1 ~i21 ~i22 ~i23 ens2 got1
 nested: ~p11 ~p12 ~p13 ~p11 ~p12 ~p13 ~p11 ~p12 ~p13 ~o11 ~o12 ~o13 ens1 ~p21 ~p22 ~p23 ~o21 ~o22 ~o23 ens2 got5
 by_break: ~b11 ~b12 ~b13 next ens1 ~b21 ~b22 ~b23 next ens2 got3
 raised: ~r11 ~r12 ~r13 ens1 ~r21 ~r22 ~r23 ens2 got4
+always: body3 ~r1 ~r2 ~r3 ~e11 ~e12 ~e13 ens1 got3
+inside: ens ens ens ~e11 ~e12 ~e13 ens ens ~e21 ~e22 ~e23 got8
+inside_always: bodyr ensz ~r ~z ~e11 ~e12 ~e13 got8
+inside_rescue: body3 ~r1 ~r2 ~r3 ~e11 ~e12 ~e13 got9
+inside_nested: ens3 ~z1 ~z2 ~z3 ~p11 ~p12 ~p13 ~o11 ~o12 ~o13 got5
+inside_raise: ens3 ~z1 ~z2 ~z3 ens3 ~z1 ~z2 ~z3 ~t1 ~t2 ~t3 got1
+caught: ens3 ~z1 ~z2 ~z3 ens3 ~z1 ~z2 ~z3 ~t1 ~t2 ~t3 got2
+inside_call: ens3 ~z1 ~z2 ~z3 ens3 ~z1 ~z2 ~z3 ~t1 ~t2 ~t3 got7

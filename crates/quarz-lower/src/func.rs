@@ -115,7 +115,41 @@ struct InlineLevel {
     built: Option<Reg>,
 }
 
+/// What ends with a pass of a block lowered in place that is lowered
+/// whole, for the exits only `FnBuilder::finish` sees.
+struct EndedPass {
+    /// The pass's registers.
+    from: Reg,
+    to: Reg,
+    /// `InlineLevel::ends`.
+    regs: Vec<(Reg, bool)>,
+}
+
+/// The instruction that ends `src`: a `Release`, or a clear
+/// (`FnBuilder::release_levels` says which for what, and why).
+fn end_reg(src: Reg, release: bool) -> Inst {
+    if release {
+        Inst::Release { src }
+    } else {
+        Inst::ClearRegs {
+            from: src,
+            to: src + 1,
+        }
+    }
+}
+
 impl InlineLevel {
+    /// What a way out of the loop ends, in order, `vars` being the
+    /// block's variables: each register, and whether it is released or
+    /// cleared (`end_reg`).
+    fn ends(&self, vars: Vec<Reg>) -> Vec<(Reg, bool)> {
+        (vars.into_iter().map(|r| (r, true)))
+            .chain(self.elem.map(|r| (r, false)))
+            .chain(self.held.iter().map(|r| (*r, true)))
+            .chain(self.built.map(|r| (r, false)))
+            .collect()
+    }
+
     fn new(
         owner: SelfOwner,
         loops: usize,
@@ -229,6 +263,8 @@ pub struct FnBuilder<'a> {
     slot_regs: HashMap<u32, Reg>,
     /// The blocks currently being lowered in place, outermost first.
     inline: Vec<InlineLevel>,
+    /// The passes lowered whole so far, an inner one before its outer.
+    ended_passes: Vec<EndedPass>,
     /// This function's frame, for `Output::lexical_slots` (none for an
     /// initializer).
     owner: Option<SelfOwner>,
@@ -344,6 +380,7 @@ impl<'a> FnBuilder<'a> {
             all_captured,
             slot_regs: HashMap::default(),
             inline: Vec::new(),
+            ended_passes: Vec::new(),
             owner: None,
             lexical: Vec::new(),
             nparams: 0,
@@ -474,17 +511,19 @@ impl<'a> FnBuilder<'a> {
             // (A flow going on out of a block lowered in place, which no
             // handler of the function is around: `open_pass` made no
             // handler to end its passes. Those it is in end first.)
-            let passes: Vec<Reg> = match self.func.blocks[bi].term {
-                Term::Resume(flow) => (self.func.scopes.iter())
-                    .filter(|s| (s.from..s.to).contains(&flow))
-                    .flat_map(|s| s.vars.iter().copied())
+            // (With what their loops hold, as any other way out of a loop
+            // ends it, #2304.)
+            let passes: Vec<(Reg, bool)> = match self.func.blocks[bi].term {
+                Term::Resume(flow) => (self.ended_passes.iter())
+                    .filter(|p| (p.from..p.to).contains(&flow))
+                    .flat_map(|p| p.regs.iter().copied())
                     .collect(),
                 _ => Vec::new(),
             };
             let blk = &mut self.func.blocks[bi];
-            for &src in passes.iter().chain(&lexical) {
+            for (src, release) in (passes.into_iter()).chain(lexical.iter().map(|r| (*r, true))) {
                 if src != v {
-                    blk.insts.push(Inst::Release { src });
+                    blk.insts.push(end_reg(src, release));
                     blk.lines.push(blk.term_line);
                 }
             }
@@ -507,6 +546,11 @@ impl<'a> FnBuilder<'a> {
     fn release_inline(&mut self, level: InlineLevel) {
         let vars = params_last(&level.lexical, level.nparams);
         self.release_cleared(&vars);
+        self.ended_passes.push(EndedPass {
+            from: level.regs_from,
+            to: self.func.nregs,
+            regs: level.ends(vars.clone()),
+        });
         self.func.scopes.push(Scope {
             from: level.regs_from,
             to: self.func.nregs,
@@ -639,25 +683,10 @@ impl<'a> FnBuilder<'a> {
     fn release_levels(&mut self, from: usize, to: usize) {
         let regs: Vec<(Reg, bool)> = (from..to)
             .rev()
-            .flat_map(|i| {
-                let l = &self.inline[i];
-                self.level_vars(i)
-                    .into_iter()
-                    .map(|r| (r, true))
-                    .chain(l.elem.map(|r| (r, false)))
-                    .chain(l.held.iter().map(|r| (*r, true)))
-                    .chain(l.built.map(|r| (r, false)))
-            })
+            .flat_map(|i| self.inline[i].ends(self.level_vars(i)))
             .collect();
         for (src, release) in regs {
-            if release {
-                self.emit(Inst::Release { src });
-            } else {
-                self.emit(Inst::ClearRegs {
-                    from: src,
-                    to: src + 1,
-                });
-            }
+            self.emit(end_reg(src, release));
         }
     }
 

@@ -4,7 +4,8 @@
 # releases the loop's array as every other way out does. What the loop
 # held goes before the `ensure` body runs, each object once. (The order
 # among the objects one step releases is not specified.) A `break` and a
-# `raise` from the same place are beside it.
+# `raise` are beside it, and the shapes with the `ensure` or the `rescue`
+# in the loop's own pass, where no handler is around the loop.
 class Res
   @name: String
   def initialize(@name: String); end
@@ -112,6 +113,122 @@ def raised -> Int
 rescue => e
   4
 end
+# The body always returns: nothing reads the array again on any road, and
+# its other elements still go after the body, before the `ensure`.
+def always -> Int
+  each2 do |n|
+    begin
+      mk("e#{n}").each do |x|
+        a = mk("r")
+        print " body#{a.size}"
+        return 3
+      end
+    ensure
+      print " ens#{n}"
+    end
+  end
+  0
+end
+# The `ensure` in the pass, and no handler around the loop: the flow goes
+# on out of the block from the `ensure`, with the pass and the array.
+def inside -> Int
+  each2 do |n|
+    mk("e#{n}").each do |x|
+      begin
+        return 8 if n == 2 && x.name.end_with?("2")
+      ensure
+        print " ens"
+      end
+    end
+  end
+  0
+end
+def inside_always -> Int
+  each2 do |n|
+    mk("e#{n}").each do |x|
+      begin
+        r = Res.new("r")
+        print " body#{r.name}"
+        return 8
+      ensure
+        z = Res.new("z")
+        print " ens#{z.name}"
+      end
+    end
+  end
+  0
+end
+def inside_rescue -> Int
+  each2 do |n|
+    mk("e#{n}").map do |x|
+      begin
+        raise "a"
+      rescue => e
+        a = mk("r")
+        print " body#{a.size}"
+        return 9
+      end
+    end
+  end
+  0
+end
+def inside_nested -> Int
+  each2 do |n|
+    mk("o#{n}").each do |x|
+      mk("p#{n}").each do |y|
+        begin
+          return 5
+        ensure
+          a = mk("z")
+          print " ens#{a.size}"
+        end
+      end
+    end
+  end
+  0
+end
+# The same with an exception, and with the `return` of a block that is
+# called, out of a method's own loop: the array goes after the `ensure`.
+def inside_raise -> Int
+  mk("t").each do |x|
+    begin
+      raise "no" if x.name == "t2"
+    ensure
+      a = mk("z")
+      print " ens#{a.size}"
+    end
+  end
+  0
+rescue => e
+  1
+end
+def inside_raise_out -> Int
+  mk("t").each do |x|
+    begin
+      raise "no" if x.name == "t2"
+    ensure
+      a = mk("z")
+      print " ens#{a.size}"
+    end
+  end
+  0
+end
+def inside_call -> Int
+  mk("t").each do |x|
+    begin
+      each2 { |w| return 7 if w == 2 && x.name == "t2" }
+    ensure
+      a = mk("z")
+      print " ens#{a.size}"
+    end
+  end
+  0
+end
+def caught -> Int
+  inside_raise_out
+rescue => e
+  2
+end
 print "by_each:"
 v = by_each
 puts " got#{v}"
@@ -132,4 +249,28 @@ v = by_break
 puts " got#{v}"
 print "raised:"
 v = raised
+puts " got#{v}"
+print "always:"
+v = always
+puts " got#{v}"
+print "inside:"
+v = inside
+puts " got#{v}"
+print "inside_always:"
+v = inside_always
+puts " got#{v}"
+print "inside_rescue:"
+v = inside_rescue
+puts " got#{v}"
+print "inside_nested:"
+v = inside_nested
+puts " got#{v}"
+print "inside_raise:"
+v = inside_raise
+puts " got#{v}"
+print "caught:"
+v = caught
+puts " got#{v}"
+print "inside_call:"
+v = inside_call
 puts " got#{v}"
