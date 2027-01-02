@@ -1,0 +1,59 @@
+# A call on a value of two classes, as a statement in a loop: its unused
+# result is released where the classes' branches meet, which the branch for
+# a value of neither class reached without writing it, and the QIR verifier
+# refused the program (#2338). (A method taken by name has the same
+# branches; its result is given no release, and it was not refused.)
+class A
+  @k: Int
+  def initialize(@k: Int); end
+  def n -> Object = [@k]
+  def w(&b: (Int) -> Object) -> Object = b.call(@k)
+end
+class B
+  @k: Int
+  def initialize(@k: Int); end
+  def n -> Object = "b#{@k}"
+  def w(&b: (String) -> Object) -> Object = b.call("w#{@k}")
+end
+def pk(i: Int) -> A | B = i % 2 == 0 ? A.new(i) : B.new(i)
+
+# the receiver a temporary, a local; the call with a block
+n = 0
+while n < 3
+  pk(n).n
+  u = pk(n + 10)
+  u.n
+  u.w { |x| x }
+  pk(n + 20).w { |x| [x] }
+  p u.n
+  n += 1
+end
+
+# a method taken by name, in a block checked for both classes
+pk(0).w do |x|
+  i = 0
+  while i < 2
+    x.:to_s
+    i += 1
+  end
+  p x
+end
+
+# in a method, with a way out through a handler
+def go(m: Int) -> Int
+  c = 0
+  while c < 3
+    begin
+      pk(c + m).n
+      raise "x" if c == 1
+    rescue => e
+      pk(c + m).n
+      puts "#{e.message} #{c}"
+    ensure
+      pk(c + m).n
+    end
+    c += 1
+  end
+  c
+end
+p go(0), go(1)
